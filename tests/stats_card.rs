@@ -116,7 +116,7 @@ fn the_card_never_holds_private_data() {
         github_user: "octo-user".into(),
         ..Config::default()
     };
-    publish_with(&gh, &c, &cfg, true, &tmp, &tmp).unwrap_err();
+    publish_with(&gh, &c, &cfg, true, &tmp).unwrap_err();
     let body = gh.bodies.borrow().first().cloned().unwrap_or_default();
     assert!(!body.is_empty(), "the fake saw the gist body");
     let outputs = [card_svg::svg(&c), card_svg::html(&c), c.summary(), body];
@@ -134,4 +134,18 @@ fn card_path_must_be_svg() {
     assert_eq!(html, svg.with_extension("html"));
     assert!(svg_path("out/card.png").is_err());
     assert!(svg_path("out/card").is_err());
+}
+
+#[test]
+fn a_far_future_generated_at_clamps_to_year_9999() {
+    let v = serde_json::json!({"generated_at": u64::MAX, "tz_offset_min": 840});
+    let c = CardData::from_value(&v);
+    assert_eq!(c.generated_at, kifune::stats::card::MAX_GENERATED_AT);
+    assert_eq!(c.date(), "9999-12-31");
+    let raw = CardData {
+        generated_at: u64::MAX,
+        tz_offset_min: i32::MAX,
+        ..CardData::default()
+    };
+    assert_eq!(raw.date(), "9999-12-31");
 }

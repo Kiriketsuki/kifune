@@ -20,7 +20,8 @@ pub use parse::{
     resolve_link, settings_enabled, urls_match,
 };
 pub use run::{
-    RunOutput, hide_window, run_captured, run_captured_tree, run_captured_tree_capped, scrub,
+    RunOutput, hide_window, run_captured, run_captured_tree, run_captured_tree_capped,
+    run_captured_tree_input, scrub,
 };
 
 /// A link waits for the remote server to answer the pairing, so it gets more time.

@@ -57,7 +57,7 @@ fn the_first_publish_creates_one_secret_gist_and_saves_its_id() {
     let dir = temp_dir("publish-create");
     let cfg = config_in(&dir, None);
     let gh = FakeGh::new(USER);
-    let url = publish_with(&gh, &card(), &cfg, true, &dir, &dir).unwrap();
+    let url = publish_with(&gh, &card(), &cfg, true, &dir).unwrap();
     assert_eq!(
         url,
         format!(
@@ -85,7 +85,7 @@ fn a_stored_gist_is_updated_in_place() {
     let cfg = config_in(&dir, Some(GIST));
     let mut gh = FakeGh::new(USER);
     gh.gists = vec![(GIST.into(), USER.into())];
-    let url = publish_with(&gh, &card(), &cfg, false, &dir, &dir).unwrap();
+    let url = publish_with(&gh, &card(), &cfg, false, &dir).unwrap();
     assert!(
         url.ends_with(&format!("/{GIST}/raw/kifune-stats.svg")),
         "{url}"
@@ -108,7 +108,7 @@ fn a_token_of_another_account_writes_nothing() {
     let cfg = config_in(&dir, None);
     let mut gh = FakeGh::new(USER);
     gh.login = "work-account".into();
-    let err = publish_with(&gh, &card(), &cfg, true, &dir, &dir).unwrap_err();
+    let err = publish_with(&gh, &card(), &cfg, true, &dir).unwrap_err();
     let msg = err.to_string();
     assert!(msg.contains("publishes only to octo-user"), "{msg}");
     assert!(!msg.contains(TOKEN), "{msg}");
@@ -122,7 +122,7 @@ fn a_stored_gist_of_another_account_writes_nothing() {
     let cfg = config_in(&dir, Some(GIST));
     let mut gh = FakeGh::new(USER);
     gh.gists = vec![(GIST.into(), "someone-else".into())];
-    let err = publish_with(&gh, &card(), &cfg, false, &dir, &dir).unwrap_err();
+    let err = publish_with(&gh, &card(), &cfg, false, &dir).unwrap_err();
     assert!(
         err.to_string().contains("does not belong to octo-user"),
         "{err}"
@@ -135,7 +135,7 @@ fn a_missing_stored_gist_is_not_replaced() {
     let dir = temp_dir("publish-gone");
     let cfg = config_in(&dir, Some(GIST));
     let gh = FakeGh::new(USER);
-    let err = publish_with(&gh, &card(), &cfg, true, &dir, &dir).unwrap_err();
+    let err = publish_with(&gh, &card(), &cfg, true, &dir).unwrap_err();
     let msg = err.to_string();
     assert!(
         msg.contains("HTTP 404") && msg.contains("remove stats_gist_id"),
@@ -150,7 +150,7 @@ fn no_token_gives_a_fix_line_and_writes_nothing() {
     let cfg = config_in(&dir, None);
     let mut gh = FakeGh::new(USER);
     gh.signed_in = vec!["work-account".into()];
-    let err = publish_with(&gh, &card(), &cfg, true, &dir, &dir).unwrap_err();
+    let err = publish_with(&gh, &card(), &cfg, true, &dir).unwrap_err();
     let msg = err.to_string();
     assert!(
         msg.contains(
@@ -171,7 +171,7 @@ fn a_new_gist_needs_yes() {
     let dir = temp_dir("publish-yes");
     let cfg = config_in(&dir, None);
     let gh = FakeGh::new(USER);
-    let err = publish_with(&gh, &card(), &cfg, false, &dir, &dir).unwrap_err();
+    let err = publish_with(&gh, &card(), &cfg, false, &dir).unwrap_err();
     assert!(matches!(err, Error::Usage(_)), "{err}");
     assert!(err.to_string().contains("--yes"));
     assert!(gh.calls.borrow().is_empty());
@@ -181,7 +181,7 @@ fn a_new_gist_needs_yes() {
 fn no_github_user_refuses_before_gh() {
     let dir = temp_dir("publish-nouser");
     let gh = FakeGh::new(USER);
-    let err = publish_with(&gh, &card(), &Config::default(), true, &dir, &dir).unwrap_err();
+    let err = publish_with(&gh, &card(), &Config::default(), true, &dir).unwrap_err();
     assert!(err.to_string().contains("github_user is not set"), "{err}");
     assert!(gh.calls.borrow().is_empty());
 }
@@ -195,11 +195,43 @@ fn a_failed_id_save_names_the_id_and_the_fix() {
         ..Config::default()
     };
     let gh = FakeGh::new(USER);
-    let err = publish_with(&gh, &card(), &cfg, true, &dir, &dir).unwrap_err();
+    let err = publish_with(&gh, &card(), &cfg, true, &dir).unwrap_err();
     let msg = err.to_string();
     assert!(
         msg.contains(&gh.new_id) && msg.contains("stats_gist_id"),
         "{msg}"
     );
     assert!(msg.contains("second gist"), "{msg}");
+}
+
+#[test]
+fn the_body_goes_on_stdin_and_no_temp_file_exists() {
+    let dir = temp_dir("publish-stdin");
+    let cfg = config_in(&dir, None);
+    let gh = FakeGh::new(USER);
+    publish_with(&gh, &card(), &cfg, true, &dir).unwrap();
+    let writes = gh.writes();
+    let args = &writes[0].args;
+    let i = args.iter().position(|a| a == "--input").unwrap();
+    assert_eq!(args[i + 1], "-");
+    assert_eq!(gh.bodies.borrow().len(), 1);
+    let left: Vec<_> = std::fs::read_dir(&dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .filter(|n| n.contains("gist"))
+        .collect();
+    assert!(left.is_empty(), "{left:?}");
+}
+
+#[test]
+fn a_gh_that_does_not_start_says_so() {
+    let dir = temp_dir("publish-spawn");
+    let cfg = config_in(&dir, None);
+    let mut gh = FakeGh::new(USER);
+    gh.spawn_fails = true;
+    let msg = publish_with(&gh, &card(), &cfg, true, &dir)
+        .unwrap_err()
+        .to_string();
+    assert!(msg.contains("cannot run gh"), "{msg}");
+    assert!(!msg.contains("no token"), "{msg}");
 }

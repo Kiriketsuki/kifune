@@ -63,6 +63,11 @@ All notable changes to kifune are listed here. The format follows
 
 ### Fixed
 
+- `kifune stats --publish` passes the gist body to `gh` on stdin, not
+  through a temp file with a fixed name that a symlink could redirect. A
+  `gh` that does not start now gives `cannot run gh`, not a missing token.
+  The card clamps a far-future `generated_at`, so its date stays four
+  digits (#42).
 - A full start window no longer fails `doctor` with a billing fix. It gives
   a WARN line with the window and its reset. `stats` names the window too
   (#33).

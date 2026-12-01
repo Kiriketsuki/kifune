@@ -445,8 +445,11 @@ script, link or font file.
    The URL names no revision, so it serves the newest card.
 
 The token goes to `gh` only in `GH_TOKEN`, never in argv. The request body
-goes through a temp file, because the card is too large for a Windows
-command line. A secret gist is unlisted, not private.
+goes to `gh api --input -` on stdin, so it never sits in a temp file and
+never reaches argv, where a Windows command line is too short for it. A
+`gh` that does not start gives `cannot run gh`, not a missing token. The
+card clamps `generated_at` to the end of the year 9999, so the date stays
+four digits. A secret gist is unlisted, not private.
 
 ## Cut stats
 
