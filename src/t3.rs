@@ -13,6 +13,7 @@ use crate::error::{Error, Result};
 
 mod parse;
 mod run;
+pub mod version;
 
 pub use parse::{
     CmdLaunch, parse_env_list, parse_link_output, parse_t3_cmd, parse_version, pick_linked,

@@ -1,7 +1,7 @@
 //! The parser for `t3 thread list --json` output.
 //!
 //! T9 captured the real shape on a sandbox with T3 v0.1.13 (fixtures in
-//! `tests/fixtures/t3/thread-list-*.json`). The output is a top-level array.
+//! `tests/fixtures/t3/0.1.13/thread-list-*.json`). The output is a top-level array.
 //! Each thread carries `status` (`running`, `waiting`, `completed` seen),
 //! `updatedAt` and `createdAt` as RFC 3339 strings, and an array
 //! `pendingBackgroundTasks`. The older guessed keys stay as fallbacks for a

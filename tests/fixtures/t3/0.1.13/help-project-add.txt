@@ -1,0 +1,20 @@
+DESCRIPTION
+  Add a project.
+
+USAGE
+  t3 project add [flags] <path>
+
+ARGUMENTS
+  path string    Workspace root to add as a project.
+
+FLAGS
+  --base-dir string    Explicit T3 Code data directory; runtime state is stored under userdata (equivalent to T3CODE_HOME).
+  --title string       Optional project title.
+  --track string       A folder outside the path that the project also works in. Repositories inside the path are found on their own. Repeat for more.
+
+GLOBAL FLAGS
+  --help, -h                                                          Show help information
+  --version, -v                                                       Show version information
+  --wizard                                                            Start wizard mode for a command
+  --completions <bash|zsh|fish|powershell|sh|pwsh>                    Print shell completion script (choices: bash, zsh, fish, powershell, sh, pwsh)
+  --log-level <all|trace|debug|info|warn|warning|error|fatal|none>    Sets the minimum log level (choices: all, trace, debug, info, warn, warning, error, fatal, none)

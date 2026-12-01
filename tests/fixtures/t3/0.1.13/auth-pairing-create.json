@@ -1,0 +1,25 @@
+{
+  "id": "c591414c-a3a1-495f-9f6b-609a57ef0e68",
+  "credential": "REDACTED",
+  "label": "probe",
+  "scopes": [
+    "orchestration:read",
+    "orchestration:operate",
+    "settings:write",
+    "providers:manage",
+    "environment:maintain",
+    "preview:operate",
+    "diagnostics:read",
+    "terminal:read",
+    "terminal:operate",
+    "source-control:write",
+    "filesystem:read",
+    "filesystem:write",
+    "relay:read",
+    "access:read",
+    "access:write",
+    "relay:write"
+  ],
+  "expiresAt": "2026-12-01T05:50:26.458Z"
+}
+

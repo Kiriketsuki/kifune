@@ -199,7 +199,10 @@ fn parser_refuses_unknown_shapes() {
 }
 
 fn fixture(name: &str) -> String {
-    let path = format!("{}/tests/fixtures/t3/{name}", env!("CARGO_MANIFEST_DIR"));
+    let path = format!(
+        "{}/tests/fixtures/t3/0.1.13/{name}",
+        env!("CARGO_MANIFEST_DIR")
+    );
     std::fs::read_to_string(path).unwrap()
 }
 
