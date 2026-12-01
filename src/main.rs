@@ -22,8 +22,9 @@ Commands:
   list [--json]            Show the managed sandboxes
   reap                     Delete idle, expired and orphan sandboxes
   stats [--json] [--since <YYYY-MM-DD>] [--repo <owner/name>]
-        [--style dense|sectioned] [--ascii]
-                           Show stats from this machine's kifune history
+        [--style dense|sectioned] [--ascii] [--offline]
+                           Show stats from this machine's kifune history,
+                           and the boat plan unless --offline
   init [flags]             Set up boat, GitHub, T3 and the MCP entries
                            (see kifune init --help)
   doctor [--json]          Check the local setup
@@ -410,6 +411,7 @@ fn parse_stats(parser: &mut lexopt::Parser) -> Result<Command> {
         match name.as_str() {
             "json" => o.json = true,
             "ascii" => o.ascii = true,
+            "offline" => o.offline = true,
             "since" => o.since = Some(parser.value()?.string()?),
             "repo" => o.repo = Some(parser.value()?.string()?),
             "style" => o.style = commands::stats::parse_style(&parser.value()?.string()?)?,
@@ -816,5 +818,14 @@ mod tests {
         for args in [&["init"][..], &["list"], &["reap"], &["mcp"]] {
             assert!(!quiet(args), "{args:?}");
         }
+    }
+
+    #[test]
+    fn stats_takes_offline_once() {
+        match parse(&["stats", "--offline", "--json"]).unwrap() {
+            Command::Stats(o) => assert!(o.offline && o.json),
+            other => panic!("{other:?}"),
+        }
+        assert!(parse(&["stats", "--offline", "--offline"]).is_err());
     }
 }

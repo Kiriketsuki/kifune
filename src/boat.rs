@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 
 use crate::error::{Error, Result, redact};
 
+pub mod account;
 mod client;
 #[cfg(test)]
 mod client_tests;
@@ -20,7 +21,8 @@ mod test_fake;
 mod transport;
 mod wire;
 
-pub use client::HttpBoat;
+pub use account::{Limits, Me};
+pub use client::{HttpBoat, LIMITS_TIMEOUT, ME_TIMEOUT};
 
 #[derive(Debug, Clone, Default, serde::Deserialize, serde::Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -99,6 +101,19 @@ pub trait BoatApi: Send + Sync {
     /// since creation. Only the stats log reads it. The default makes no
     /// call.
     fn usage(&self, _id: &str) -> Result<Option<serde_json::Value>> {
+        Ok(None)
+    }
+
+    /// Returns the account plan and limits from `GET /limits`. Stats and
+    /// doctor read it with a short timeout and no retry. The default makes
+    /// no call, and the caller then shows no plan line.
+    fn limits(&self) -> Result<Option<Limits>> {
+        Ok(None)
+    }
+
+    /// Returns the account that owns the key, from `GET /me`. The default
+    /// makes no call.
+    fn me(&self) -> Result<Option<Me>> {
         Ok(None)
     }
 }

@@ -237,3 +237,73 @@ fn the_two_cost_reads_fit_the_delete_budget() {
     let total = super::client::USAGE_TIMEOUT + super::client::LIST_COST_TIMEOUT;
     assert!(total <= std::time::Duration::from_secs(5), "{total:?}");
 }
+
+#[test]
+fn limits_reads_the_plan_once_with_a_short_timeout() {
+    let (fake, boat) = Fake::with(vec![reply(200, fixture!("limits.json")), reply(200, "{}")]);
+    let l = boat.limits().unwrap().unwrap();
+    assert_eq!(l.sandbox_plan_key.as_deref(), Some("box_20"));
+    assert_eq!(l.last_24h_usage_seconds, Some(14_475));
+    assert_eq!(l.subscription_remaining_seconds, Some(1_971_121));
+    let inc = l.plan_included.as_ref().unwrap();
+    assert_eq!(inc.period_end.as_deref(), Some("2026-12-26T07:20:16.000Z"));
+    assert_eq!(l.starts.as_ref().unwrap().day.as_ref().unwrap().used, Some(21));
+    assert_eq!(l.wallet.as_ref().unwrap().balance_dollars, Some(12.5));
+    assert_eq!(l.keep_going.as_ref().unwrap().enabled, Some(true));
+    assert_eq!(l.block(), None);
+    assert_eq!(fake.count(), 1);
+    fake.req(0, |r| {
+        assert_eq!(r.method, "GET");
+        assert_eq!(r.url, format!("{BASE}/limits"));
+        assert_eq!(r.timeout, Some(super::LIMITS_TIMEOUT));
+    });
+}
+
+#[test]
+fn limits_reports_a_billing_block() {
+    let (_, boat) = Fake::with(vec![reply(200, fixture!("limits-blocked.json"))]);
+    let l = boat.limits().unwrap().unwrap();
+    assert_eq!(l.block().as_deref(), Some("subscription_required"));
+    assert_eq!(l.plan_included, None);
+    let only_flag = super::Limits {
+        can_start: Some(false),
+        ..super::Limits::default()
+    };
+    assert_eq!(only_flag.block().as_deref(), Some("canStart is false"));
+}
+
+#[test]
+fn limits_never_retries() {
+    let (fake, boat) = Fake::with(vec![
+        reply(503, r#"{"error":{"code":"busy","message":"x"}}"#),
+        reply(200, "{}"),
+    ]);
+    assert!(boat.limits().is_err());
+    assert_eq!(fake.count(), 1);
+    assert!(fake.sleeps().is_empty());
+}
+
+#[test]
+fn me_reads_the_login() {
+    let (fake, boat) = Fake::with(vec![reply(200, fixture!("me.json"))]);
+    let me = boat.me().unwrap().unwrap();
+    assert_eq!(me.login.as_deref(), Some("octo-user"));
+    assert_eq!(me.name(), Some("octo-user"));
+    fake.req(0, |r| {
+        assert_eq!(r.url, format!("{BASE}/me"));
+        assert_eq!(r.timeout, Some(super::ME_TIMEOUT));
+    });
+}
+
+#[test]
+fn a_scoped_key_without_account_read_gets_a_boat_error() {
+    let (_, boat) = Fake::with(vec![reply(403, &boat_error(403, "forbidden", ""))]);
+    let err = boat.limits().unwrap_err();
+    assert!(matches!(err, Error::Boat { status: 403, .. }), "{err}");
+}
+
+#[test]
+fn the_plan_reads_fit_the_stats_budget() {
+    let total = super::LIMITS_TIMEOUT + super::ME_TIMEOUT;
+    assert!(total <= std::time::Duration::from_secs(5), "{total:?}");
+}

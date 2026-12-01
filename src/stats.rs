@@ -13,8 +13,10 @@ use crate::events::{Body, CostSource, DownReason, Event};
 
 pub mod calendar;
 pub mod math;
+pub mod plan;
 pub mod render;
 mod render_parts;
+pub mod render_plan;
 pub mod runs;
 
 use calendar::Streaks;
@@ -143,6 +145,10 @@ pub struct Report {
     pub laptop_relief_secs_estimate: u64,
     pub unit: Unit,
     pub cost_by_repo: BTreeMap<String, u64>,
+    /// The live boat plan. `compute` leaves it `None`, and the command
+    /// fills it. `--json` omits the field when it is `None`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub plan: Option<plan::PlanSection>,
 }
 
 impl Report {
@@ -194,6 +200,7 @@ pub fn compute(events: &[Event], filter: &Filter, clock: Clock) -> Report {
         laptop_relief_secs_estimate: jobs.iter().sum(),
         unit: unit(&tds),
         cost_by_repo,
+        plan: None,
     }
 }
 

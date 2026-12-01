@@ -5,6 +5,8 @@
 use std::collections::BTreeMap;
 
 use super::math::Bucket;
+use super::plan::PlanSection;
+use super::render_plan;
 use super::render_parts::{bar, clip, dur, dur_ms, offset, pct, shade, sparkline, usd};
 use super::{Record, Report};
 use crate::events::DownReason;
@@ -52,18 +54,43 @@ pub fn charset(env: &dyn Fn(&str) -> Option<String>, windows: bool) -> Charset {
     }
 }
 
-/// Renders `r`. An empty report gives the one-line empty state.
+/// Renders `r`. An empty report gives the one-line empty state, and then
+/// the plan, because the plan counts the use of every machine.
 pub fn render(r: &Report, style: Style, cs: Charset) -> String {
-    if r.is_empty() {
-        return format!("{EMPTY}\n");
-    }
-    let lines = match style {
-        Style::Dense => dense(r, cs),
-        Style::Sectioned => sectioned(r, cs),
+    let mut lines = if r.is_empty() {
+        vec![EMPTY.to_string()]
+    } else {
+        match style {
+            Style::Dense => dense(r, cs),
+            Style::Sectioned => sectioned(r, cs),
+        }
     };
+    // The plan goes after the scope line, so a billing warning shows first.
+    let at = usize::from(!r.is_empty());
+    let plan = plan_lines(r, style, cs);
+    lines.splice(at..at, plan);
     lines
         .into_iter()
-        .map(|l| l.trim_end().to_string() + "\n")
+        .map(|l| l.trim_end().to_string() + "
+")
+        .collect()
+}
+
+/// The plan lines. The sectioned layout gives a live plan its heading. An
+/// unavailable plan is one line in both layouts.
+fn plan_lines(r: &Report, style: Style, cs: Charset) -> Vec<String> {
+    let Some(section) = r.plan.as_ref() else {
+        return Vec::new();
+    };
+    let dense = style == Style::Dense;
+    let Some(body) = render_plan::lines(section, dense, cs) else {
+        return Vec::new();
+    };
+    if dense || !matches!(section, PlanSection::Live(_)) {
+        return body;
+    }
+    std::iter::once(heading("Plan (live from boat)", cs))
+        .chain(body.into_iter().map(|l| format!("  {l}")))
         .collect()
 }
 
