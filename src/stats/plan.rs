@@ -10,7 +10,7 @@ use serde::Serialize;
 use super::Clock;
 use super::calendar;
 use super::runs;
-use crate::boat::account::{Block, Limits, Me, PlanIncluded, StartWindow};
+use crate::boat::account::{Block, Limits, Me, PlanIncluded, StartWindow, UNKNOWN_WINDOW};
 use crate::events::Event;
 use crate::reaper::parse_rfc3339;
 
@@ -152,15 +152,16 @@ fn filled(s: Option<&str>) -> Option<String> {
 /// subscription seconds when boat sends both, else the plan hours when
 /// boat sends both. A mix of sources gives a wrong used time.
 fn quota_and_remaining(l: &Limits, inc: &PlanIncluded) -> (Option<u64>, Option<u64>) {
-    let left = |r: Option<u64>| Some(r.unwrap_or(0));
+    // A negative time left means the hours are spent. A value that does
+    // not convert stays unknown, so it never gives a false `Exhausted`.
     if let (Some(q), Some(r)) = (
         l.subscription_quota_seconds,
         l.subscription_remaining_seconds,
     ) {
-        return (non_negative(q), left(non_negative(r)));
+        return (non_negative(q), non_negative(r.max(0)));
     }
     if let (Some(q), Some(r)) = (inc.vm_hours, inc.vm_hours_remaining) {
-        return (hours_to_secs(q), left(hours_to_secs(r)));
+        return (hours_to_secs(q), hours_to_secs(r.max(0.0)));
     }
     (None, None)
 }
@@ -194,9 +195,11 @@ pub fn warning(b: &Block, when: &dyn Fn(&str) -> String) -> String {
                 (Some(u), Some(l)) => format!(" ({u}/{l})"),
                 _ => String::new(),
             };
-            let reset = resets_at
-                .as_deref()
-                .map_or(format!("within a {window}"), when);
+            let reset = match resets_at.as_deref() {
+                Some(t) => when(t),
+                None if window == UNKNOWN_WINDOW => "later".to_string(),
+                None => format!("within a {window}"),
+            };
             format!("{window} start window full{count}, resets {reset}")
         }
     }

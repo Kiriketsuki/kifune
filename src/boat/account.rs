@@ -48,8 +48,29 @@ fn lenient_f64<'de, D: Deserializer<'de>>(d: D) -> Result<Option<f64>, D::Error>
         .and_then(number_f64))
 }
 
+/// Reads a bool, or the strings `true` and `false` in any case.
 fn lenient_bool<'de, D: Deserializer<'de>>(d: D) -> Result<Option<bool>, D::Error> {
-    Ok(Option::<Value>::deserialize(d)?.and_then(|v| v.as_bool()))
+    Ok(Option::<Value>::deserialize(d)?.and_then(|v| match v {
+        Value::Bool(b) => Some(b),
+        Value::String(s) => match s.trim().to_ascii_lowercase().as_str() {
+            "true" => Some(true),
+            "false" => Some(false),
+            _ => None,
+        },
+        _ => None,
+    }))
+}
+
+/// Reads `blockedReason`. A string keeps its text. Any other value that is
+/// not null, `false` or blank keeps its JSON text, so an odd shape never
+/// hides a billing block.
+fn lenient_reason<'de, D: Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    let text = match Option::<Value>::deserialize(d)? {
+        None | Some(Value::Null) | Some(Value::Bool(false)) => None,
+        Some(Value::String(s)) => Some(s),
+        Some(other) => Some(other.to_string()),
+    };
+    Ok(text.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()))
 }
 
 fn lenient_string<'de, D: Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
@@ -64,7 +85,7 @@ fn lenient_string<'de, D: Deserializer<'de>>(d: D) -> Result<Option<String>, D::
 pub struct Limits {
     #[serde(default, deserialize_with = "lenient_string")]
     pub access_tier: Option<String>,
-    #[serde(default, deserialize_with = "lenient_string")]
+    #[serde(default, deserialize_with = "lenient_reason")]
     pub blocked_reason: Option<String>,
     #[serde(default, deserialize_with = "lenient_bool")]
     pub can_start: Option<bool>,
@@ -202,6 +223,9 @@ pub enum Block {
     Other { reason: String },
 }
 
+/// The window name when boat says a window is full but not which one.
+pub const UNKNOWN_WINDOW: &str = "unknown";
+
 /// The start windows, the slowest to reset first.
 const WINDOWS: [&str; 3] = ["day", "hour", "minute"];
 
@@ -213,7 +237,11 @@ impl Limits {
         if let Some(reason) = self.blocked_reason.clone() {
             return Some(Block::Billing { reason });
         }
-        let refused = self.can_start == Some(false) || self.start_blocked_reason.is_some();
+        // `canStart: true` wins over a stale `startBlockedReason`.
+        let refused = match self.can_start {
+            Some(can) => !can,
+            None => self.start_blocked_reason.is_some(),
+        };
         if !refused {
             return None;
         }
@@ -225,11 +253,28 @@ impl Limits {
                 resets_at: w.resets_at,
             });
         }
+        if self.says_window_full() {
+            return Some(Block::StartWindow {
+                window: UNKNOWN_WINDOW.to_string(),
+                used: None,
+                limit: None,
+                resets_at: None,
+            });
+        }
         let reason = self
             .start_blocked_reason
             .clone()
             .unwrap_or_else(|| "canStart is false".to_string());
         Some(Block::Other { reason })
+    }
+
+    /// True when `startWindowFull` is `true` or a non-blank string.
+    fn says_window_full(&self) -> bool {
+        match &self.start_window_full {
+            Some(Value::Bool(b)) => *b,
+            Some(Value::String(s)) => !s.trim().is_empty(),
+            _ => false,
+        }
     }
 
     fn window(&self, name: &str) -> Option<&StartWindow> {
@@ -367,5 +412,59 @@ mod tests {
             email: Some("x@example.com".into()),
         };
         assert_eq!(me.name(), Some("x@example.com"));
+    }
+
+    #[test]
+    fn can_start_true_wins_over_a_start_blocked_reason() {
+        let l = parse(
+            r#"{"canStart":true,"startBlockedReason":"start_limit",
+"starts":{"day":{"limit":150,"used":3,"remaining":147}}}"#,
+        );
+        assert_eq!(l.block(), None);
+        let no_flag = parse(r#"{"startBlockedReason":"start_limit"}"#);
+        assert!(no_flag.block().is_some(), "no canStart: the reason counts");
+    }
+
+    #[test]
+    fn an_odd_blocked_reason_is_still_a_billing_block() {
+        for (json, reason) in [
+            (r#"{"blockedReason":true,"canStart":true}"#, "true"),
+            (
+                r#"{"blockedReason":{"code":"subscription_required"}}"#,
+                r#"{"code":"subscription_required"}"#,
+            ),
+        ] {
+            assert_eq!(
+                parse(json).block(),
+                Some(Block::Billing {
+                    reason: reason.into()
+                }),
+                "{json}"
+            );
+        }
+        assert_eq!(parse(r#"{"blockedReason":false}"#).block(), None);
+    }
+
+    #[test]
+    fn can_start_reads_from_a_string() {
+        assert_eq!(parse(r#"{"canStart":"false"}"#).can_start, Some(false));
+        assert_eq!(parse(r#"{"canStart":" TRUE "}"#).can_start, Some(true));
+    }
+
+    #[test]
+    fn a_window_flag_without_a_full_count_is_an_unknown_window() {
+        for flag in ["true", r#""week""#] {
+            let l = parse(&format!(r#"{{"canStart":false,"startWindowFull":{flag}}}"#));
+            assert_eq!(
+                l.block(),
+                Some(Block::StartWindow {
+                    window: UNKNOWN_WINDOW.into(),
+                    used: None,
+                    limit: None,
+                    resets_at: None,
+                }),
+                "{flag}"
+            );
+        }
     }
 }

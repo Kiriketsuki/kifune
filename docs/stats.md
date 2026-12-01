@@ -234,10 +234,10 @@ key of the account.
 | `last_24h_secs` | VM time in the last 24 h | `last24hUsageSeconds` |
 | `avg_per_day_secs` | `used_secs` per day since `period_start`, over at least one hour | derived |
 | `forecast_24h`, `forecast_avg` | When `remaining_secs` runs out at the 24 h rate and at the average. `kind` is `runs_out` (with `date`), `lasts_past_period_end`, `exhausted` or `unknown` | derived |
-| `starts` | `unlimited`, and `day`, `hour`, `minute`: each null or `limit`, `used`, `remaining` | `starts` |
+| `starts` | `unlimited`, and `day`, `hour`, `minute`: each null or `limit`, `used`, `remaining`, `resets_at` (null when boat sends no reset time) | `starts` |
 | `wallet_micros` | The wallet balance in micro-USD. Below zero during a grace period | `wallet.balanceDollars` |
 | `extra_starts` | Whether the wallet pays for starts above the limits | `keepGoing.enabled`, else whether `startLimitsWithWallet` is set |
-| `can_start`, `blocked_reason`, `block`, `warning` | The block that boat reports. `block.kind` is `billing` (a set `blockedReason`, `fix: boat billing`), `start_window` (a refused start with a full start window, `fix: wait`) or `other` (`canStart: false` for another reason, `fix: boat billing`) | `canStart`, `blockedReason`, `startBlockedReason`, `startWindowFull`, `starts.*.remaining` |
+| `can_start`, `blocked_reason`, `block`, `warning` | The block that boat reports. `block.kind` is `billing` (a set `blockedReason`, `fix: boat billing`), `start_window` (a refused start with a full start window, `fix: wait`. `window` is `unknown` when boat says a window is full but not which one) or `other` (`canStart: false` for another reason, `fix: boat billing`) | `canStart`, `blockedReason`, `startBlockedReason`, `startWindowFull`, `starts.*.remaining` |
 | `kifune_secs`, `kifune_share_pct` | The lifetime of the sandboxes that this machine deleted in this period, and its share of `used_secs` | `down` lines |
 
 ## Cut stats

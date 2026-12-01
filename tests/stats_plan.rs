@@ -386,3 +386,16 @@ fn a_full_start_window_warns_with_the_reset() {
     );
     assert!(line.chars().count() <= render::WIDTH, "{line}");
 }
+
+#[test]
+fn an_unconvertible_time_left_stays_unknown() {
+    let mut l = limits("limits.json");
+    l.subscription_quota_seconds = None;
+    l.plan_included = serde_json::from_str(
+        r#"{"vmHours":555.56,"vmHoursRemaining":1e300,"periodEnd":"2026-12-26T07:20:16.000Z"}"#,
+    )
+    .unwrap();
+    let p = plan::build(&l, None, &[], CLOCK);
+    assert_eq!(p.remaining_secs, None);
+    assert_eq!(p.forecast_24h, Forecast::Unknown, "never a false Exhausted");
+}
