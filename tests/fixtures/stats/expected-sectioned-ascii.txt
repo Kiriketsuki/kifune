@@ -2,7 +2,7 @@ kifune stats: all time (UTC+08:00)
 -- Totals ----------------------------------------------------------------------
   runs 68  linked 64  4 failed: clone 2, serve 2  refused 2
   sandboxes 70  boat time 13h21m  cost $0.47
-  unit  $0.0067 per sandbox  $0.0011 per job-minute
+  unit  $0.0068 per sandbox  $0.0011 per job-minute
 -- Speed -----------------------------------------------------------------------
   link  p50 37.7s  p95 47.6s  max 47.7s
     30-40s   32 ########################################
@@ -13,16 +13,16 @@ kifune stats: all time (UTC+08:00)
   fastest link   30.0s     2026-11-02 octo-user/sample-repo
   longest job    12m00s    2026-11-09 octo-org/tool-repo
   cheapest run   $0.0003   2026-11-04 octo-org/tool-repo
-  priciest run   $0.0084   2026-11-05 octo-user/sample-repo
--- Habits (local time) ---------------------------------------------------------
+  priciest run   $0.0085   2026-11-05 octo-user/sample-repo
+-- Habits (local time, one column per hour) ------------------------------------
       0           6           12          18
-  Mon ..................##..##....##..##........**....
-  Tue ..................++..**....**..**........**....
-  Wed ..................++..++....++..++........++....
-  Thu ..................**..**....**..**........##....
-  Fri ..................**..**....**..++........**....
-  Sat ..................**..**....**..**........**....
-  Sun ..................**..**....**..**........**....
+  Mon . . . . . . . . . # . # . . # . # . . . . * . .
+  Tue . . . . . . . . . + . * . . * . * . . . . * . .
+  Wed . . . . . . . . . + . + . . + . + . . . . + . .
+  Thu . . . . . . . . . * . * . . * . * . . . . # . .
+  Fri . . . . . . . . . * . * . . * . + . . . . * . .
+  Sat . . . . . . . . . * . * . . * . * . . . . * . .
+  Sun . . . . . . . . . * . * . . * . * . . . . * . .
   streak 5d (longest 9d)  active days 14  busiest 2026-11-05 (6 runs)
   octo-user/sample-repo                24 runs     $0.18 ####################
   octo-user/other-repo                 23 runs     $0.17 ####################

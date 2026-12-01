@@ -82,11 +82,12 @@ pub fn dur_ms(ms: u64) -> String {
     format!("{}.{}s", ms / 1000, (ms % 1000) / 100)
 }
 
-/// Formats micro-USD. Under one cent it shows four decimals, so a short
-/// run never prints as `$0.00`.
+/// Formats micro-USD, rounded. Under one cent it shows four decimals, so
+/// a short run never prints as `$0.00`.
 pub fn usd(micros: u64) -> String {
-    if micros < 10_000 {
-        return format!("${}.{:04}", micros / 1_000_000, (micros % 1_000_000) / 100);
+    if micros < 9_950 {
+        let tenths = (micros + 50) / 100;
+        return format!("$0.{tenths:04}");
     }
     let cents = (micros + 5_000) / 10_000;
     format!("${}.{:02}", cents / 100, cents % 100)
@@ -123,6 +124,9 @@ mod tests {
     #[test]
     fn money_and_time() {
         assert_eq!(usd(420), "$0.0004");
+        assert_eq!(usd(868), "$0.0009", "rounds, never truncates");
+        assert_eq!(usd(9_949), "$0.0099");
+        assert_eq!(usd(9_950), "$0.01");
         assert_eq!(usd(2_594_000), "$2.59");
         assert_eq!(usd(5_000_000), "$5.00");
         assert_eq!(dur(42), "42s");

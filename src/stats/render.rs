@@ -221,6 +221,8 @@ fn streak_line(r: &Report) -> String {
     )
 }
 
+/// One glyph per hour. A wider `cell` pads each glyph with spaces, so a
+/// reader still counts one column per hour.
 fn punch_rows(r: &Report, cs: Charset, cell: usize) -> Vec<String> {
     let max = r
         .habits
@@ -233,7 +235,7 @@ fn punch_rows(r: &Report, cs: Charset, cell: usize) -> Vec<String> {
     let body = r.habits.punch_card.iter().zip(WEEKDAYS).map(|(row, day)| {
         let cells: String = row
             .iter()
-            .map(|&v| shade(v, max, cs).to_string().repeat(cell))
+            .map(|&v| format!("{:<cell$}", shade(v, max, cs)))
             .collect();
         format!("{day} {cells}")
     });
@@ -364,7 +366,7 @@ fn sectioned(r: &Report, cs: Charset) -> Vec<String> {
     out.push(format!("  {}", relief_line(r)));
     out.push(heading("Records", cs));
     out.extend(record_lines(r, cs).into_iter().map(|l| format!("  {l}")));
-    out.push(heading("Habits (local time)", cs));
+    out.push(heading("Habits (local time, one column per hour)", cs));
     out.extend(punch_rows(r, cs, 2).into_iter().map(|l| format!("  {l}")));
     out.push(format!("  {}", streak_line(r)));
     out.extend(repo_rows(r, cs).into_iter().map(|l| format!("  {l}")));

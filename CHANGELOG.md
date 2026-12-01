@@ -6,6 +6,14 @@ All notable changes to kifune are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `kifune stats` shows run counts, link and job times, records, a punch
+  card, streaks, teardown reasons and unit costs. `--json` gives a stable
+  schema (#9).
+- `events.jsonl` in the data dir logs each `up`, delegated job and delete,
+  with the boat cost read just before the delete (#9).
+
 ### Fixed
 
 - `init --print-plan` no longer moves a legacy `~/.kifune` folder. It prints
