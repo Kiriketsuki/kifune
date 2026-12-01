@@ -76,7 +76,7 @@ pub fn compute(runs: &[Run], tds: &[Teardown], ctx: &Context) -> WorthIt {
     let all: Vec<&Teardown> = tds.iter().collect();
     WorthIt {
         machines,
-        job_secs: tds.iter().filter_map(|t| t.job_secs).sum(),
+        job_secs: math::sat_sum(tds.iter().filter_map(|t| t.job_secs)),
         cost_per_laptop_hour_micros: per_laptop_hour(&all),
     }
 }
@@ -109,7 +109,7 @@ fn machine(name: &str, runs: &[&Run], tds: &[&Teardown]) -> MachineWorth {
     MachineWorth {
         machine: name.to_string(),
         jobs: tds.iter().filter(|t| t.job_secs.is_some()).count() as u64,
-        job_secs: tds.iter().filter_map(|t| t.job_secs).sum(),
+        job_secs: math::sat_sum(tds.iter().filter_map(|t| t.job_secs)),
         linked_runs: linked.len() as u64,
         load_1m_p50_x100: math::nearest_rank(&loads, 50),
         governor,
@@ -125,7 +125,7 @@ fn per_laptop_hour(tds: &[&Teardown]) -> Option<u64> {
         .iter()
         .filter_map(|t| Some((t.cost_micros?, t.job_secs?)))
         .collect();
-    let cost: u64 = pairs.iter().map(|p| p.0).sum();
-    let secs: u64 = pairs.iter().map(|p| p.1).sum();
+    let cost = math::sat_sum(pairs.iter().map(|p| p.0));
+    let secs = math::sat_sum(pairs.iter().map(|p| p.1));
     math::div_round(cost.saturating_mul(3600), secs)
 }

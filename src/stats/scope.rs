@@ -21,6 +21,9 @@ pub struct Context {
     pub machines: BTreeMap<String, String>,
     /// Repo owners in lower case. Their repos are private work.
     pub private_owners: BTreeSet<String>,
+    /// The fail-closed rule for a config that did not load. When set, the
+    /// repo of every owner outside this set, in lower case, is private.
+    pub public_owners: Option<BTreeSet<String>>,
     /// True folds each private repo into `PRIVATE_WORK`.
     pub fold_private: bool,
 }
@@ -35,8 +38,16 @@ impl Context {
 
     /// True when the owner of `repo` is a private owner.
     pub fn is_private(&self, repo: &str) -> bool {
-        let owner = repo.split('/').next().unwrap_or("");
-        self.private_owners.contains(&owner.to_ascii_lowercase())
+        let owner = repo
+            .split('/')
+            .next()
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        self.private_owners.contains(&owner)
+            || self
+                .public_owners
+                .as_ref()
+                .is_some_and(|public| !public.contains(&owner))
     }
 
     /// Returns the name that the report shows for `repo`.
@@ -96,6 +107,22 @@ mod tests {
         };
         assert_eq!(open.repo_name("example-org/app"), "example-org/app");
         assert_eq!(open.machine("abc"), UNKNOWN_MACHINE);
+    }
+
+    #[test]
+    fn a_failed_config_folds_every_owner_outside_the_public_set() {
+        let ctx = Context {
+            public_owners: Some(["octo-user".to_string()].into()),
+            fold_private: true,
+            ..Context::default()
+        };
+        assert_eq!(ctx.repo_name("octo-user/app"), "octo-user/app");
+        assert_eq!(ctx.repo_name("someone-else/app"), PRIVATE_WORK);
+        let none = Context {
+            public_owners: Some(BTreeSet::new()),
+            ..ctx
+        };
+        assert_eq!(none.repo_name("octo-user/app"), PRIVATE_WORK);
     }
 
     #[test]

@@ -291,6 +291,9 @@ fn a_kifune_home_dir_loses_only_the_kifune_files() {
         std::fs::write(home.join(f), b"x").unwrap();
     }
     std::fs::write(home.join("secrets").join(BOAT_API_KEY), b"x").unwrap();
+    // The peer cache of kifune stats goes too.
+    std::fs::create_dir_all(home.join("peers")).unwrap();
+    std::fs::write(home.join("peers").join("kiwork.jsonl"), b"x").unwrap();
     let d = Dirs {
         config: home.clone(),
         data: home.clone(),

@@ -373,7 +373,7 @@ fn sections_render_with_no_new_fields() {
 
 #[test]
 fn an_empty_report_still_shows_a_stale_peer() {
-    use kifune::stats::peers::{PeerState, PeerStatus};
+    use kifune::stats::peers::{Note, NoteCode, PeerState, PeerStatus};
     let clock = Clock {
         now: NOW,
         tz_offset_min: TZ,
@@ -384,7 +384,7 @@ fn an_empty_report_still_shows_a_stale_peer() {
             state: PeerState::Stale,
             age_secs: Some(3_900),
             events: 0,
-            note: Some("ssh to kiwork failed: timeout".into()),
+            notes: vec![Note::new(NoteCode::Timeout, "kiwork did not answer in 10 s")],
         }],
         ..stats::compute(&[], &Filter::default(), clock)
     };

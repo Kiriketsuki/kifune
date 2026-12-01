@@ -24,6 +24,7 @@ pub mod render_plan;
 mod render_sections;
 pub mod runs;
 pub mod scope;
+mod unit;
 pub mod worth;
 
 use calendar::Streaks;
@@ -242,9 +243,9 @@ pub fn compute_with(events: &[Event], filter: &Filter, clock: Clock, ctx: &Conte
         job_secs: math::dist(&jobs),
         records: records::records(&runs, &tds),
         habits: habits(&runs, &tds, clock),
-        teardown: teardown_stats(&tds),
-        laptop_relief_secs_estimate: jobs.iter().sum(),
-        unit: unit(&tds),
+        teardown: unit::teardown_stats(&tds),
+        laptop_relief_secs_estimate: math::sat_sum(jobs.iter().copied()),
+        unit: unit::unit(&tds),
         cost_by_repo,
         worth_it: worth::compute(&runs, &tds, ctx),
         money: money::compute(&tds, ctx, today),
@@ -298,8 +299,8 @@ fn totals(runs: &[Run], refused: u64, explicit_runs: u64, tds: &[Teardown]) -> T
         failed,
         failures_by_step,
         sandboxes_deleted: tds.len() as u64,
-        sandbox_seconds: tds.iter().filter_map(|t| t.lifetime_secs).sum(),
-        cost_micros: tds.iter().filter_map(|t| t.cost_micros).sum(),
+        sandbox_seconds: math::sat_sum(tds.iter().filter_map(|t| t.lifetime_secs)),
+        cost_micros: math::sat_sum(tds.iter().filter_map(|t| t.cost_micros)),
         sandboxes_with_cost: tds.iter().filter(|t| t.cost_micros.is_some()).count() as u64,
         cost_sources: tds.iter().fold(BTreeMap::new(), |mut m, t| {
             *m.entry(t.cost_source).or_insert(0) += 1;
@@ -312,7 +313,8 @@ fn cost_by_repo(tds: &[Teardown]) -> BTreeMap<String, u64> {
     tds.iter()
         .filter_map(|t| Some((t.repo.clone(), t.cost_micros?)))
         .fold(BTreeMap::new(), |mut m, (repo, c)| {
-            *m.entry(repo).or_insert(0) += c;
+            let e = m.entry(repo).or_insert(0u64);
+            *e = e.saturating_add(c);
             m
         })
 }
@@ -364,36 +366,4 @@ fn top_repos(runs: &[Run], tds: &[Teardown]) -> Vec<RepoRow> {
             .then(a.repo.cmp(&b.repo))
     });
     rows.into_iter().take(TOP_REPOS).collect()
-}
-
-fn teardown_stats(tds: &[Teardown]) -> TeardownStats {
-    let by_reason = tds.iter().fold(BTreeMap::new(), |mut m, t| {
-        *m.entry(t.reason).or_insert(0) += 1;
-        m
-    });
-    let mut idle: Vec<u64> = tds
-        .iter()
-        .filter(|t| matches!(t.reason, DownReason::Idle | DownReason::NeverUsed))
-        .filter_map(|t| t.idle_secs)
-        .collect();
-    idle.sort_unstable();
-    TeardownStats {
-        by_reason,
-        median_idle_before_reap_secs: math::nearest_rank(&idle, 50),
-    }
-}
-
-fn unit(tds: &[Teardown]) -> Unit {
-    let costed: Vec<&Teardown> = tds.iter().filter(|t| t.cost_micros.is_some()).collect();
-    let total: u64 = costed.iter().filter_map(|t| t.cost_micros).sum();
-    let with_job: Vec<(u64, u64)> = costed
-        .iter()
-        .filter_map(|t| Some((t.cost_micros?, t.job_secs?)))
-        .collect();
-    let job_cost: u64 = with_job.iter().map(|p| p.0).sum();
-    let job_secs: u64 = with_job.iter().map(|p| p.1).sum();
-    Unit {
-        cost_per_sandbox_micros: math::div_round(total, costed.len() as u64),
-        cost_per_job_minute_micros: math::div_round(job_cost.saturating_mul(60), job_secs),
-    }
 }

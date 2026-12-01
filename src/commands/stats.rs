@@ -8,22 +8,24 @@
 //! `peers` adds its events through `kifune stats --export` over SSH. See
 //! `peers`.
 
-use std::collections::BTreeMap;
-
 use crate::boat::{BoatApi, HttpBoat};
 use crate::config;
 use crate::error::{Error, Result, redact};
-use crate::events::{self, Body, Event};
+use crate::events::{self, Event};
 use crate::guard;
 use crate::paths;
 use crate::reaper;
 use crate::stats::calendar;
 use crate::stats::plan::{self, PlanSection};
 use crate::stats::render::{self, Charset, Style};
-use crate::stats::scope::{self, Context};
 use crate::stats::{self, Clock, Filter};
 
+pub mod import;
+pub mod merge;
 pub mod peers;
+pub mod settings;
+
+pub use merge::{export, merge};
 
 /// The parsed `kifune stats` flags.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -35,7 +37,7 @@ pub struct Options {
     pub ascii: bool,
     /// Skips the boat calls of the `Plan` section and the peer reads.
     pub offline: bool,
-    /// Keeps the events of one machine, by its short host name.
+    /// Keeps the events of one machine, by the name that the report shows.
     pub machine: Option<String>,
     /// Shows each explicit-owner repo by name in the text report.
     pub show_private: bool,
@@ -79,9 +81,9 @@ pub fn filter(o: &Options, today: i64) -> Result<Filter> {
         .machine
         .as_deref()
         .map(|m| {
-            let short = scope::short_host(m);
-            if config::is_valid_peer(&short) {
-                Ok(short)
+            let name = m.trim().to_ascii_lowercase();
+            if config::is_valid_peer(&name) {
+                Ok(name)
             } else {
                 Err(Error::Usage(format!(
                     "--machine wants a host name, not {m:?}"
@@ -111,8 +113,14 @@ pub fn parse_style(text: &str) -> Result<Style> {
 pub fn run(o: &Options) -> Result<i32> {
     let dir = config::data_dir()?;
     let read = events::read_dir(&dir)?;
+    // The peers and the private owners need no init. A config that does
+    // not load folds more repos, never fewer.
+    let sc = settings::load();
+    if let Some(note) = &sc.note {
+        eprintln!("kifune stats: {note}");
+    }
     if o.export {
-        print!("{}", export(&read.events)?);
+        print!("{}", export(&read.events, &sc)?);
         return Ok(0);
     }
     let log = read.events;
@@ -122,21 +130,20 @@ pub fn run(o: &Options) -> Result<i32> {
         tz_offset_min: events::utc_offset_minutes(now),
     };
     let filter = filter(o, calendar::local_day(now, clock.tz_offset_min))?;
-    // The peers and the explicit owners need no init, so the stats read
-    // the config without the init gate.
-    let cfg = config::resolve().ok().map(|r| r.config);
-    let peer_list = cfg.as_ref().map_or(&[][..], |c| c.peers.as_slice());
+    let host = peers::local_host();
     let reads = peers::gather(
-        peer_list,
+        &sc.peers,
         &peers::Ssh::default(),
         &dir.join(peers::CACHE_DIR),
         std::time::SystemTime::now(),
         o.offline,
+        &host,
     );
-    let (all, ctx) = merge(&log, &reads, cfg.as_ref(), o.json || !o.show_private);
+    let fold = o.json || !o.show_private;
+    let (all, ctx, statuses) = merge(&log, reads, &sc, &host, fold);
     let report = stats::Report {
         log_rotated: read.rotated,
-        peers: reads.into_iter().map(|r| r.status).collect(),
+        peers: statuses,
         // The plan counts what this machine deleted, so it reads the local
         // log only.
         plan: Some(plan_section(o, &log, clock)),
@@ -153,70 +160,6 @@ pub fn run(o: &Options) -> Result<i32> {
     };
     print!("{}", render::render(&report, o.style, cs));
     Ok(0)
-}
-
-/// Joins the local log and the peer events, and names each install. The
-/// local log claims its install ids first. A peer line from an install id
-/// that an earlier source claimed is dropped, so a peer that points back
-/// at this machine counts nothing twice.
-pub fn merge(
-    local: &[Event],
-    reads: &[peers::PeerRead],
-    cfg: Option<&config::Config>,
-    fold_private: bool,
-) -> (Vec<Event>, Context) {
-    let host = peers::local_host();
-    let mut machines: BTreeMap<String, String> = BTreeMap::new();
-    for e in local {
-        machines
-            .entry(e.install_id.clone())
-            .or_insert_with(|| host.clone());
-    }
-    let mut all = local.to_vec();
-    for r in reads {
-        let fresh: Vec<Event> = r
-            .events
-            .iter()
-            .filter(|e| !machines.contains_key(&e.install_id))
-            .cloned()
-            .collect();
-        for e in &fresh {
-            machines
-                .entry(e.install_id.clone())
-                .or_insert_with(|| r.status.name.clone());
-        }
-        all.extend(fresh);
-    }
-    let configured: Vec<String> = cfg.map_or(Vec::new(), |c| {
-        c.explicit_owners.iter().map(|x| x.owner.clone()).collect()
-    });
-    let ctx = Context {
-        private_owners: scope::private_owners(&all, &configured),
-        machines,
-        fold_private,
-    };
-    (all, ctx)
-}
-
-/// Returns this machine's events as JSON lines. Each `explicit` line keeps
-/// its repo and account but loses the reason, so a peer never sees the
-/// text of a request. The export reads no peer and no cache.
-pub fn export(log: &[Event]) -> Result<String> {
-    log.iter()
-        .map(|e| {
-            let line = match &e.body {
-                Body::Explicit(x) => Event {
-                    body: Body::Explicit(events::Explicit {
-                        reason: String::new(),
-                        ..x.clone()
-                    }),
-                    ..e.clone()
-                },
-                _ => e.clone(),
-            };
-            Ok(serde_json::to_string(&line)? + "\n")
-        })
-        .collect()
 }
 
 /// Reads the plan from boat with the stored key. `--offline`, a missing

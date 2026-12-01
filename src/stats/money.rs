@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use serde::Serialize;
 
-use super::calendar;
+use super::{calendar, math};
 use super::runs::Teardown;
 use super::scope::Context;
 
@@ -59,15 +59,15 @@ pub fn compute(tds: &[Teardown], ctx: &Context, today: i64) -> Money {
         by_machine: rows(tds, |t| ctx.machine(&t.install_id).to_string()),
         by_job_kind: rows(tds, kind),
         weekly: weekly(tds, today),
-        idle_cost_micros: tds.iter().filter_map(idle_cost).sum(),
-        idle_secs: tds.iter().filter_map(idle_secs).sum(),
+        idle_cost_micros: math::sat_sum(tds.iter().filter_map(idle_cost)),
+        idle_secs: math::sat_sum(tds.iter().filter_map(idle_secs)),
     }
 }
 
 fn rows(tds: &[Teardown], key: impl Fn(&Teardown) -> String) -> Vec<CostRow> {
     let groups = tds.iter().fold(BTreeMap::new(), |mut m, t| {
         let e = m.entry(key(t)).or_insert((0u64, 0u64));
-        e.0 += t.cost_micros.unwrap_or(0);
+        e.0 = e.0.saturating_add(t.cost_micros.unwrap_or(0));
         e.1 += 1;
         m
     });
@@ -92,7 +92,7 @@ fn weekly(tds: &[Teardown], today: i64) -> Vec<WeekCost> {
             let mine: Vec<&Teardown> = tds.iter().filter(|t| week(t) == w).collect();
             WeekCost {
                 week: calendar::date_text(w),
-                cost_micros: mine.iter().filter_map(|t| t.cost_micros).sum(),
+                cost_micros: math::sat_sum(mine.iter().filter_map(|t| t.cost_micros)),
                 sandboxes: mine.len() as u64,
             }
         })
@@ -108,5 +108,5 @@ fn idle_secs(t: &Teardown) -> Option<u64> {
 fn idle_cost(t: &Teardown) -> Option<u64> {
     let cost = t.cost_micros?;
     let life = t.lifetime_secs?;
-    super::math::div_round(cost.saturating_mul(idle_secs(t)?), life)
+    math::div_round(cost.saturating_mul(idle_secs(t)?), life)
 }

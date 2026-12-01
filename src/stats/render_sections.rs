@@ -192,11 +192,8 @@ fn peer_lines(peers: &[PeerStatus], cs: Charset) -> Vec<String> {
                 ),
                 PeerState::Missing => "no data".to_string(),
             };
-            let note = p
-                .note
-                .as_deref()
-                .map_or(String::new(), |n| format!(". {n}"));
-            format!("  peer {}: {state}{note}", clip(&p.name, 16, cs))
+            let note: String = p.notes.iter().map(|n| format!(". {}", n.text)).collect();
+            format!("  peer {}: {state}{note}", clip(&p.name, NAME, cs))
         })
         .collect()
 }

@@ -6,13 +6,17 @@ const SECS_PER_DAY: i64 = 86_400;
 /// Returns the local day number (days since 1970-01-01) of unix time `at`
 /// at UTC offset `offset_min`.
 pub fn local_day(at: u64, offset_min: i32) -> i64 {
-    let local = i64::try_from(at).unwrap_or(i64::MAX) + i64::from(offset_min) * 60;
+    let local = i64::try_from(at)
+        .unwrap_or(i64::MAX)
+        .saturating_add(i64::from(offset_min) * 60);
     local.div_euclid(SECS_PER_DAY)
 }
 
 /// Returns the local hour (0 to 23) of unix time `at`.
 pub fn local_hour(at: u64, offset_min: i32) -> usize {
-    let local = i64::try_from(at).unwrap_or(i64::MAX) + i64::from(offset_min) * 60;
+    let local = i64::try_from(at)
+        .unwrap_or(i64::MAX)
+        .saturating_add(i64::from(offset_min) * 60);
     usize::try_from(local.rem_euclid(SECS_PER_DAY) / 3600).unwrap_or(0)
 }
 

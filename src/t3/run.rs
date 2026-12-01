@@ -47,7 +47,7 @@ pub struct RunOutput {
 /// threads drain both pipes while it waits, so a large output cannot block
 /// the child.
 pub fn run_captured(cmd: Command, timeout: Duration) -> std::io::Result<Option<RunOutput>> {
-    run(cmd, timeout, false)
+    run(cmd, timeout, false, None).map(|o| o.map(|(out, _)| out))
 }
 
 /// Runs `cmd` like `run_captured`, but a timeout kills the whole process
@@ -60,17 +60,31 @@ pub fn run_captured_tree(
     timeout: Duration,
 ) -> std::io::Result<Option<RunOutput>> {
     tree::own_group(&mut cmd);
-    run(cmd, timeout, true)
+    run(cmd, timeout, true, None).map(|o| o.map(|(out, _)| out))
+}
+
+/// Runs `cmd` like `run_captured_tree`, but keeps at most `cap` bytes of
+/// stdout. The reader drains and drops the rest, so the child never
+/// blocks. The flag is true when stdout passed the cap. Stderr keeps the
+/// same cap.
+pub fn run_captured_tree_capped(
+    mut cmd: Command,
+    timeout: Duration,
+    cap: usize,
+) -> std::io::Result<Option<(RunOutput, bool)>> {
+    tree::own_group(&mut cmd);
+    run(cmd, timeout, true, Some(cap))
 }
 
 fn run(
     mut cmd: Command,
     timeout: Duration,
     whole_tree: bool,
-) -> std::io::Result<Option<RunOutput>> {
+    cap: Option<usize>,
+) -> std::io::Result<Option<(RunOutput, bool)>> {
     let mut child = cmd.spawn()?;
-    let stdout = drain(child.stdout.take());
-    let stderr = drain(child.stderr.take());
+    let stdout = drain(child.stdout.take(), cap);
+    let stderr = drain(child.stderr.take(), cap);
     let Some(status) = wait_until(&mut child, timeout)? else {
         // The tree kill runs before `wait`, so the child id still names
         // the same process.
@@ -81,21 +95,44 @@ fn run(
         let _ = child.wait();
         return Ok(None);
     };
-    Ok(Some(RunOutput {
-        status,
-        stdout: stdout.recv_timeout(PIPE_GRACE).unwrap_or_default(),
-        stderr: stderr.recv_timeout(PIPE_GRACE).unwrap_or_default(),
-    }))
+    let (out, over) = stdout.recv_timeout(PIPE_GRACE).unwrap_or_default();
+    let (err, _) = stderr.recv_timeout(PIPE_GRACE).unwrap_or_default();
+    Ok(Some((
+        RunOutput {
+            status,
+            stdout: out,
+            stderr: err,
+        },
+        over,
+    )))
 }
 
-fn drain<R: Read + Send + 'static>(pipe: Option<R>) -> mpsc::Receiver<String> {
+/// Reads a pipe to its end on a thread. With a cap, it keeps the first
+/// `cap` bytes, drops the rest, and reports true when it dropped any.
+fn drain<R: Read + Send + 'static>(
+    pipe: Option<R>,
+    cap: Option<usize>,
+) -> mpsc::Receiver<(String, bool)> {
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || {
         let mut buf = Vec::new();
-        if let Some(mut p) = pipe {
-            let _ = p.read_to_end(&mut buf);
+        let mut over = false;
+        if let Some(p) = pipe {
+            match cap {
+                None => {
+                    let mut p = p;
+                    let _ = p.read_to_end(&mut buf);
+                }
+                Some(cap) => {
+                    let limit = u64::try_from(cap).unwrap_or(u64::MAX);
+                    let mut head = p.take(limit);
+                    let _ = head.read_to_end(&mut buf);
+                    let mut rest = head.into_inner();
+                    over = std::io::copy(&mut rest, &mut std::io::sink()).unwrap_or(0) > 0;
+                }
+            }
         }
-        let _ = tx.send(String::from_utf8_lossy(&buf).into_owned());
+        let _ = tx.send((String::from_utf8_lossy(&buf).into_owned(), over));
     });
     rx
 }

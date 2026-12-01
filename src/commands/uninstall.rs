@@ -64,6 +64,9 @@ const KNOWN_FILES: [&str; 7] = [
     "api-key",
 ];
 
+/// The peer cache dir that `kifune stats` writes in the data dir.
+const PEER_CACHE_DIR: &str = crate::commands::stats::peers::CACHE_DIR;
+
 /// Runs `uninstall` with the live dependencies and returns the exit code.
 pub fn run(opts: Options) -> Result<i32> {
     if !opts.yes && !opts.print_plan && !std::io::stdin().is_terminal() {
@@ -378,9 +381,13 @@ fn remove_dir(dir: &Path, overridden: bool, dry: bool) -> std::io::Result<String
             _ => {}
         }
     }
-    let secrets = dir.join(SECRETS_DIR);
-    if secrets.exists() {
-        std::fs::remove_dir_all(&secrets)?;
+    // The secrets dir and the peer cache of `kifune stats` are dirs that
+    // only kifune writes.
+    for sub in [SECRETS_DIR, PEER_CACHE_DIR] {
+        let path = dir.join(sub);
+        if path.exists() {
+            std::fs::remove_dir_all(&path)?;
+        }
     }
     // The dir goes only when nothing else is left in it.
     let left = std::fs::remove_dir(dir).is_err();
