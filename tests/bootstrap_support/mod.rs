@@ -1,0 +1,341 @@
+//! Fakes for the bootstrap tests: `FakeBoat`, `FakeT3` and `FakeGitHub`.
+//! Both fakes write to one shared event log, so a test can check the order
+//! of calls across boat and T3.
+
+#![allow(dead_code)]
+
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::UNIX_EPOCH;
+
+use kifune::boat::{BoatApi, CreateSandbox, ExecRequest, ExecResult, HostedPort, Sandbox};
+use kifune::github::GitHubToken;
+use kifune::state::Store;
+use kifune::t3::{LinkedEnv, T3Cli};
+use kifune::{Error, Result};
+
+pub const SANDBOX_ID: &str = "bx_test0001";
+pub const HOST_URL: &str = "https://box-node-abc-3773.on.boat.dev";
+pub const ENV_ID: &str = "env-1";
+pub const PROJECT_ID: &str = "79a4c413-0177-4715-8418-3b249c70ccc0";
+pub const GH_TOKEN: &str = "ghs_FAKETOKEN_abcdef123456";
+pub const CREDENTIAL: &str = "PAIRCRED-XYZ-987";
+/// The marker line that the fake `gh api user` prints on the sandbox.
+pub const GH_USER_LINE: &str = "kifune-gh-user Kiriketsuki 12345";
+
+pub type Events = Arc<Mutex<Vec<String>>>;
+
+/// One recorded boat call.
+#[derive(Debug, Clone)]
+pub enum Call {
+    Create(CreateSandbox),
+    Get(String),
+    List(String),
+    Delete(String),
+    Exec {
+        id: String,
+        req: ExecRequest,
+    },
+    WriteFile {
+        id: String,
+        path: String,
+        content: String,
+    },
+    Host {
+        id: String,
+        port: u16,
+        public: bool,
+        localhost: bool,
+    },
+}
+
+pub fn ok(stdout: &str) -> ExecResult {
+    ExecResult {
+        exit_code: Some(0),
+        stdout: stdout.to_string(),
+        ..ExecResult::default()
+    }
+}
+
+pub fn failed(code: i32, stdout: &str, stderr: &str) -> ExecResult {
+    ExecResult {
+        exit_code: Some(code),
+        stdout: stdout.to_string(),
+        stderr: stderr.to_string(),
+        ..ExecResult::default()
+    }
+}
+
+/// Replies to each exec by the first script entry whose substring the
+/// command holds. A command with no match succeeds with empty output.
+pub struct FakeBoat {
+    pub events: Events,
+    pub calls: Mutex<Vec<Call>>,
+    pub script: Mutex<Vec<(String, ExecResult)>>,
+    pub fail_method: Mutex<Option<String>>,
+    pub labelled: Mutex<Vec<String>>,
+}
+
+impl FakeBoat {
+    pub fn new(events: &Events) -> Self {
+        let script = vec![
+            ("gh api user".to_string(), ok(&format!("{GH_USER_LINE}\n"))),
+            (
+                "t3.codes/install.sh".to_string(),
+                ok("Installed\nt3 v0.1.13\n"),
+            ),
+            ("auth pairing create".to_string(), ok(&pairing_json())),
+            (
+                "project add".to_string(),
+                ok(&format!(
+                    "Added project {PROJECT_ID} (kifune) at /home/user/work/kifune.\n"
+                )),
+            ),
+        ];
+        FakeBoat {
+            events: events.clone(),
+            calls: Mutex::new(Vec::new()),
+            script: Mutex::new(script),
+            fail_method: Mutex::new(None),
+            labelled: Mutex::new(Vec::new()),
+        }
+    }
+
+    /// Makes the first exec whose command holds `needle` return `result`.
+    pub fn on_exec(&self, needle: &str, result: ExecResult) {
+        self.script
+            .lock()
+            .unwrap()
+            .insert(0, (needle.to_string(), result));
+    }
+
+    pub fn fail(&self, method: &str) {
+        *self.fail_method.lock().unwrap() = Some(method.to_string());
+    }
+
+    pub fn calls(&self) -> Vec<Call> {
+        self.calls.lock().unwrap().clone()
+    }
+
+    pub fn exec_commands(&self) -> Vec<String> {
+        self.calls()
+            .into_iter()
+            .filter_map(|c| match c {
+                Call::Exec { req, .. } => Some(req.command),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn record(&self, name: &str, call: Call) -> Result<()> {
+        self.events.lock().unwrap().push(format!("boat.{name}"));
+        self.calls.lock().unwrap().push(call);
+        if self.fail_method.lock().unwrap().as_deref() == Some(name) {
+            return Err(Error::Boat {
+                status: 500,
+                code: "internal".into(),
+                message: format!("fake {name} failure"),
+            });
+        }
+        Ok(())
+    }
+}
+
+pub fn pairing_json() -> String {
+    format!(
+        r#"{{"id":"p1","credential":"{CREDENTIAL}","label":"kifune","scopes":[],"expiresAt":"2026-12-01T00:05:00Z"}}"#
+    )
+}
+
+fn sandbox(state: &str) -> Sandbox {
+    Sandbox {
+        id: SANDBOX_ID.into(),
+        state: state.into(),
+        ..Sandbox::default()
+    }
+}
+
+impl BoatApi for FakeBoat {
+    fn create(&self, req: &CreateSandbox) -> Result<Sandbox> {
+        self.record("create", Call::Create(req.clone()))?;
+        Ok(sandbox("provisioning"))
+    }
+
+    fn get(&self, id: &str) -> Result<Sandbox> {
+        self.record("get", Call::Get(id.into()))?;
+        Ok(sandbox("idle"))
+    }
+
+    fn list_labelled(&self, label: &str) -> Result<Vec<Sandbox>> {
+        self.record("list", Call::List(label.into()))?;
+        let ids = self.labelled.lock().unwrap().clone();
+        Ok(ids
+            .into_iter()
+            .map(|id| Sandbox {
+                id,
+                ..sandbox("idle")
+            })
+            .collect())
+    }
+
+    fn delete(&self, id: &str) -> Result<()> {
+        self.record("delete", Call::Delete(id.into()))
+    }
+
+    fn exec(&self, id: &str, req: &ExecRequest) -> Result<ExecResult> {
+        let call = Call::Exec {
+            id: id.into(),
+            req: req.clone(),
+        };
+        self.record("exec", call)?;
+        let script = self.script.lock().unwrap();
+        let hit = script
+            .iter()
+            .find(|(n, _)| req.command.contains(n.as_str()));
+        Ok(hit.map_or_else(|| ok(""), |(_, r)| r.clone()))
+    }
+
+    fn write_file(&self, id: &str, path: &str, content: &str) -> Result<()> {
+        let call = Call::WriteFile {
+            id: id.into(),
+            path: path.into(),
+            content: content.into(),
+        };
+        self.record("write_file", call)
+    }
+
+    fn host(&self, id: &str, port: u16, public: bool, localhost: bool) -> Result<HostedPort> {
+        let call = Call::Host {
+            id: id.into(),
+            port,
+            public,
+            localhost,
+        };
+        self.record("host", call)?;
+        Ok(HostedPort {
+            url: HOST_URL.into(),
+            is_protected: !public,
+        })
+    }
+}
+
+/// A T3 fake that records link and unlink in the shared log.
+pub struct FakeT3 {
+    pub events: Events,
+    pub enabled: bool,
+    pub link_error: Option<String>,
+    pub unlink_error: Option<String>,
+}
+
+impl FakeT3 {
+    pub fn new(events: &Events) -> Self {
+        FakeT3 {
+            events: events.clone(),
+            enabled: true,
+            link_error: None,
+            unlink_error: None,
+        }
+    }
+
+    fn log(&self, what: String) {
+        self.events.lock().unwrap().push(what);
+    }
+}
+
+impl T3Cli for FakeT3 {
+    fn version(&self) -> Result<String> {
+        self.log("t3.version".into());
+        Ok("0.1.13".into())
+    }
+
+    fn linked_environments_enabled(&self) -> Result<bool> {
+        Ok(self.enabled)
+    }
+
+    fn link(&self, url: &str, pairing_code: &str, access: &str) -> Result<LinkedEnv> {
+        self.log(format!("t3.link:{url}:{access}"));
+        if let Some(msg) = &self.link_error {
+            // The message echoes the code, like a careless CLI might.
+            return Err(Error::T3(format!("{msg} (code {pairing_code})")));
+        }
+        Ok(LinkedEnv {
+            environment_id: ENV_ID.into(),
+            label: None,
+            urls: vec![url.into()],
+            access: Some(access.into()),
+            status: None,
+        })
+    }
+
+    fn list(&self) -> Result<Vec<LinkedEnv>> {
+        Ok(Vec::new())
+    }
+
+    fn unlink(&self, environment_id: &str) -> Result<()> {
+        self.log(format!("t3.unlink:{environment_id}"));
+        match &self.unlink_error {
+            Some(msg) => Err(Error::T3(msg.clone())),
+            None => Ok(()),
+        }
+    }
+}
+
+/// Hands out `GH_TOKEN` for any user and records each user it was asked for.
+#[derive(Default)]
+pub struct FakeGitHub {
+    pub asked: Mutex<Vec<String>>,
+}
+
+impl FakeGitHub {
+    pub fn asked(&self) -> Vec<String> {
+        self.asked.lock().unwrap().clone()
+    }
+}
+
+impl GitHubToken for FakeGitHub {
+    fn token(&self, user: &str) -> Result<String> {
+        self.asked.lock().unwrap().push(user.to_string());
+        Ok(GH_TOKEN.into())
+    }
+}
+
+/// A store in a fresh temp directory. The directory goes away on drop.
+pub struct TempStore {
+    pub dir: PathBuf,
+    pub store: Store,
+}
+
+impl TempStore {
+    pub fn new() -> Self {
+        static N: AtomicUsize = AtomicUsize::new(0);
+        let nanos = UNIX_EPOCH.elapsed().unwrap().as_nanos();
+        let n = N.fetch_add(1, Ordering::SeqCst);
+        let dir = std::env::temp_dir().join(format!(
+            "kifune-bootstrap-{}-{nanos}-{n}",
+            std::process::id()
+        ));
+        TempStore {
+            store: Store::open(&dir),
+            dir,
+        }
+    }
+}
+
+impl Drop for TempStore {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+pub fn events() -> Events {
+    Arc::new(Mutex::new(Vec::new()))
+}
+
+pub fn exec_env(call: &Call) -> Option<BTreeMap<String, String>> {
+    match call {
+        Call::Exec { req, .. } => Some(req.env.clone()),
+        _ => None,
+    }
+}

@@ -1,0 +1,212 @@
+//! The remote steps of `up` and `down`, run through `BoatApi`, `T3Cli` and
+//! `GitHubToken`.
+//!
+//! `up` checks everything it can before `create`, so a refusal costs no
+//! sandbox. After `create`, any failed step rolls back: unlink if linked,
+//! then delete, then forget the state entry.
+
+use std::time::{Instant, UNIX_EPOCH};
+
+use crate::boat::BoatApi;
+use crate::config::Config;
+use crate::error::{Error, Result};
+use crate::github::GitHubToken;
+use crate::guard::{self, RepoRef};
+use crate::state::Store;
+use crate::t3::T3Cli;
+
+mod provision;
+pub mod remote;
+mod step;
+mod teardown;
+
+use step::{Secrets, wrap};
+
+/// The longest git ref that `up` accepts.
+const MAX_REF_LEN: usize = 200;
+
+/// The JSON object that `kifune up` prints on success.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpOutcome {
+    pub sandbox_id: String,
+    pub environment_id: String,
+    pub project_id: String,
+    pub project_path: String,
+    pub url: String,
+}
+
+/// The services that `up` calls.
+pub struct Deps<'a> {
+    pub boat: &'a dyn BoatApi,
+    pub t3: &'a dyn T3Cli,
+    pub gh: &'a dyn GitHubToken,
+    pub store: &'a Store,
+}
+
+/// Runs `up` and prints one progress line per step on stderr. Each line
+/// carries the seconds since the start, so a reader can time each step.
+pub fn up(
+    boat: &dyn BoatApi,
+    t3: &dyn T3Cli,
+    gh: &dyn GitHubToken,
+    cfg: &Config,
+    repo: &RepoRef,
+    git_ref: Option<&str>,
+    store: &Store,
+) -> Result<UpOutcome> {
+    let start = Instant::now();
+    let progress =
+        |step: &str| eprintln!("kifune: {step}... ({:.1} s)", start.elapsed().as_secs_f64());
+    let deps = Deps {
+        boat,
+        t3,
+        gh,
+        store,
+    };
+    let outcome = up_with_progress(&deps, cfg, repo, git_ref, &progress)?;
+    eprintln!("kifune: up done ({:.1} s)", start.elapsed().as_secs_f64());
+    Ok(outcome)
+}
+
+/// Runs `up` and calls `progress` with each step name as the step starts.
+pub fn up_with_progress(
+    deps: &Deps<'_>,
+    cfg: &Config,
+    repo: &RepoRef,
+    git_ref: Option<&str>,
+    progress: &dyn Fn(&str),
+) -> Result<UpOutcome> {
+    progress("guard");
+    guard::check(repo, &cfg.allowed_owners)?;
+    if let Some(r) = git_ref {
+        check_git_ref(r)?;
+    }
+    progress("t3-version");
+    let version = local_version(deps.t3)?;
+    progress("gh-token");
+    let mut secrets = Secrets::default();
+    // The token belongs to the pinned account, never to the repo owner.
+    let token = deps
+        .gh
+        .token(&cfg.github_user)
+        .map_err(|e| wrap("gh-token", e, &secrets))?;
+    secrets.add(&token);
+    progress("create");
+    let sandbox = deps
+        .boat
+        .create(&provision::create_request(cfg, repo))
+        .map_err(|e| wrap("create", e, &secrets))?;
+    let mut run = provision::Run {
+        deps,
+        cfg,
+        repo,
+        id: sandbox.id,
+        created_at: UNIX_EPOCH.elapsed().map_or(0, |d| d.as_secs()),
+        secrets,
+        env_id: None,
+        progress,
+    };
+    run.provision(git_ref, &version, &token)
+        .map_err(|e| run.rollback(e))
+}
+
+/// Unlinks the T3 environment that state holds for `sandbox_id`, deletes
+/// the sandbox, and removes the state entry. Running it twice is safe.
+pub fn down(boat: &dyn BoatApi, t3: &dyn T3Cli, store: &Store, sandbox_id: &str) -> Result<()> {
+    check_sandbox_id(sandbox_id)?;
+    let env_id = teardown::tracked_env_id(store, sandbox_id)?;
+    teardown::teardown(boat, t3, store, sandbox_id, env_id.as_deref())
+}
+
+/// Returns the local T3 version, and requires linked environments on.
+fn local_version(t3: &dyn T3Cli) -> Result<String> {
+    let none = Secrets::default();
+    let version = t3.version().map_err(|e| wrap("t3-version", e, &none))?;
+    let enabled = t3
+        .linked_environments_enabled()
+        .map_err(|e| wrap("t3-version", e, &none))?;
+    if !enabled {
+        return Err(Error::Config(
+            "linked environments are off in local T3 Code. Turn on Settings > Labs > Linked environments, then run kifune up again".to_string(),
+        ));
+    }
+    Ok(version)
+}
+
+/// Accepts a git ref of `[A-Za-z0-9._/-]`, at most 200 characters, with no
+/// leading `-` and no `..`. The ref goes into a remote shell string and a
+/// git argument, so the rule is strict even after quoting.
+pub fn check_git_ref(r: &str) -> Result<()> {
+    let allowed = |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '/' | '-');
+    let ok = !r.is_empty()
+        && r.len() <= MAX_REF_LEN
+        && !r.starts_with('-')
+        && !r.contains("..")
+        && r.chars().all(allowed);
+    if ok {
+        return Ok(());
+    }
+    Err(Error::Usage(format!(
+        "invalid git ref {r:?}: use letters, digits, '.', '_', '/' and '-', no leading '-', no '..', at most {MAX_REF_LEN} characters"
+    )))
+}
+
+/// Accepts `bx_` plus 8 lowercase letters or digits, the boat id form.
+pub fn check_sandbox_id(id: &str) -> Result<()> {
+    let ok = id.strip_prefix("bx_").is_some_and(|t| {
+        t.len() == 8
+            && t.bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+    });
+    if ok {
+        return Ok(());
+    }
+    Err(Error::Usage(format!(
+        "invalid sandbox id {id:?}: expected bx_ and 8 lowercase letters or digits"
+    )))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn git_ref_rule() {
+        for ok in ["main", "feature/1-kifune-v1", "v1.2.3", "a_b"] {
+            assert!(check_git_ref(ok).is_ok(), "{ok}");
+        }
+        let long = "a".repeat(201);
+        for bad in [
+            "",
+            "-x",
+            "a..b",
+            "a b",
+            "a;b",
+            "$(id)",
+            "a\nb",
+            "a'b",
+            long.as_str(),
+        ] {
+            assert!(
+                matches!(check_git_ref(bad), Err(Error::Usage(_))),
+                "{bad:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn sandbox_id_rule() {
+        assert!(check_sandbox_id("bx_example1").is_ok());
+        for bad in [
+            "",
+            "bx_",
+            "bx_ABCDEFGH",
+            "bx_1234567",
+            "x_12345678",
+            "bx_1234567;",
+        ] {
+            assert!(check_sandbox_id(bad).is_err(), "{bad:?}");
+        }
+    }
+}

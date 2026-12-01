@@ -1,0 +1,19 @@
+//! kifune: offload heavy work from T3 Code to boat.dev sandboxes.
+//!
+//! The binary in `main.rs` parses arguments and calls into this library.
+//! Each module below has one owner task in `docs/specs/done/kifune-spec.md`.
+
+pub mod boat;
+pub mod bootstrap;
+pub mod commands;
+pub mod config;
+pub mod error;
+pub mod github;
+pub mod guard;
+pub mod mcp;
+pub mod reaper;
+pub mod shell;
+pub mod state;
+pub mod t3;
+
+pub use error::{Error, Result};

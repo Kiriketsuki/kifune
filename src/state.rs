@@ -1,0 +1,352 @@
+//! `~/.kifune/state.json`: the sandboxes that kifune tracks.
+//!
+//! The CLI and the MCP reaper thread both write the file, so `update` holds a
+//! lock file for the whole read-modify-write. Each write goes to a temp file
+//! in the same directory and then replaces `state.json` with a rename, so a
+//! reader never sees half a file.
+
+use std::fs::{self, OpenOptions};
+use std::io::{self, ErrorKind, Write};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use serde::{Deserialize, Serialize};
+
+use crate::error::{Error, Result};
+
+const STATE_FILE: &str = "state.json";
+const LOCK_FILE: &str = "state.lock";
+const SCHEMA_VERSION: u32 = 1;
+
+/// A lock older than this comes from a crashed process.
+const STALE_AFTER: Duration = Duration::from_secs(60);
+const RETRY_EVERY: Duration = Duration::from_millis(50);
+const LOCK_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// One tracked sandbox. Times are unix seconds.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Entry {
+    pub sandbox_id: String,
+    pub environment_id: Option<String>,
+    pub repo: String,
+    pub url: Option<String>,
+    pub created_at: u64,
+    pub last_busy_at: Option<u64>,
+    pub ever_busy: bool,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct State {
+    pub version: u32,
+    pub sandboxes: Vec<Entry>,
+}
+
+/// A new state starts at schema version 1. A derived default gives 0.
+impl Default for State {
+    fn default() -> Self {
+        State {
+            version: SCHEMA_VERSION,
+            sandboxes: Vec::new(),
+        }
+    }
+}
+
+/// Returns a new state that holds `entry`. An entry with the same
+/// `sandbox_id` is replaced, so a retried `up` never tracks one sandbox twice.
+pub fn with_entry(state: &State, entry: Entry) -> State {
+    let others: Vec<Entry> = without(state, &entry.sandbox_id).sandboxes;
+    State {
+        version: state.version,
+        sandboxes: others.into_iter().chain(std::iter::once(entry)).collect(),
+    }
+}
+
+/// Returns a new state without the entry for `sandbox_id`.
+pub fn without(state: &State, sandbox_id: &str) -> State {
+    State {
+        version: state.version,
+        sandboxes: state
+            .sandboxes
+            .iter()
+            .filter(|e| e.sandbox_id != sandbox_id)
+            .cloned()
+            .collect(),
+    }
+}
+
+/// Returns a new state where `sandbox_id` was busy at `at`. The new
+/// `last_busy_at` is the later of the old value and `at`, so an old thread
+/// time never moves the idle clock back. An unknown id gives an unchanged
+/// copy.
+pub fn mark_busy(state: &State, sandbox_id: &str, at: u64) -> State {
+    let mark = |e: &Entry| {
+        if e.sandbox_id != sandbox_id {
+            return e.clone();
+        }
+        Entry {
+            last_busy_at: Some(e.last_busy_at.map_or(at, |old| old.max(at))),
+            ever_busy: true,
+            ..e.clone()
+        }
+    };
+    State {
+        version: state.version,
+        sandboxes: state.sandboxes.iter().map(mark).collect(),
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct Store {
+    dir: PathBuf,
+}
+
+impl Store {
+    /// Points the store at `<dir>/state.json`. It does not touch the disk.
+    pub fn open(dir: &Path) -> Store {
+        Store {
+            dir: dir.to_path_buf(),
+        }
+    }
+
+    /// Returns the path of `state.json`.
+    pub fn path(&self) -> PathBuf {
+        self.dir.join(STATE_FILE)
+    }
+
+    /// Returns the path of the lock file.
+    pub fn lock_path(&self) -> PathBuf {
+        self.dir.join(LOCK_FILE)
+    }
+
+    /// Reads the state without the lock. A missing file gives an empty state.
+    /// A corrupt file is an error, and the file stays as it is.
+    pub fn load(&self) -> Result<State> {
+        read_state(&self.path())
+    }
+
+    /// Runs `f` on the current state under the lock and saves what `f`
+    /// returns. `f` builds a new `State` and does not mutate the old one.
+    /// `f` must be fast: another process breaks a lock older than 60 s.
+    pub fn update<F: FnOnce(State) -> State>(&self, f: F) -> Result<State> {
+        self.update_with_timeout(LOCK_TIMEOUT, f)
+    }
+
+    fn update_with_timeout<F: FnOnce(State) -> State>(
+        &self,
+        timeout: Duration,
+        f: F,
+    ) -> Result<State> {
+        // `open` does not touch the disk, so the first update makes the dir.
+        fs::create_dir_all(&self.dir)?;
+        let _lock = LockGuard::acquire(&self.lock_path(), timeout)?;
+        let next = f(self.load()?);
+        write_atomic(&self.path(), &next)?;
+        Ok(next)
+    }
+}
+
+fn read_state(path: &Path) -> Result<State> {
+    let text = match fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(State::default()),
+        Err(e) => return Err(e.into()),
+    };
+    let state: State = serde_json::from_str(&text)
+        .map_err(|e| invalid_data(format!("corrupt state file {}: {e}", path.display())))?;
+    if state.version != SCHEMA_VERSION {
+        let msg = format!(
+            "state file {} has version {}, want {SCHEMA_VERSION}",
+            path.display(),
+            state.version
+        );
+        return Err(invalid_data(msg));
+    }
+    Ok(state)
+}
+
+fn invalid_data(msg: String) -> Error {
+    Error::Io(io::Error::new(ErrorKind::InvalidData, msg))
+}
+
+/// Writes `state` to a temp file, syncs it, then renames it over `path`.
+/// The temp file sits in the same directory, so the rename stays on one
+/// file system and replaces the target in one step.
+fn write_atomic(path: &Path, state: &State) -> Result<()> {
+    let text = serde_json::to_string_pretty(state)? + "\n";
+    let tmp = temp_path(path);
+    let written = write_synced(&tmp, text.as_bytes()).and_then(|()| fs::rename(&tmp, path));
+    if written.is_err() {
+        // The write already failed and that error goes back to the caller.
+        // A failed cleanup leaves only a stray temp file, which is harmless.
+        let _ = fs::remove_file(&tmp);
+    }
+    written.map_err(Error::from)
+}
+
+fn temp_path(path: &Path) -> PathBuf {
+    let nanos = UNIX_EPOCH.elapsed().map_or(0, |d| d.as_nanos());
+    path.with_file_name(format!("{STATE_FILE}.tmp-{}-{nanos}", std::process::id()))
+}
+
+fn write_synced(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let mut file = fs::File::create(path)?;
+    file.write_all(bytes)?;
+    file.flush()?;
+    file.sync_all()
+}
+
+/// Holds `state.lock` and removes it on drop, so an early return or a panic
+/// still releases the lock. The guard keeps only the path: the file handle
+/// closes right after the create, because Windows cannot delete an open file.
+struct LockGuard {
+    path: PathBuf,
+}
+
+impl LockGuard {
+    fn acquire(path: &Path, timeout: Duration) -> Result<LockGuard> {
+        let start = Instant::now();
+        loop {
+            match try_create_lock(path) {
+                Ok(()) => return Ok(LockGuard { path: path.into() }),
+                Err(e) if is_contended(&e) => {}
+                Err(e) => return Err(e.into()),
+            }
+            // Known v1 limit: two writers can see the same stale lock. If the
+            // first one breaks it and takes a new lock, the second one can
+            // then remove that new lock, and both write. A lock goes stale
+            // only after a crash, so this race needs a crash plus two
+            // waiting writers in the same 50 ms window.
+            if is_stale(path) && fs::remove_file(path).is_ok() {
+                continue;
+            }
+            if start.elapsed() >= timeout {
+                return Err(lock_timeout(path, timeout));
+            }
+            std::thread::sleep(RETRY_EVERY);
+        }
+    }
+}
+
+impl Drop for LockGuard {
+    fn drop(&mut self) {
+        // Drop cannot return an error. If the remove fails, the lock goes
+        // stale after 60 s and the next writer breaks it.
+        let _ = fs::remove_file(&self.path);
+    }
+}
+
+/// Creates the lock with create-new semantics and writes the pid and the
+/// unix time into it, so a person can see who holds it.
+fn try_create_lock(path: &Path) -> io::Result<()> {
+    let mut file = OpenOptions::new().write(true).create_new(true).open(path)?;
+    let now = UNIX_EPOCH.elapsed().map_or(0, |d| d.as_secs());
+    let written = writeln!(file, "{} {now}", std::process::id());
+    drop(file);
+    if let Err(e) = written {
+        let _ = fs::remove_file(path);
+        return Err(e);
+    }
+    Ok(())
+}
+
+/// On Windows, `create_new` on a file that waits for deletion gives
+/// `PermissionDenied`. That is contention, not a real permission fault.
+fn is_contended(e: &io::Error) -> bool {
+    e.kind() == ErrorKind::AlreadyExists
+        || (cfg!(windows) && e.kind() == ErrorKind::PermissionDenied)
+}
+
+/// True when the lock mtime is more than 60 s old. A future mtime is not
+/// stale, so clock skew never breaks a live lock.
+fn is_stale(path: &Path) -> bool {
+    fs::metadata(path)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|mtime| SystemTime::now().duration_since(mtime).ok())
+        .is_some_and(|age| age > STALE_AFTER)
+}
+
+fn lock_timeout(path: &Path, timeout: Duration) -> Error {
+    Error::Io(io::Error::new(
+        ErrorKind::TimedOut,
+        format!(
+            "state lock {} is held by another kifune process. Waited {} ms. If no kifune runs, delete the file",
+            path.display(),
+            timeout.as_millis()
+        ),
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn entry(id: &str) -> Entry {
+        Entry {
+            sandbox_id: id.into(),
+            environment_id: None,
+            repo: "Kiriketsuki/kifune".into(),
+            url: None,
+            created_at: 100,
+            last_busy_at: None,
+            ever_busy: false,
+        }
+    }
+
+    #[test]
+    fn default_state_is_version_one() {
+        let s = State::default();
+        assert_eq!(s.version, 1);
+        assert!(s.sandboxes.is_empty());
+    }
+
+    #[test]
+    fn with_entry_replaces_same_id() {
+        let s = with_entry(&with_entry(&State::default(), entry("a")), entry("b"));
+        let replaced = Entry {
+            created_at: 7,
+            ..entry("a")
+        };
+        let s2 = with_entry(&s, replaced.clone());
+        assert_eq!(s2.sandboxes, vec![entry("b"), replaced]);
+        assert_eq!(s.sandboxes.len(), 2, "the input state is unchanged");
+    }
+
+    #[test]
+    fn without_and_mark_busy() {
+        let s = with_entry(&with_entry(&State::default(), entry("a")), entry("b"));
+        assert_eq!(without(&s, "a").sandboxes, vec![entry("b")]);
+        let busy = mark_busy(&s, "b", 500);
+        assert_eq!(busy.sandboxes[1].last_busy_at, Some(500));
+        assert!(busy.sandboxes[1].ever_busy);
+        assert_eq!(busy.sandboxes[0], entry("a"));
+        assert_eq!(mark_busy(&s, "zzz", 1), s);
+        let earlier = mark_busy(&busy, "b", 400);
+        assert_eq!(
+            earlier.sandboxes[1].last_busy_at,
+            Some(500),
+            "never moves back"
+        );
+    }
+
+    #[test]
+    fn live_lock_blocks_then_times_out() {
+        let dir = std::env::temp_dir().join(format!(
+            "kifune-state-lock-{}-{}",
+            std::process::id(),
+            UNIX_EPOCH.elapsed().unwrap().as_nanos()
+        ));
+        let store = Store::open(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(store.lock_path(), "1 1").unwrap();
+        let start = Instant::now();
+        let err = store
+            .update_with_timeout(Duration::from_millis(200), |s| s)
+            .unwrap_err();
+        assert!(start.elapsed() >= Duration::from_millis(200));
+        assert!(err.to_string().contains("state.lock"), "{err}");
+        assert!(store.lock_path().exists(), "a live lock is never broken");
+        assert!(!store.path().exists(), "no write without the lock");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+}

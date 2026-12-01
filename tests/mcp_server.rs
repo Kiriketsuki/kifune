@@ -1,0 +1,382 @@
+//! Drives `mcp::serve_with` with an in-memory reader and writer.
+
+#[path = "mcp_fakes/mod.rs"]
+mod fakes;
+
+use std::io::{BufRead, Cursor, Read};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+use fakes::{FakeBoat, FakeT3, Log, TempDir, calls};
+use kifune::config::Config;
+use kifune::github::GitHubToken;
+use kifune::mcp::{Ctx, Options, serve_with};
+use serde_json::{Value, json};
+
+const MODERN: &str = "2026-07-28";
+
+/// Counts token reads, so a test can prove the guard ran first.
+struct CountingGh(Log);
+
+impl GitHubToken for CountingGh {
+    fn token(&self, owner: &str) -> kifune::Result<String> {
+        self.0.lock().unwrap().push(format!("gh.token {owner}"));
+        Ok("tok".into())
+    }
+}
+
+fn ctx(boat: FakeBoat, log: &Log, dir: &TempDir) -> Ctx {
+    Ctx {
+        boat: Box::new(boat),
+        t3: Box::new(FakeT3 { log: log.clone() }),
+        cfg: Config::default(),
+        store: dir.store(),
+    }
+}
+
+fn opts(log: &Log, reap_every: Option<Duration>) -> Options {
+    Options {
+        gh: Box::new(CountingGh(log.clone())),
+        reap_every,
+    }
+}
+
+/// Sends `lines` and returns the replies. Every output line must parse as
+/// exactly one JSON-RPC 2.0 message.
+fn run(ctx: &Ctx, opts: &Options, lines: &[String]) -> Vec<Value> {
+    let input = lines.join("\n") + "\n";
+    let mut out = Vec::new();
+    serve_with(Cursor::new(input), &mut out, ctx, opts).unwrap();
+    let text = String::from_utf8(out).unwrap();
+    assert!(text.is_empty() || text.ends_with('\n'));
+    text.lines()
+        .map(|l| {
+            let v: Value = serde_json::from_str(l).unwrap_or_else(|e| panic!("{e}: {l}"));
+            assert_eq!(v["jsonrpc"], "2.0", "{l}");
+            v
+        })
+        .collect()
+}
+
+fn session(boat: FakeBoat, log: &Log, lines: &[Value]) -> Vec<Value> {
+    let dir = TempDir::new("mcp");
+    let lines: Vec<String> = lines.iter().map(Value::to_string).collect();
+    run(&ctx(boat, log, &dir), &opts(log, None), &lines)
+}
+
+fn req(id: u64, method: &str, params: Value) -> Value {
+    json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params})
+}
+
+fn modern_meta(version: &str) -> Value {
+    json!({
+        "io.modelcontextprotocol/protocolVersion": version,
+        "io.modelcontextprotocol/clientCapabilities": {}
+    })
+}
+
+fn call(id: u64, name: &str, args: Value) -> Value {
+    req(id, "tools/call", json!({"name": name, "arguments": args}))
+}
+
+fn text_of(reply: &Value) -> String {
+    reply["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap()
+        .to_string()
+}
+
+#[test]
+fn legacy_handshake_then_tool_list() {
+    let log = Log::default();
+    let init = req(
+        1,
+        "initialize",
+        json!({"protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": {"name": "t", "version": "1"}}),
+    );
+    let note = json!({"jsonrpc": "2.0", "method": "notifications/initialized"});
+    let out = session(
+        FakeBoat::new(&log),
+        &log,
+        &[init, note, req(2, "tools/list", json!({}))],
+    );
+    assert_eq!(out.len(), 2, "a notification gets no reply");
+    let r = &out[0]["result"];
+    assert_eq!(r["protocolVersion"], "2025-11-25");
+    assert_eq!(r["capabilities"], json!({"tools": {}}));
+    assert_eq!(r["serverInfo"]["name"], "kifune");
+    assert_eq!(r["serverInfo"]["version"], env!("CARGO_PKG_VERSION"));
+    let text = r["instructions"].as_str().unwrap();
+    assert!(
+        text.contains("boat_up") && text.contains("delegate_task"),
+        "{text}"
+    );
+    assert!(
+        text.contains(
+            "On the sandbox, gh and git are signed in as Kiriketsuki. \
+             Agents there can commit, push, and open PRs."
+        ),
+        "{text}"
+    );
+    check_tool_list(&out[1]["result"]["tools"]);
+    assert!(calls(&log).is_empty());
+}
+
+fn check_tool_list(tools: &Value) {
+    let names: Vec<&str> = tools
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["boat_up", "boat_list", "boat_down", "boat_exec"]);
+    for t in tools.as_array().unwrap() {
+        assert_eq!(t["inputSchema"]["type"], "object", "{t}");
+        assert!(t["description"].is_string());
+    }
+    assert_eq!(tools[0]["inputSchema"]["required"], json!(["repo"]));
+    let timeout = &tools[3]["inputSchema"]["properties"]["timeout_seconds"];
+    assert_eq!(timeout["type"], "integer");
+    assert_eq!(
+        (timeout["minimum"].clone(), timeout["maximum"].clone()),
+        (json!(1), json!(600))
+    );
+}
+
+#[test]
+fn initialize_answers_a_supported_legacy_version() {
+    let log = Log::default();
+    let old = req(1, "initialize", json!({"protocolVersion": "2024-11-05"}));
+    let mid = req(2, "initialize", json!({"protocolVersion": "2025-06-18"}));
+    let modern = req(3, "initialize", json!({"protocolVersion": MODERN}));
+    let out = session(FakeBoat::new(&log), &log, &[old, mid, modern]);
+    let versions: Vec<&Value> = out
+        .iter()
+        .map(|r| &r["result"]["protocolVersion"])
+        .collect();
+    assert_eq!(
+        versions,
+        [
+            &json!("2025-11-25"),
+            &json!("2025-06-18"),
+            &json!("2025-11-25")
+        ]
+    );
+}
+
+#[test]
+fn refused_repo_is_a_tool_error_with_zero_boat_calls() {
+    let log = Log::default();
+    let c = call(7, "boat_up", json!({"repo": "other-org/x"}));
+    let out = session(FakeBoat::new(&log), &log, &[c]);
+    assert_eq!(out[0]["id"], 7);
+    assert_eq!(out[0]["result"]["isError"], true);
+    let text = text_of(&out[0]);
+    assert!(
+        text.contains("refused") && text.contains("other-org"),
+        "{text}"
+    );
+    assert!(text.contains("Kiriketsuki"), "{text}");
+    assert!(calls(&log).is_empty(), "{:?}", calls(&log));
+}
+
+#[test]
+fn protocol_faults_get_json_rpc_errors() {
+    let log = Log::default();
+    let dir = TempDir::new("mcp-faults");
+    let lines = [
+        "{not json".to_string(),
+        req(1, "nope/method", json!({})).to_string(),
+        call(2, "boat_fly", json!({})).to_string(),
+        req(3, "tools/call", json!({"arguments": {}})).to_string(),
+        json!({"id": 4, "method": "ping"}).to_string(),
+        "[1, 2]".to_string(),
+        req(
+            5,
+            "tools/call",
+            json!({"name": "boat_list", "arguments": [1]}),
+        )
+        .to_string(),
+        json!({"jsonrpc": "2.0", "method": "nope/notification"}).to_string(),
+        json!({"jsonrpc": "2.0", "id": 9, "result": {}}).to_string(),
+    ];
+    let out = run(
+        &ctx(FakeBoat::new(&log), &log, &dir),
+        &opts(&log, None),
+        &lines,
+    );
+    let codes: Vec<(Value, Value)> = out
+        .iter()
+        .map(|r| (r["id"].clone(), r["error"]["code"].clone()))
+        .collect();
+    assert_eq!(
+        codes,
+        [
+            (Value::Null, json!(-32700)),
+            (json!(1), json!(-32601)),
+            (json!(2), json!(-32602)),
+            (json!(3), json!(-32602)),
+            (json!(4), json!(-32600)),
+            (Value::Null, json!(-32600)),
+            (json!(5), json!(-32602)),
+        ]
+    );
+}
+
+#[test]
+fn modern_request_with_unsupported_version_gets_32022() {
+    let log = Log::default();
+    let r = req(1, "tools/list", json!({"_meta": modern_meta("1900-01-01")}));
+    let out = session(FakeBoat::new(&log), &log, &[r]);
+    let err = &out[0]["error"];
+    assert_eq!(err["code"], -32022);
+    assert_eq!(err["data"]["requested"], "1900-01-01");
+    let supported = err["data"]["supported"].as_array().unwrap();
+    assert!(supported.contains(&json!(MODERN)));
+    assert!(supported.contains(&json!("2025-11-25")));
+}
+
+#[test]
+fn modern_requests_need_no_handshake() {
+    let log = Log::default();
+    let meta = modern_meta(MODERN);
+    let no_caps = json!({"io.modelcontextprotocol/protocolVersion": MODERN});
+    let lines = [
+        req(1, "server/discover", json!({"_meta": meta})),
+        req(2, "tools/list", json!({"_meta": meta})),
+        req(3, "tools/list", json!({"_meta": no_caps})),
+        req(4, "ping", json!({"_meta": meta})),
+    ];
+    let out = session(FakeBoat::new(&log), &log, &lines);
+    let discover = &out[0]["result"];
+    assert!(
+        discover["supportedVersions"]
+            .as_array()
+            .unwrap()
+            .contains(&json!(MODERN))
+    );
+    assert_eq!(discover["resultType"], "complete");
+    assert_eq!(discover["cacheScope"], "private");
+    assert_eq!(out[1]["result"]["cacheScope"], "public");
+    for r in [discover, &out[1]["result"]] {
+        assert!(r["ttlMs"].as_u64().is_some(), "{r}");
+    }
+    let info = &out[1]["result"]["_meta"]["io.modelcontextprotocol/serverInfo"];
+    assert_eq!(info["name"], "kifune");
+    check_tool_list(&out[1]["result"]["tools"]);
+    assert_eq!(out[2]["error"]["code"], -32602);
+    assert_eq!(out[3]["result"]["resultType"], "complete");
+}
+
+#[test]
+fn list_exec_and_down_act_only_on_kifune_sandboxes() {
+    let log = Log::default();
+    let key = concat!("boat", "_leakedkeyvalue000000000000000000");
+    let boat = FakeBoat::new(&log)
+        .with_sandbox("bx_aaaa0001", "2026-12-01T11:00:00Z")
+        .with_exec("bx_aaaa0001", &format!("ok\nkey={key}\n"));
+    let lines = [
+        call(1, "boat_list", json!({})),
+        call(
+            2,
+            "boat_exec",
+            json!({"sandbox_id": "bx_zzzz9999", "command": "ls"}),
+        ),
+        call(
+            3,
+            "boat_exec",
+            json!({"sandbox_id": "bx_aaaa0001", "command": "ls"}),
+        ),
+        call(
+            4,
+            "boat_exec",
+            json!({"sandbox_id": "bx_aaaa0001", "command": "ls", "timeout_seconds": 0}),
+        ),
+        call(5, "boat_down", json!({"sandbox_id": "all"})),
+    ];
+    let out = session(boat, &log, &lines);
+    let flags: Vec<&Value> = out.iter().map(|r| &r["result"]["isError"]).collect();
+    assert_eq!(
+        flags,
+        [
+            &json!(false),
+            &json!(true),
+            &json!(false),
+            &json!(true),
+            &json!(false)
+        ]
+    );
+    assert!(text_of(&out[0]).contains("\"sandboxId\": \"bx_aaaa0001\""));
+    let exec = text_of(&out[2]);
+    assert!(exec.contains("ok") && !exec.contains(key), "{exec}");
+    assert_eq!(
+        calls(&log)
+            .iter()
+            .filter(|c| c.starts_with("boat.exec"))
+            .count(),
+        1
+    );
+    assert!(calls(&log).contains(&"boat.delete bx_aaaa0001".to_string()));
+}
+
+/// A reader that waits before it reports EOF, so the reaper thread gets
+/// time to tick.
+struct SlowEof {
+    wait: Duration,
+    done: Mutex<bool>,
+}
+
+impl Read for SlowEof {
+    fn read(&mut self, _buf: &mut [u8]) -> std::io::Result<usize> {
+        Ok(0)
+    }
+}
+
+impl BufRead for SlowEof {
+    fn fill_buf(&mut self) -> std::io::Result<&[u8]> {
+        let mut done = self.done.lock().unwrap();
+        if !*done {
+            std::thread::sleep(self.wait);
+            *done = true;
+        }
+        Ok(&[])
+    }
+
+    fn consume(&mut self, _amt: usize) {}
+}
+
+#[test]
+fn reaper_thread_ticks_and_stops_at_eof() {
+    let log = Log::default();
+    let dir = TempDir::new("mcp-reaper");
+    let c = ctx(FakeBoat::new(&log), &log, &dir);
+    let input = SlowEof {
+        wait: Duration::from_millis(300),
+        done: Mutex::new(false),
+    };
+    let start = Instant::now();
+    serve_with(
+        input,
+        Vec::new(),
+        &c,
+        &opts(&log, Some(Duration::from_millis(20))),
+    )
+    .unwrap();
+    assert!(start.elapsed() < Duration::from_secs(5));
+    assert!(calls(&log).contains(&"boat.list kifune=1".to_string()));
+}
+
+#[test]
+fn reaper_waits_one_interval_before_the_first_pass() {
+    let log = Log::default();
+    let dir = TempDir::new("mcp-reaper-wait");
+    let c = ctx(FakeBoat::new(&log), &log, &dir);
+    let start = Instant::now();
+    let o = opts(&log, Some(Duration::from_secs(3600)));
+    serve_with(Cursor::new(""), Vec::new(), &c, &o).unwrap();
+    assert!(
+        start.elapsed() < Duration::from_secs(5),
+        "EOF stops the reaper"
+    );
+    assert!(calls(&log).is_empty());
+}

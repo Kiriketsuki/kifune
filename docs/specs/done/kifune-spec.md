@@ -25,11 +25,13 @@
 
 | # | Question | Raised By | Resolved |
 |:--|:---------|:----------|:---------|
-| 1 | Does `t3 environment link` work through a token-gated `boat host` URL, or does it need a public URL? | spec author | [ ] T9 settles it by experiment. Default if token-gated fails: public URL, protected by T3 pairing auth and the short sandbox life. |
-| 2 | Which pairing scopes are enough for a linked environment that runs delegated threads? | spec author | [ ] T9 settles it by experiment. Default: the full default scope set minus `settings:write`, `providers:manage`, `access:write`, `relay:*`. |
-| 3 | Are the Claude Code and Codex CLIs on the sandbox PATH by default, and does the boat credentials proxy sign them in? | spec author | [ ] T9 checks it. If not, bootstrap installs them. |
+| 1 | Does `t3 environment link` work through a token-gated `boat host` URL, or does it need a public URL? | spec author | [x] Probe 2026-12-01: token-gated FAILS. T3 drops the `?_token=` query and reports "answered, but not as a T3 Code environment this version understands". `public: true` works. kifune hosts port 3773 with `public: true, localhost: true`. T3 pairing auth and the short sandbox life protect it. |
+| 2 | Which pairing scopes are enough for a linked environment that runs delegated threads? | spec author | [x] The default scope set works. A narrower set is not tested. v1 keeps the default set, and kifune links with `--access full-access` by default. A live run on 2026-12-01 showed that `auto-accept-edits` stalls a delegated thread on its first shell command, because the approval prompt has no viewer. The sandbox is disposable and holds no local secrets, so full access is safe there. |
+| 3 | Are the Claude Code and Codex CLIs on the sandbox PATH by default, and does the boat credentials proxy sign them in? | spec author | [x] `claude` 2.1.333 and `codex` 0.172.0 are at `/usr/local/bin`. The boat env injects `CLAUDE_CODE_OAUTH_TOKEN` and `OPENAI_API_KEY` without the proxy. The proxy costs $1/day plus $1 per 1000 requests, so it stays off until the user decides. |
+| 4 | How does the sandbox clone a private repo? | probe | [x] No GitHub account is connected to boat, and `gh` on the sandbox is not logged in. kifune reads the local token with `gh auth token --user <owner>`, passes it only in the exec `env` field, clones with `https://x-access-token:${KIFUNE_GH_TOKEN}@github.com/<o>/<r>.git`, then resets the remote URL. The probe found no token left in `.git`. |
+| 5 | What JSON does `t3 thread list --json --project <id>` print on the sandbox? | probe | [x] T9 2026-12-01: a top-level array, `[]` for no threads. Each thread has `status` (`running`, `waiting` during a background task, `completed`), `updatedAt` and `createdAt` (RFC 3339), and `pendingBackgroundTasks`. `updatedAt` freezes during `waiting`, so busy comes from `status` and the task array. The latest `updatedAt` sets `last_busy_at` when no thread is busy. Fixtures: `tests/fixtures/t3/thread-list-*.json`. |
 
-None of these block the start. Each has a default and an experiment.
+Probe facts and redacted boat responses: `tests/fixtures/boat/*.json`.
 
 ---
 
@@ -37,7 +39,7 @@ None of these block the start. Each has a default and an experiment.
 
 ### Must-Have
 - **Repo guard**: `kifune up` refuses any repo whose GitHub owner is not in `allowed_owners`, before any boat or network call. Owner match is case-insensitive. Accepts `owner/name`, `https://github.com/owner/name(.git)`, and `git@github.com:owner/name.git`.
-- **Up**: `kifune up --repo <repo>` creates a sandbox, installs the same T3 version as the local CLI, starts the T3 server, exposes it, pairs, links it locally, clones the repo, adds it as a T3 project, and prints one JSON object `{sandboxId, environmentId, projectPath, url}`. Exit code 0.
+- **Up**: `kifune up --repo <repo> [--ref <branch>]` creates a sandbox, installs the same T3 version as the local CLI, starts the T3 server, exposes it, pairs, links it locally, clones the repo at `--ref` (default: the default branch), adds it as a T3 project, and prints one JSON object `{sandboxId, environmentId, projectId, projectPath, url}`. Exit code 0. The agent passes `environmentId` and `projectId` as `delegate_task` `target`. The sandbox clones from GitHub, so local changes must be pushed first.
 - **Rollback**: if any `up` step fails, kifune unlinks (if linked) and deletes the sandbox, then exits non-zero with the failing step name and its stderr.
 - **Down**: `kifune down <sandboxId|all>` unlinks the T3 environment, then deletes the sandbox, then removes it from state.
 - **List**: `kifune list` prints the managed sandboxes with state, age, idle time, and cost.
@@ -75,7 +77,7 @@ None of these block the start. Each has a default and an experiment.
 | `src/mcp.rs` | Stdio JSON-RPC 2.0 MCP server, no async runtime |
 
 **Data Model Changes**:
-- `~/.kifune/config.json`: `{ allowed_owners: ["Kiriketsuki"], idle_minutes: 10, ttl_minutes: 60, sandbox_type: "default", t3_access: "auto-accept-edits", base_snapshot: null, public_host: null }`. Every field is optional. Missing fields take these defaults.
+- `~/.kifune/config.json`: `{ allowed_owners: ["Kiriketsuki"], idle_minutes: 10, ttl_minutes: 60, sandbox_type: "default", environment: "kifune", t3_access: "full-access", base_snapshot: null, api_base: "https://boat.dev/api/v1" }`. Every field is optional. Missing fields take these defaults. `environment` must be `kifune`, because the scoped API key works only for that boat environment. `public_host` is removed, because the probe showed that only a public host works.
 - `~/.kifune/state.json`: `{ version: 1, sandboxes: [{ sandbox_id, environment_id, repo, url, created_at, last_busy_at, ever_busy }] }`.
 - boat labels on each sandbox: `kifune=1`, `kifune.repo=<owner>.<name>`.
 - The boat API key comes from `BOAT_API_KEY`, else the file `~/.kifune/api-key`. It never goes in the repo, the vault, or logs.
@@ -213,9 +215,10 @@ Feature: kifune v1
   Rule: Secrets stay secret
 
     Scenario: API key never prints
-      Given BOAT_API_KEY is "boat_secretvalue"
+      Given BOAT_API_KEY is a fake key of 32 characters after the "boat_" prefix
       When any command fails with an HTTP error
-      Then no output stream contains "boat_secretvalue"
+      Then no output stream contains the fake key
+      And the tool names boat_up, boat_list, boat_down and boat_exec still print unmasked
 ```
 
 ---
@@ -224,35 +227,49 @@ Feature: kifune v1
 
 | ID  | Task | Priority | Dependencies | Status |
 |:----|:-----|:---------|:-------------|:-------|
-| T1  | Scaffold the crate: Cargo.toml (pinned deps, release profile for size), module stubs, README, .gitignore, CI workflow (fmt, clippy, test on ubuntu and windows) | High | None | pending |
-| T2  | `config.rs` and `guard.rs` with unit tests (the guard scenario outlines) | High | T1 | pending |
-| T3  | `state.rs` with atomic write and unit tests | High | T1 | pending |
-| T4  | `boat.rs`: `BoatApi` trait, ureq client, error envelope, retry on 429 and `sandbox_starting`, key redaction, unit tests with a mock HTTP layer | High | T1 | pending |
-| T5  | `t3.rs`: `T3Cli` trait, CLI discovery (Windows `.cmd`, Linux PATH and `~/.t3/bin`), version, link, list, unlink, unit tests | High | T1 | pending |
-| T6  | `bootstrap.rs` and `commands/up.rs`, `down.rs`, `exec.rs` with rollback, tests against the mocks | High | T2, T3, T4, T5 | pending |
-| T7  | `reaper.rs` decision function, `commands/reap.rs`, `list.rs`, `doctor.rs`, tests | High | T6 | pending |
-| T8  | `mcp.rs` stdio server, background reaper thread, framing tests | High | T7 | pending |
-| T9  | Live run on boat: settle Open Questions 1 to 3, fix what breaks, record the results in the README | High | T8 | pending |
-| T10 | boat account guard: credentials proxy on, `base` env repo allowlist, scoped API key stored at `~/.kifune/api-key` | High | None | pending |
-| T11 | Install on Windows, register the MCP with Claude Code user scope, end-to-end run through a T3 orchestrator thread | High | T9, T10 | pending |
-| T12 | Vault rule `boat-offload.md` and one pointer line in `arch-linux.md` | Med | T11 | pending |
+| T1  | Scaffold the crate: Cargo.toml (pinned deps, release profile for size), module stubs, README, .gitignore, CI workflow (fmt, clippy, test on ubuntu and windows) | High | None | done |
+| T2  | `config.rs` and `guard.rs` with unit tests (the guard scenario outlines) | High | T1 | done |
+| T3  | `state.rs` with atomic write and unit tests | High | T1 | done |
+| T4  | `boat.rs`: `BoatApi` trait, ureq client, error envelope, retry on 429 and `sandbox_starting`, key redaction, unit tests with a mock HTTP layer | High | T1 | done |
+| T5  | `t3.rs`: `T3Cli` trait, CLI discovery (Windows `.cmd`, Linux PATH and `~/.t3/bin`), version, link, list, unlink, unit tests | High | T1 | done |
+| T6  | `bootstrap.rs` and `commands/up.rs`, `down.rs`, `exec.rs` with rollback, tests against the mocks | High | T2, T3, T4, T5 | done |
+| T7  | `reaper.rs` decision function, `commands/reap.rs`, `list.rs`, `doctor.rs`, tests | High | T6 | done |
+| T8  | `mcp.rs` stdio server, background reaper thread, framing tests | High | T7 | done |
+| T9  | Live run on boat: settle Open Questions 1 to 3, fix what breaks, record the results in the README | High | T8 | done |
+| T10 | boat account guard: dedicated `kifune` boat environment (GitHub and agent logins in, secrets and boat credentials out, inbound boat-only), scoped `ci` API key for that environment at `~/.kifune/api-key`. The credentials proxy stays off (cost, user decision) | High | None | done |
+| T11 | Install on Windows, register the MCP with Claude Code user scope, end-to-end run through a T3 orchestrator thread | High | T9, T10 | done |
+| T12 | Vault rule `boat-offload.md` and one pointer line in `arch-linux.md` | Med | T11 | done |
 
 ---
 
 ## Exit Criteria
 
-- [ ] `cargo fmt --check`, `cargo clippy -- -D warnings`, and `cargo test` pass on Windows and in CI on Linux and Windows
-- [ ] Every Gherkin scenario above has a matching test, or a recorded live check for the live-only ones
-- [ ] One live end-to-end run through a T3 orchestrator thread on Windows passed, with the delegated test output returned
-- [ ] After that run, `boat list` shows no kifune sandbox and `t3 environment list` shows no kifune link
-- [ ] The release binary is under 5 MB
-- [ ] `rg -n "boat_[A-Za-z0-9]{8,}"` over the repo finds no key
+- [x] `cargo fmt --check`, `cargo clippy -- -D warnings`, and `cargo test` pass on Windows and in CI on Linux and Windows
+- [x] Every Gherkin scenario above has a matching test, or a recorded live check for the live-only ones
+- [x] One live end-to-end run through a T3 orchestrator thread on Windows passed, with the delegated test output returned. Passed 2026-12-01: boat_up 24 s, remote `cargo test` 18 s, boat_down, total 66 s, cost $0.0006.
+- [x] After that run, `boat list` shows no kifune sandbox and `t3 environment list` shows no kifune link. Verified 2026-12-01 after the run.
+- [x] The release binary is under 5 MB. It is 1.8 MB.
+- [x] `rg -n "boat_[A-Za-z0-9]{8,}"` over the repo finds no key
 
 ---
 
 ## References
 
-- Research and design: this session's /reframe and /brainstorm output, and `docs/specs/todo/kifune-brief.md`
+- Research and design: this session's /reframe and /brainstorm output, and `docs/specs/done/kifune-brief.md`
 - boat API: https://docs.boat.dev/api/v1.md, https://docs.boat.dev/hosting.md
 - T3 Code: https://raw.githubusercontent.com/pingdotgg/t3code/main/docs/user/remote-access.md, https://t3.codes/install.sh
 - MCP: https://modelcontextprotocol.io/specification
+
+---
+
+## Addendum 2026-12-01: GitHub account pinning
+
+**Decision**: kifune uses one GitHub account, the config field `github_user` (default `Kiriketsuki`, same name rule as `allowed_owners`). Every token read uses it, never the repo owner and never the active local `gh` account. kifune signs `gh` in on the sandbox, so agents there can commit, push and open PRs as that account. The token stays on the sandbox until boat deletes it, which happens within minutes. The user accepted this.
+
+**Step**: `gh-login` runs after `link` and before `clone`.
+
+1. It pipes `KIFUNE_GH_TOKEN` from the exec `env` into `gh auth login --hostname github.com --with-token`, then runs `gh auth setup-git` and `gh auth status`.
+2. It reads the login and id with `gh api user`. A login that differs from `github_user` (case-insensitive) fails the step, and `up` rolls back.
+3. It sets `git config --global user.name <github_user>` and `user.email <id>+<login>@users.noreply.github.com`.
+
+`clone` now uses `https://github.com/<o>/<r>.git` through the `gh` credential helper. The `x-access-token` URL and the remote URL reset are gone. No command string holds the token. `redact` also masks GitHub tokens (`gho_`, `ghp_`, `ghu_`, `ghs_`, `ghr_`, `github_pat_` plus at least 20 characters of `[A-Za-z0-9_]`). `doctor` checks the token of `github_user` and prints the active local `gh` account as information only. The MCP server instructions tell agents that `gh` and git on the sandbox are signed in as `github_user`.

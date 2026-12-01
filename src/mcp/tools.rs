@@ -1,0 +1,234 @@
+//! The four kifune tools: definitions with JSON Schema inputs, and calls.
+//!
+//! A malformed `tools/call` envelope or an unknown tool name is a protocol
+//! error (-32602). A bad argument value and every domain failure is a tool
+//! result with `isError: true`, so the model can read it and retry. Every
+//! text in a result passes through `redact`.
+
+use serde_json::{Map, Value, json};
+
+use super::protocol::{INVALID_PARAMS, RpcError};
+use super::{Ctx, Options};
+use crate::boat::ExecRequest;
+use crate::bootstrap;
+use crate::commands::{list, reap::KIFUNE_LABEL};
+use crate::error::redact;
+use crate::guard;
+use crate::reaper;
+
+const DEFAULT_EXEC_TIMEOUT: u64 = 120;
+const MAX_EXEC_TIMEOUT: u64 = 600;
+
+/// What a tool returns: the text for the model and the error flag.
+type Outcome = Result<String, String>;
+
+pub fn definitions() -> Value {
+    let id_prop = json!({"type": "string", "description": "Sandbox id from boat_up or boat_list"});
+    json!([
+        tool(
+            "boat_up",
+            "Start a boat.dev sandbox for a GitHub repo, link it to T3 Code, and return {sandboxId, environmentId, projectId, projectPath, url}. Pass environmentId and projectId as the delegate_task target. Push local changes first.",
+            json!({
+                "repo": {"type": "string", "description": "owner/name or a github.com URL"},
+                "ref": {"type": "string", "description": "Branch or tag to clone. Default: the default branch"}
+            }),
+            &["repo"]
+        ),
+        tool(
+            "boat_list",
+            "List the kifune sandboxes with state, age, idle time and cost.",
+            json!({}),
+            &[]
+        ),
+        tool(
+            "boat_down",
+            "Unlink and delete one sandbox, or every kifune sandbox with \"all\".",
+            json!({"sandbox_id": {"type": "string", "description": "Sandbox id, or \"all\""}}),
+            &["sandbox_id"]
+        ),
+        tool(
+            "boat_exec",
+            "Run a shell command on a kifune sandbox, in the repo directory, for debugging.",
+            json!({
+                "sandbox_id": id_prop,
+                "command": {"type": "string", "description": "Shell command to run"},
+                "timeout_seconds": {"type": "integer", "minimum": 1, "maximum": MAX_EXEC_TIMEOUT, "description": "Default 120"}
+            }),
+            &["sandbox_id", "command"]
+        ),
+    ])
+}
+
+fn tool(name: &str, description: &str, properties: Value, required: &[&str]) -> Value {
+    json!({
+        "name": name,
+        "description": description,
+        "inputSchema": {
+            "type": "object",
+            "properties": properties,
+            "required": required,
+            "additionalProperties": false
+        }
+    })
+}
+
+/// Runs `tools/call`. It returns a protocol error only for a bad envelope
+/// or an unknown tool.
+pub fn call(params: &Map<String, Value>, ctx: &Ctx, opts: &Options) -> Result<Value, RpcError> {
+    let name = params
+        .get("name")
+        .and_then(Value::as_str)
+        .ok_or_else(|| RpcError::new(INVALID_PARAMS, "tools/call needs a string name"))?;
+    let args = match params.get("arguments") {
+        None | Some(Value::Null) => Map::new(),
+        Some(Value::Object(a)) => a.clone(),
+        Some(_) => return Err(RpcError::new(INVALID_PARAMS, "arguments must be an object")),
+    };
+    let outcome = match name {
+        "boat_up" => boat_up(&args, ctx, opts),
+        "boat_list" => boat_list(ctx),
+        "boat_down" => boat_down(&args, ctx),
+        "boat_exec" => boat_exec(&args, ctx),
+        other => {
+            return Err(RpcError::new(
+                INVALID_PARAMS,
+                format!("Unknown tool: {other}"),
+            ));
+        }
+    };
+    let (text, is_error) = match outcome {
+        Ok(t) => (t, false),
+        Err(t) => (t, true),
+    };
+    Ok(json!({
+        "content": [{"type": "text", "text": redact(&text)}],
+        "isError": is_error
+    }))
+}
+
+fn str_arg<'a>(args: &'a Map<String, Value>, key: &str) -> Result<&'a str, String> {
+    args.get(key)
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| format!("{key} is required and must be a non-empty string"))
+}
+
+/// Runs the guard before anything else, so a refused repo makes no boat
+/// or T3 call. bootstrap checks the ref characters itself.
+fn boat_up(args: &Map<String, Value>, ctx: &Ctx, opts: &Options) -> Outcome {
+    let repo = guard::parse(str_arg(args, "repo")?).map_err(|e| e.to_string())?;
+    guard::check(&repo, &ctx.cfg.allowed_owners).map_err(|e| e.to_string())?;
+    let git_ref = match args.get("ref") {
+        None | Some(Value::Null) => None,
+        Some(_) => Some(str_arg(args, "ref")?),
+    };
+    let out = bootstrap::up(
+        ctx.boat.as_ref(),
+        ctx.t3.as_ref(),
+        opts.gh.as_ref(),
+        &ctx.cfg,
+        &repo,
+        git_ref,
+        &ctx.store,
+    )
+    .map_err(|e| e.to_string())?;
+    serde_json::to_string(&out).map_err(|e| e.to_string())
+}
+
+fn boat_list(ctx: &Ctx) -> Outcome {
+    let rows =
+        list::rows(ctx.boat.as_ref(), &ctx.store, reaper::now_secs()).map_err(|e| e.to_string())?;
+    serde_json::to_string_pretty(&rows).map_err(|e| e.to_string())
+}
+
+fn boat_down(args: &Map<String, Value>, ctx: &Ctx) -> Outcome {
+    let target = str_arg(args, "sandbox_id")?;
+    let managed = managed_ids(ctx)?;
+    let ids: Vec<String> = if target == "all" {
+        managed
+    } else if managed.iter().any(|m| m == target) {
+        vec![target.to_string()]
+    } else {
+        return Err(format!("{target} is not a kifune sandbox"));
+    };
+    let results: Vec<(String, Option<String>)> = ids
+        .iter()
+        .map(|id| {
+            let err = bootstrap::down(ctx.boat.as_ref(), ctx.t3.as_ref(), &ctx.store, id).err();
+            (id.clone(), err.map(|e| e.to_string()))
+        })
+        .collect();
+    let report: Vec<Value> = results
+        .iter()
+        .map(|(id, err)| json!({"sandboxId": id, "ok": err.is_none(), "error": err}))
+        .collect();
+    let text = serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?;
+    if results.iter().any(|(_, e)| e.is_some()) {
+        return Err(text);
+    }
+    Ok(text)
+}
+
+/// Returns the ids in state plus the `kifune=1` ids on boat, without
+/// duplicates. The tools act only on these ids.
+fn managed_ids(ctx: &Ctx) -> Result<Vec<String>, String> {
+    let tracked = ctx.store.load().map_err(|e| e.to_string())?.sandboxes;
+    let listed = ctx
+        .boat
+        .list_labelled(KIFUNE_LABEL)
+        .map_err(|e| e.to_string())?;
+    let mut ids: Vec<String> = tracked.into_iter().map(|e| e.sandbox_id).collect();
+    for s in listed {
+        if !ids.contains(&s.id) {
+            ids.push(s.id);
+        }
+    }
+    Ok(ids)
+}
+
+fn boat_exec(args: &Map<String, Value>, ctx: &Ctx) -> Outcome {
+    let id = str_arg(args, "sandbox_id")?;
+    let command = str_arg(args, "command")?;
+    let timeout = exec_timeout(args.get("timeout_seconds"))?;
+    if !managed_ids(ctx)?.iter().any(|m| m == id) {
+        return Err(format!("{id} is not a kifune sandbox"));
+    }
+    let cwd = ctx
+        .store
+        .load()
+        .ok()
+        .and_then(|s| s.sandboxes.into_iter().find(|e| e.sandbox_id == id))
+        .and_then(|e| reaper::project_path(&e.repo));
+    let req = ExecRequest {
+        command: command.to_string(),
+        cwd,
+        timeout_seconds: timeout,
+        ..ExecRequest::default()
+    };
+    let out = ctx.boat.exec(id, &req).map_err(|e| e.to_string())?;
+    let text = serde_json::to_string_pretty(&json!({
+        "exitCode": out.exit_code,
+        "timedOut": out.timed_out,
+        "stdout": out.stdout,
+        "stderr": out.stderr,
+    }))
+    .map_err(|e| e.to_string())?;
+    if out.timed_out || out.exit_code != Some(0) {
+        return Err(text);
+    }
+    Ok(text)
+}
+
+fn exec_timeout(value: Option<&Value>) -> Result<u32, String> {
+    let secs = match value {
+        None | Some(Value::Null) => DEFAULT_EXEC_TIMEOUT,
+        Some(v) => v
+            .as_u64()
+            .filter(|n| (1..=MAX_EXEC_TIMEOUT).contains(n))
+            .ok_or_else(|| {
+                format!("timeout_seconds must be an integer in 1..={MAX_EXEC_TIMEOUT}")
+            })?,
+    };
+    u32::try_from(secs).map_err(|e| e.to_string())
+}

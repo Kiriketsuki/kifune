@@ -1,0 +1,141 @@
+//! `bootstrap::down` and `commands::down::run_with` against the fakes.
+
+mod bootstrap_support;
+
+use bootstrap_support::*;
+use kifune::Error;
+use kifune::bootstrap;
+use kifune::commands::down;
+use kifune::state::{self, Entry};
+
+fn track(tmp: &TempStore, id: &str, env_id: Option<&str>) {
+    let entry = Entry {
+        sandbox_id: id.into(),
+        environment_id: env_id.map(str::to_string),
+        repo: "Kiriketsuki/kifune".into(),
+        url: None,
+        created_at: 1,
+        last_busy_at: None,
+        ever_busy: false,
+    };
+    tmp.store.update(|s| state::with_entry(&s, entry)).unwrap();
+}
+
+fn ids(tmp: &TempStore) -> Vec<String> {
+    let st = tmp.store.load().unwrap();
+    st.sandboxes.into_iter().map(|e| e.sandbox_id).collect()
+}
+
+#[test]
+fn down_unlinks_then_deletes_then_forgets() {
+    let ev = events();
+    let (boat, t3, tmp) = (FakeBoat::new(&ev), FakeT3::new(&ev), TempStore::new());
+    track(&tmp, SANDBOX_ID, Some(ENV_ID));
+    bootstrap::down(&boat, &t3, &tmp.store, SANDBOX_ID).unwrap();
+    let log = ev.lock().unwrap().clone();
+    assert_eq!(
+        log,
+        [format!("t3.unlink:{ENV_ID}"), "boat.delete".to_string()]
+    );
+    assert!(ids(&tmp).is_empty());
+}
+
+#[test]
+fn down_twice_is_ok() {
+    let ev = events();
+    let (boat, t3, tmp) = (FakeBoat::new(&ev), FakeT3::new(&ev), TempStore::new());
+    track(&tmp, SANDBOX_ID, Some(ENV_ID));
+    bootstrap::down(&boat, &t3, &tmp.store, SANDBOX_ID).unwrap();
+    bootstrap::down(&boat, &t3, &tmp.store, SANDBOX_ID).unwrap();
+    let unlinks = ev
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|e| e.starts_with("t3.unlink"))
+        .count();
+    assert_eq!(unlinks, 1, "the second run has no environment to unlink");
+}
+
+#[test]
+fn down_of_an_untracked_id_still_deletes() {
+    let ev = events();
+    let (boat, t3, tmp) = (FakeBoat::new(&ev), FakeT3::new(&ev), TempStore::new());
+    bootstrap::down(&boat, &t3, &tmp.store, "bx_orphan01").unwrap();
+    assert!(matches!(&boat.calls()[..], [Call::Delete(id)] if id == "bx_orphan01"));
+}
+
+#[test]
+fn failed_unlink_still_deletes_and_keeps_the_entry() {
+    let ev = events();
+    let mut t3 = FakeT3::new(&ev);
+    t3.unlink_error = Some("t3 is gone".into());
+    let (boat, tmp) = (FakeBoat::new(&ev), TempStore::new());
+    track(&tmp, SANDBOX_ID, Some(ENV_ID));
+    let err = bootstrap::down(&boat, &t3, &tmp.store, SANDBOX_ID).unwrap_err();
+    assert!(err.to_string().contains("t3 is gone"), "{err}");
+    assert_eq!(
+        ev.lock().unwrap().last().map(String::as_str),
+        Some("boat.delete")
+    );
+    assert_eq!(ids(&tmp), [SANDBOX_ID]);
+}
+
+#[test]
+fn hostile_id_is_refused_before_any_call() {
+    let ev = events();
+    let (boat, t3, tmp) = (FakeBoat::new(&ev), FakeT3::new(&ev), TempStore::new());
+    for id in ["", "bx_../../x", "bx_1234567;", "all"] {
+        let err = bootstrap::down(&boat, &t3, &tmp.store, id).unwrap_err();
+        assert!(matches!(err, Error::Usage(_)), "{id:?}: {err}");
+    }
+    assert!(boat.calls().is_empty());
+}
+
+#[test]
+fn down_all_covers_state_and_labelled_orphans() {
+    let ev = events();
+    let (boat, t3, tmp) = (FakeBoat::new(&ev), FakeT3::new(&ev), TempStore::new());
+    track(&tmp, "bx_tracked1", Some(ENV_ID));
+    *boat.labelled.lock().unwrap() = vec!["bx_tracked1".into(), "bx_orphan02".into()];
+    assert_eq!(down::run_with(&boat, &t3, &tmp.store, "all").unwrap(), 0);
+    let mut deleted: Vec<String> = boat
+        .calls()
+        .into_iter()
+        .filter_map(|c| match c {
+            Call::Delete(id) => Some(id),
+            _ => None,
+        })
+        .collect();
+    deleted.sort();
+    assert_eq!(deleted, ["bx_orphan02", "bx_tracked1"]);
+    assert!(ids(&tmp).is_empty());
+}
+
+#[test]
+fn down_all_reports_a_failure_with_exit_one() {
+    let ev = events();
+    let (boat, t3, tmp) = (FakeBoat::new(&ev), FakeT3::new(&ev), TempStore::new());
+    track(&tmp, SANDBOX_ID, None);
+    boat.fail("delete");
+    assert_eq!(down::run_with(&boat, &t3, &tmp.store, "all").unwrap(), 1);
+    assert_eq!(ids(&tmp), [SANDBOX_ID]);
+}
+
+#[test]
+fn exec_returns_the_remote_exit_code_and_refuses_bad_ids() {
+    use kifune::commands::exec;
+    let ev = events();
+    let boat = FakeBoat::new(&ev);
+    boat.on_exec("go test", failed(3, "out", "err"));
+    let cmd = ["go".to_string(), "test".into(), "./...".into()];
+    assert_eq!(exec::run_with(&boat, SANDBOX_ID, &cmd).unwrap(), 3);
+    assert_eq!(boat.exec_commands(), ["go test ./..."]);
+    let no_code = kifune::boat::ExecResult::default();
+    boat.on_exec("true", no_code);
+    assert_eq!(
+        exec::run_with(&boat, SANDBOX_ID, &["true".into()]).unwrap(),
+        1
+    );
+    let err = exec::run_with(&boat, "bx_;rm", &cmd).unwrap_err();
+    assert!(matches!(err, Error::Usage(_)), "{err}");
+}

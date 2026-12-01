@@ -1,0 +1,9 @@
+//! One module per CLI subcommand. Each exposes `run`, which returns the exit
+//! code.
+
+pub mod doctor;
+pub mod down;
+pub mod exec;
+pub mod list;
+pub mod reap;
+pub mod up;
