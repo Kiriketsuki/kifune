@@ -15,6 +15,8 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::error::redact;
+
 mod job;
 mod local;
 mod log;
@@ -151,6 +153,23 @@ pub struct Up {
         skip_serializing_if = "Option::is_none"
     )]
     pub governor_slots: Option<u32>,
+    /// The boat error code when `create` failed, such as
+    /// `subscription_required`.
+    #[serde(
+        default,
+        deserialize_with = "job::lenient",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub error_code: Option<String>,
+    /// The boat error message when `create` failed, after `redact`, with
+    /// control characters removed and cut to `MAX_ERROR_CHARS`. It comes
+    /// from the `message` field of a JSON error, never from a raw body.
+    #[serde(
+        default,
+        deserialize_with = "job::lenient",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub error_message: Option<String>,
 }
 
 impl Up {
@@ -173,6 +192,32 @@ impl Up {
             ..self
         }
     }
+
+    /// Sets the error fields from the boat error code and message of a
+    /// failed `create`. Each text is cleaned and cut by `short_text`.
+    pub fn with_boat_error(self, err: Option<(String, String)>) -> Up {
+        let (code, message) = err.unzip();
+        Up {
+            error_code: code.map(|c| short_text(&c)),
+            error_message: message.map(|m| short_text(&m)).filter(|m| !m.is_empty()),
+            ..self
+        }
+    }
+}
+
+/// The longest error code or message that an `up` line keeps, in
+/// characters.
+pub const MAX_ERROR_CHARS: usize = 200;
+
+/// Runs `redact` on `text`, turns each control character into a space,
+/// and cuts the result to `MAX_ERROR_CHARS`. The mask runs before the cut,
+/// so a cut never splits a token below the length that `redact` matches.
+pub fn short_text(text: &str) -> String {
+    let flat: String = redact(text)
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    flat.trim().chars().take(MAX_ERROR_CHARS).collect()
 }
 
 /// The thread activity that the reaper saw on one sandbox, written just
@@ -363,6 +408,8 @@ pub(crate) mod tests {
             free_ram_mib: None,
             governor_busy: None,
             governor_slots: None,
+            error_code: None,
+            error_message: None,
         }
     }
 
@@ -382,6 +429,22 @@ pub(crate) mod tests {
         let line = serde_json::to_value(down_event()).unwrap();
         let old: Value = serde_json::from_str(OLD_DOWN).unwrap();
         assert_eq!(line, old);
+    }
+
+    #[test]
+    fn boat_error_is_redacted_flattened_and_cut() {
+        let token = format!("ghp_{}", "a".repeat(36));
+        let long = format!("line one\nline two {token} {}", "x".repeat(400));
+        let up = up_body().with_boat_error(Some(("subscription_required".into(), long)));
+        assert_eq!(up.error_code.as_deref(), Some("subscription_required"));
+        let msg = up.error_message.unwrap();
+        assert!(msg.starts_with("line one line two ***"), "{msg}");
+        assert!(!msg.contains("ghp_"), "{msg}");
+        assert_eq!(msg.chars().count(), MAX_ERROR_CHARS);
+        let none = up_body().with_boat_error(None);
+        assert_eq!((none.error_code, none.error_message), (None, None));
+        let blank = up_body().with_boat_error(Some(("unknown".into(), " ".into())));
+        assert_eq!(blank.error_message, None);
     }
 
     #[test]

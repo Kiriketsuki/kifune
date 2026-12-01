@@ -96,14 +96,14 @@ pub fn up_with_progress(
     let job = job.and_then(Job::new);
     let timer = StepTimer::new(progress);
     let mark = |s: &str| timer.mark(s);
-    let made = RefCell::new(None);
-    let result = up_steps(deps, cfg, repo, git_ref, explicit, &mark, &made);
+    let seen = Seen::default();
+    let result = up_steps(deps, cfg, repo, git_ref, explicit, &mark, &seen);
     let failed_step = result
         .as_ref()
         .err()
         .map(|_| timer.last_step().unwrap_or_else(|| "guard".to_string()));
     let up = Up {
-        sandbox_id: made.into_inner(),
+        sandbox_id: seen.sandbox_id.into_inner(),
         repo: repo.slug(),
         // A refused ref can hold any text, so the log keeps only a valid one.
         git_ref: git_ref
@@ -119,14 +119,26 @@ pub fn up_with_progress(
         free_ram_mib: None,
         governor_busy: None,
         governor_slots: None,
+        error_code: None,
+        error_message: None,
     }
     .with_job(job.as_ref())
-    .with_machine(machine);
+    .with_machine(machine)
+    .with_boat_error(seen.create_error.into_inner());
     events::record(deps.store, &Event::now(&cfg.install_id, Body::Up(up)));
     result
 }
 
-/// The steps of `up`. `made` receives the sandbox id once boat creates it.
+/// What `up_steps` saw, for the stats line: the sandbox id once boat
+/// creates it, and the boat error code and message of a failed `create`.
+#[derive(Default)]
+struct Seen {
+    sandbox_id: RefCell<Option<String>>,
+    create_error: RefCell<Option<(String, String)>>,
+}
+
+/// The steps of `up`. `seen` receives the sandbox id and the `create`
+/// error.
 fn up_steps(
     deps: &Deps<'_>,
     cfg: &Config,
@@ -134,7 +146,7 @@ fn up_steps(
     git_ref: Option<&str>,
     explicit: Option<&str>,
     progress: &dyn Fn(&str),
-    made: &RefCell<Option<String>>,
+    seen: &Seen,
 ) -> Result<UpOutcome> {
     progress("guard");
     let access = guard::authorize(repo, cfg, explicit)?;
@@ -170,8 +182,16 @@ fn up_steps(
     let sandbox = deps
         .boat
         .create(&provision::create_request(cfg, repo))
-        .map_err(|e| wrap("create", e, &secrets))?;
-    made.replace(Some(sandbox.id.clone()));
+        .map_err(|e| {
+            // Only a JSON boat error has a code and a message. A body that
+            // is not JSON is an `Http` error, and the stats line skips it.
+            if let Error::Boat { code, message, .. } = &e {
+                let pair = (secrets.scrub(code), secrets.scrub(message));
+                seen.create_error.replace(Some(pair));
+            }
+            wrap("create", e, &secrets)
+        })?;
+    seen.sandbox_id.replace(Some(sandbox.id.clone()));
     let mut run = provision::Run {
         deps,
         cfg,

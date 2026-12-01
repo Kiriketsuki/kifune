@@ -357,10 +357,12 @@ fn parse_down(parser: &mut lexopt::Parser) -> Result<Command> {
         match arg {
             Value(v) if target.is_none() => target = Some(v.string()?),
             Long("outcome") if outcome.is_none() => {
-                let word = parser.value()?.string()?;
-                let parsed = Outcome::from_word(&word).ok_or_else(|| {
-                    Error::Usage(format!("--outcome takes {OUTCOME_WORDS}, not {word:?}"))
-                })?;
+                let word = parser
+                    .value()
+                    .and_then(|v| v.string())
+                    .map_err(|_| Error::Usage(format!("--outcome takes {OUTCOME_WORDS}")))?;
+                let parsed = Outcome::from_word(&word)
+                    .ok_or_else(|| Error::Usage(format!("--outcome takes {OUTCOME_WORDS}")))?;
                 outcome = Some(parsed);
             }
             other => return Err(other.unexpected().into()),
@@ -683,6 +685,8 @@ mod tests {
             want
         );
         assert!(usage_err(&["down", "all", "--outcome", "ok"]));
+        let err = parse(&["down", "all", "--outcome", "hunter2"]).unwrap_err();
+        assert!(!err.to_string().contains("hunter2"), "{err}");
         assert!(usage_err(&["down", "all", "--outcome"]));
         assert!(usage_err(&["down", "--outcome", "pass"]));
         assert!(usage_err(&[
