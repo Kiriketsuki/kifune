@@ -227,6 +227,29 @@ fn failed_up_logs_the_failed_step_and_a_rollback_down() {
 }
 
 #[test]
+fn failed_create_logs_the_boat_error_code_and_message() {
+    let rig = Rig::new(signin_off_config());
+    rig.boat.fail("create");
+    assert!(rig.up("octo-user/sample-repo", None).is_err());
+    let u = &ups(&rig.tmp)[0];
+    assert_eq!(u.failed_step.as_deref(), Some("create"));
+    assert_eq!(u.error_code.as_deref(), Some("internal"));
+    assert_eq!(u.error_message.as_deref(), Some("fake create failure"));
+}
+
+#[test]
+fn a_later_failure_logs_no_boat_error() {
+    let rig = Rig::new(signin_off_config());
+    rig.boat.fail("host");
+    assert!(rig.up("octo-user/sample-repo", None).is_err());
+    let u = &ups(&rig.tmp)[0];
+    assert_eq!(
+        (u.error_code.as_deref(), u.error_message.as_deref()),
+        (None, None)
+    );
+}
+
+#[test]
 fn refused_up_logs_a_run_with_no_sandbox() {
     let rig = Rig::new(signin_off_config());
     assert!(rig.up("someone-else/sample-repo", None).is_err());

@@ -117,9 +117,18 @@ fn governor_in(dir: &std::path::Path) -> (Option<u32>, Option<u32>) {
     let Some(slots) = slot_inodes(dir) else {
         return (None, None);
     };
+    let locks = std::fs::read_to_string("/proc/locks").ok();
+    count_slots(&slots, locks.as_deref())
+}
+
+/// Returns the busy slots and the total slots for the slot inodes `slots`
+/// and the `/proc/locks` text `locks`. The busy count is `None` when
+/// `locks` is `None`.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn count_slots(slots: &[u64], locks: Option<&str>) -> (Option<u32>, Option<u32>) {
     let total = u32::try_from(slots.len()).unwrap_or(u32::MAX);
-    let busy = std::fs::read_to_string("/proc/locks").ok().map(|text| {
-        let held = locked_inodes(&text);
+    let busy = locks.map(|text| {
+        let held = locked_inodes(text);
         let n = slots.iter().filter(|i| held.contains(i)).count();
         u32::try_from(n).unwrap_or(u32::MAX)
     });
@@ -264,18 +273,67 @@ mod tests {
         assert!(!is_slot_name(".git"));
     }
 
+    #[test]
+    fn count_slots_from_lock_text() {
+        let text = "1: FLOCK  ADVISORY  WRITE 1234 00:1a:11 0 EOF
+2: FLOCK  ADVISORY  WRITE 1235 00:1a:13 0 EOF
+2: -> FLOCK  ADVISORY  WRITE 999 00:1a:10 0 EOF
+3: POSIX  ADVISORY  WRITE 4321 00:1a:12 0 EOF
+4: FLOCK  ADVISORY  WRITE 77 00:1a:99 0 EOF
+";
+        let slots = [10, 11, 12, 13, 14];
+        assert_eq!(count_slots(&slots, Some(text)), (Some(2), Some(5)));
+        assert_eq!(count_slots(&slots, Some("")), (Some(0), Some(5)));
+        assert_eq!(count_slots(&slots, None), (None, Some(5)));
+        assert_eq!(count_slots(&[], Some(text)), (Some(0), Some(0)));
+    }
+
     /// Takes `flock -n` on `file`, as `heavy.sh` does.
     #[cfg(target_os = "linux")]
     fn hold(file: &std::fs::File) {
+        flock(file, libc::LOCK_EX | libc::LOCK_NB);
+    }
+
+    /// Releases the lock on `file`. `LOCK_UN` removes the lock from the
+    /// open file description. A child that another test forks in the same
+    /// process holds a copy of the fd until it runs `exec`, so a plain
+    /// close can leave the lock in place for a short time.
+    #[cfg(target_os = "linux")]
+    fn release(file: &std::fs::File) {
+        flock(file, libc::LOCK_UN);
+    }
+
+    #[cfg(target_os = "linux")]
+    fn flock(file: &std::fs::File, op: libc::c_int) {
         use std::os::unix::io::AsRawFd;
 
         // SAFETY: the fd is open for the life of `file`.
-        let rc = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
+        let rc = unsafe { libc::flock(file.as_raw_fd(), op) };
         assert_eq!(rc, 0);
     }
 
+    /// Returns the `/proc/locks` lines of this process only. A lock of
+    /// another process on another file system can share an inode number
+    /// with a test file, so the test drops those lines.
+    #[cfg(target_os = "linux")]
+    fn own_locks() -> String {
+        let pid = std::process::id().to_string();
+        std::fs::read_to_string("/proc/locks")
+            .unwrap()
+            .lines()
+            .filter(|l| l.split_whitespace().nth(4) == Some(pid.as_str()))
+            .map(|l| {
+                format!(
+                    "{l}
+"
+                )
+            })
+            .collect()
+    }
+
     /// Builds the real layout: `slots/slot.1` to `slots/slot.5`, and a held
-    /// browser lock and dot dirs in the governor dir.
+    /// browser lock and dot dirs in the governor dir. It reads the real
+    /// locks of this process, so it checks the inode match end to end.
     #[cfg(target_os = "linux")]
     #[test]
     fn governor_counts_only_held_slot_files() {
@@ -294,13 +352,18 @@ mod tests {
             .collect();
         let stray = File::create(slots.join("browser.lock.3")).unwrap();
         hold(&stray);
-        assert_eq!(governor_in(&slots), (Some(0), Some(5)));
+        let inodes = slot_inodes(&slots).unwrap();
+        let count = || count_slots(&inodes, Some(own_locks().as_str()));
+        assert_eq!(count(), (Some(0), Some(5)));
         for f in &files[..3] {
             hold(f);
         }
-        assert_eq!(governor_in(&slots), (Some(3), Some(5)));
+        assert_eq!(count(), (Some(3), Some(5)));
+        for f in &files[..3] {
+            release(f);
+        }
+        assert_eq!(count(), (Some(0), Some(5)));
         drop(files);
-        assert_eq!(governor_in(&slots), (Some(0), Some(5)));
         remove_dir_all(&gov).unwrap();
         assert_eq!(governor_in(&slots), (None, None));
     }
