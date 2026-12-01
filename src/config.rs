@@ -173,19 +173,37 @@ fn flag_items() -> &'static OnceLock<Vec<String>> {
 /// call, for `init --print-plan` and `uninstall --print-plan`.
 pub fn set_plan_only() {
     PLAN_ONLY.store(true, Ordering::SeqCst);
+    set_read_only();
+}
+
+/// Marks this process as a run that changes no file, such as `doctor` and
+/// `config show`. `dirs` then skips the legacy migration, `config_dir` and
+/// `data_dir` point at the legacy files that the migration would move, and
+/// `resolve` upgrades a version 1 file in memory only. `main` calls it
+/// before the first `dirs` call.
+pub fn set_read_only() {
+    READ_ONLY.store(true, Ordering::SeqCst);
 }
 
 static PLAN_ONLY: AtomicBool = AtomicBool::new(false);
+static READ_ONLY: AtomicBool = AtomicBool::new(false);
+
+fn is_read_only() -> bool {
+    READ_ONLY.load(Ordering::SeqCst)
+}
 
 /// Returns the platform dirs. The first call also runs the legacy
-/// migration and prints each move to stderr, once per process. In a
-/// plan-only run it prints each move it would make and moves nothing.
+/// migration and prints each change to stderr, once per process. A
+/// plan-only run prints each move it would make and moves nothing. A
+/// read-only run prints nothing and moves nothing.
 pub fn dirs() -> Result<Dirs> {
     static DIRS: OnceLock<std::result::Result<Dirs, String>> = OnceLock::new();
     DIRS.get_or_init(|| {
         let dirs = paths::resolve(Os::current(), &paths::process_env).map_err(message)?;
         let lines = if PLAN_ONLY.load(Ordering::SeqCst) {
             migrate::plan_legacy(&dirs)
+        } else if is_read_only() {
+            Vec::new()
         } else {
             migrate::migrate_legacy(&dirs).map_err(message)?
         };
@@ -198,14 +216,39 @@ pub fn dirs() -> Result<Dirs> {
     .map_err(Error::Config)
 }
 
+/// Returns the dirs that `config_dir` and `data_dir` read from. A
+/// read-only run reads a file that the legacy migration would move from
+/// the legacy dir.
+fn file_dirs() -> Result<Dirs> {
+    let d = dirs()?;
+    Ok(if is_read_only() {
+        migrate::read_only_view(&d)
+    } else {
+        d
+    })
+}
+
 /// Returns the config dir, which holds `config.json`.
 pub fn config_dir() -> Result<PathBuf> {
-    Ok(dirs()?.config)
+    Ok(file_dirs()?.config)
 }
 
 /// Returns the data dir, which holds `state.json`.
 pub fn data_dir() -> Result<PathBuf> {
-    Ok(dirs()?.data)
+    Ok(file_dirs()?.data)
+}
+
+/// Returns one line for each legacy item that `kifune init` cleans up: a
+/// file still in `~/.kifune`, an empty `~/.kifune`, and a version 1 config
+/// file. It changes no file. `doctor` and `config show` report the lines.
+pub fn legacy_notes() -> Result<Vec<String>> {
+    let mut notes = migrate::legacy_notes(&dirs()?);
+    let path = config_dir()?.join(CONFIG_FILE);
+    let file = layers::read_file(&path)?;
+    if file.exists && file.version.is_none() {
+        notes.push(format!("{} is version 1", path.display()));
+    }
+    Ok(notes)
 }
 
 /// The dir for `state::Store`. It now returns the data dir. New code calls
@@ -218,15 +261,22 @@ pub fn home_dir() -> Result<PathBuf> {
 /// `config show` and `doctor` use it.
 pub fn resolve() -> Result<Resolved> {
     let flags = flag_items().get().map_or(&[][..], Vec::as_slice);
-    resolve_in(&config_dir()?, &paths::process_env, flags)
+    resolve_with(&config_dir()?, &paths::process_env, flags, !is_read_only())
 }
 
 /// Resolves every layer from the given inputs. A version 1 file is
 /// upgraded to version 2 and written back first.
 pub fn resolve_in(config_dir: &Path, env: Env, flags: &[String]) -> Result<Resolved> {
+    resolve_with(config_dir, env, flags, true)
+}
+
+/// Resolves every layer. A version 1 file is upgraded to version 2. With
+/// `write` false, the upgrade stays in memory and prints nothing.
+fn resolve_with(config_dir: &Path, env: Env, flags: &[String], write: bool) -> Result<Resolved> {
     let path = config_dir.join(CONFIG_FILE);
     let file = layers::read_file(&path)?;
     let file = match migrate::upgrade_v1(&file, schema_url())? {
+        Some((upgraded, _)) if !write => upgraded,
         Some((upgraded, text)) => {
             // The user chose gh sign-in off by default for new installs. A
             // v1 install signed gh in, so the upgrade keeps that and says so.
@@ -312,8 +362,8 @@ pub fn load() -> Result<Config> {
 }
 
 /// Loads the merged config like `load`, but never adds the install id.
-/// `doctor` uses it, because a check must not change the setup. Like
-/// `resolve`, it still writes the one-time version 1 to version 2 upgrade.
+/// `doctor` uses it, because a check must not change the setup. In a
+/// read-only run, `resolve` also skips the version 1 to version 2 write.
 pub fn load_no_write() -> Result<Config> {
     let resolved = resolve()?;
     require_initialised(&resolved)?;

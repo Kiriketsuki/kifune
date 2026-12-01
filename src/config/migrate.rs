@@ -58,10 +58,12 @@ fn pending_moves(dirs: &Dirs) -> Vec<Move> {
 }
 
 /// Moves `config.json` and `state.json` from the legacy dir to the new
-/// dirs, and returns one stderr line per moved file.
+/// dirs, then removes the legacy dir when it is empty. It returns one
+/// stderr line per change.
 ///
 /// It never overwrites a file in the new dirs. It leaves `api-key` in the
-/// legacy dir for `kifune init`. See `pending_moves` for when it runs.
+/// legacy dir for `kifune init`, so a dir that holds it stays. See
+/// `pending_moves` for when it moves a file.
 pub fn migrate_legacy(dirs: &Dirs) -> Result<Vec<String>> {
     let mut lines = Vec::new();
     for m in pending_moves(dirs) {
@@ -73,14 +75,73 @@ pub fn migrate_legacy(dirs: &Dirs) -> Result<Vec<String>> {
             ));
         }
     }
+    lines.extend(remove_empty_legacy(dirs));
     Ok(lines)
+}
+
+/// Returns the legacy dir when it exists, is empty and `KIFUNE_HOME` is
+/// not set.
+fn empty_legacy(dirs: &Dirs) -> Option<&Path> {
+    let legacy = dirs.legacy.as_deref().filter(|_| !dirs.overridden)?;
+    let mut entries = fs::read_dir(legacy).ok()?;
+    entries.next().is_none().then_some(legacy)
+}
+
+/// Removes the empty legacy dir. A dir that holds any file stays, because
+/// `fs::remove_dir` never removes contents. Kifune 0.1.0 moved the files
+/// and left the empty dir, so this runs even when no file moves.
+fn remove_empty_legacy(dirs: &Dirs) -> Option<String> {
+    let legacy = empty_legacy(dirs)?;
+    Some(match fs::remove_dir(legacy) {
+        Ok(()) => "kifune: removed the empty legacy dir ~/.kifune".to_string(),
+        Err(e) => format!(
+            "kifune: cannot remove the empty legacy dir {}: {e}",
+            legacy.display()
+        ),
+    })
+}
+
+/// Returns the dirs that a run which writes nothing reads from. A file
+/// that the legacy migration would move is still in the legacy dir, so
+/// such a run reads it there. The `legacy` field and the other fields stay.
+pub fn read_only_view(dirs: &Dirs) -> Dirs {
+    let moves = pending_moves(dirs);
+    let source = |what: &str, new: &PathBuf| {
+        moves
+            .iter()
+            .find(|m| m.what == what)
+            .and_then(|m| m.from.parent())
+            .map_or_else(|| new.clone(), Path::to_path_buf)
+    };
+    Dirs {
+        config: source("config", &dirs.config),
+        data: source("state", &dirs.data),
+        ..dirs.clone()
+    }
+}
+
+/// Returns one line for each legacy item that `kifune init` would clean
+/// up: a file still in the legacy dir, and an empty legacy dir. It
+/// changes no file. `doctor` and `config show` report these lines.
+pub fn legacy_notes(dirs: &Dirs) -> Vec<String> {
+    let moves = pending_moves(dirs).into_iter().map(|m| {
+        format!(
+            "the {} is still in the legacy dir {}",
+            m.what,
+            m.from.display()
+        )
+    });
+    let empty =
+        empty_legacy(dirs).map(|d| format!("the empty legacy dir {} is still there", d.display()));
+    moves.chain(empty).collect()
 }
 
 /// Returns the lines that `migrate_legacy` would print, and changes no
 /// file. A plan-only run, such as `init --print-plan`, uses it.
 pub fn plan_legacy(dirs: &Dirs) -> Vec<String> {
-    pending_moves(dirs)
-        .into_iter()
+    let moves = pending_moves(dirs);
+    let mut lines: Vec<String> = moves
+        .iter()
         .map(|m| {
             format!(
                 "kifune: would move {} from ~/.kifune to {}",
@@ -88,7 +149,25 @@ pub fn plan_legacy(dirs: &Dirs) -> Vec<String> {
                 m.dest.display()
             )
         })
-        .collect()
+        .collect();
+    if empty_after(dirs, &moves) {
+        lines.push("kifune: would remove the empty legacy dir ~/.kifune".to_string());
+    }
+    lines
+}
+
+/// True when the legacy dir exists and holds only the files in `moves`,
+/// so that `migrate_legacy` removes it after the moves.
+fn empty_after(dirs: &Dirs, moves: &[Move]) -> bool {
+    let Some(legacy) = dirs.legacy.as_deref().filter(|_| !dirs.overridden) else {
+        return false;
+    };
+    let Ok(entries) = fs::read_dir(legacy) else {
+        return false;
+    };
+    entries
+        .map(|e| e.map(|e| e.path()))
+        .all(|p| p.is_ok_and(|p| moves.iter().any(|m| m.from == p)))
 }
 
 /// Moves `from` to `to` when `from` exists and `to` does not. A rename

@@ -35,6 +35,11 @@ All notable changes to kifune are listed here. The format follows
 
 - `init --print-plan` no longer moves a legacy `~/.kifune` folder. It prints
   the move it would make instead (#3).
+- `doctor` and `config show` no longer move a legacy `~/.kifune` config or
+  upgrade a version 1 config. They read the config in place and report it
+  as a `legacy config` WARN line with `fix: kifune init` (#10).
+- A command that writes, such as `init`, now removes the legacy `~/.kifune`
+  folder when it is empty after the move (#10).
 
 ## [0.1.0] - 2026-12-01
 
