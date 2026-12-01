@@ -208,6 +208,31 @@ pub fn resolve_in(config_dir: &Path, env: Env, flags: &[String]) -> Result<Resol
     layers::merge(&file, &env_values, &flag_values)
 }
 
+/// Reads the config file layer for `kifune init`. A version 1 file comes
+/// back upgraded in memory. This function writes nothing.
+pub fn read_file_layer(config_dir: &Path) -> Result<layers::FileLayer> {
+    let file = layers::read_file(&config_dir.join(CONFIG_FILE))?;
+    Ok(match migrate::upgrade_v1(&file, schema_url())? {
+        Some((upgraded, _)) => upgraded,
+        None => file,
+    })
+}
+
+/// Renders the version 2 file text for `values`, after it checks that the
+/// values merge into a valid config. The same values always give the same
+/// bytes.
+pub fn render_config(path: &Path, values: &layers::Values) -> Result<String> {
+    let file = layers::FileLayer {
+        path: path.to_path_buf(),
+        exists: true,
+        version: Some(CONFIG_VERSION),
+        values: values.clone(),
+    };
+    let none = layers::Values::new();
+    layers::merge(&file, &none, &none)?;
+    layers::render_file(values, schema_url())
+}
+
 /// Loads the merged config for a command that needs `kifune init`. It
 /// refuses with exit code 2 before any key read or network call when
 /// kifune is not set up.
@@ -236,27 +261,45 @@ pub fn is_not_set_up(e: &Error) -> bool {
 /// set. The store opens once per process, so its fallback warning prints
 /// at most once.
 pub fn api_key() -> Result<String> {
-    static STORE: OnceLock<Box<dyn SecretStore>> = OnceLock::new();
     let d = dirs()?;
-    let store = STORE.get_or_init(|| secrets::open_default(&d.config));
-    if let Some(key) = secrets::boat_api_key(store.as_ref())? {
+    let store = secret_store(&d);
+    if let Some(key) = secrets::boat_api_key(store)? {
         return Ok(key);
     }
-    let legacy = if d.overridden {
-        Some(d.config.clone())
-    } else {
-        d.legacy.clone()
-    };
-    match legacy {
+    match legacy_key_dir(&d) {
         Some(dir) => legacy_key_file(&dir)?.ok_or_else(|| Error::Config(NO_KEY.into())),
         None => Err(Error::Config(NO_KEY.into())),
     }
 }
 
+/// Returns the secret store of this process. It opens once, so its
+/// fallback warning prints at most once. `api_key` and `kifune init` share it.
+pub fn secret_store(d: &Dirs) -> &'static dyn SecretStore {
+    static STORE: OnceLock<Box<dyn SecretStore>> = OnceLock::new();
+    STORE
+        .get_or_init(|| secrets::open_default(&d.config))
+        .as_ref()
+}
+
+/// Returns the dir of the v1 `api-key` file: `<KIFUNE_HOME>` when that is
+/// set, else the legacy `~/.kifune`.
+pub fn legacy_key_dir(d: &Dirs) -> Option<PathBuf> {
+    if d.overridden {
+        Some(d.config.clone())
+    } else {
+        d.legacy.clone()
+    }
+}
+
+/// Returns the path of the v1 `api-key` file in `dir`.
+pub fn legacy_key_path(dir: &Path) -> PathBuf {
+    dir.join(KEY_FILE)
+}
+
 /// Reads `<dir>/api-key`. A missing or blank file gives `None`. No error
 /// carries the key.
 pub fn legacy_key_file(dir: &Path) -> Result<Option<String>> {
-    let path = dir.join(KEY_FILE);
+    let path = legacy_key_path(dir);
     match std::fs::read_to_string(&path) {
         Ok(text) => Ok(Some(text.trim().to_string()).filter(|k| !k.is_empty())),
         Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),

@@ -5,6 +5,7 @@ pub mod config_show;
 pub mod doctor;
 pub mod down;
 pub mod exec;
+pub mod init;
 pub mod list;
 pub mod reap;
 pub mod up;

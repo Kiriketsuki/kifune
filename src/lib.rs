@@ -4,7 +4,9 @@
 //! Each module below has one owner task in `docs/specs/done/kifune-spec.md`.
 
 pub mod boat;
+pub mod boatcli;
 pub mod bootstrap;
+pub mod clients;
 pub mod commands;
 pub mod config;
 pub mod error;

@@ -19,6 +19,8 @@ Commands:
   down <id|all>            Unlink and delete one sandbox, or all of them
   list [--json]            Show the managed sandboxes
   reap                     Delete idle, expired and orphan sandboxes
+  init [flags]             Set up boat, GitHub, T3 and the MCP entries
+                           (see kifune init --help)
   doctor                   Check the local setup
   config show [--json]     Show each config key, its value and its layer
   exec <id> -- <cmd...>    Run a command on a sandbox
@@ -29,6 +31,22 @@ Options:
                            It wins over KIFUNE_* env variables and the file
   -h, --help               Show this help
   -V, --version            Show the version";
+
+const INIT_USAGE: &str = "Usage: kifune init [flags]
+
+Flags:
+  --non-interactive        Ask nothing. Fail on a missing input
+  --github-user <login>    The GitHub account that kifune reads a token for
+  --allow-owner <owner>    An owner that kifune may offload. Repeatable
+  --gh-signin              Sign gh in on each sandbox
+  --no-gh-signin           Keep gh signed out on each sandbox (the default)
+  --accept-risks           Accept the risk summary. --non-interactive needs it
+  --boat-environment <name>
+                           The boat environment (default: kifune)
+  --boat-api-key-stdin     Read the boat API key from stdin
+  --no-mcp                 Do not register kifune in Claude Code or Codex
+  --print-plan             Show what init would do, and change nothing
+  --force-new-key          Mint a new boat key and revoke the old one";
 
 /// One parsed command line.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -47,6 +65,8 @@ enum Command {
     },
     Reap,
     Doctor,
+    Init(Box<commands::init::Options>),
+    InitHelp,
     ConfigShow {
         json: bool,
     },
@@ -102,6 +122,11 @@ fn dispatch(cmd: Command) -> Result<i32> {
         Command::List { json } => commands::list::run(json),
         Command::Reap => commands::reap::run(),
         Command::Doctor => commands::doctor::run(),
+        Command::Init(opts) => commands::init::run(&opts),
+        Command::InitHelp => {
+            println!("{INIT_USAGE}");
+            Ok(0)
+        }
         Command::ConfigShow { json } => commands::config_show::run(json),
         Command::Exec { id, cmd } => commands::exec::run(&id, &cmd),
         Command::Mcp => run_mcp(),
@@ -191,6 +216,7 @@ fn parse_command(name: &str, parser: &mut lexopt::Parser) -> Result<Command> {
         "list" => parse_list(parser)?,
         "reap" => Command::Reap,
         "doctor" => Command::Doctor,
+        "init" => parse_init(parser)?,
         "config" => parse_config(parser)?,
         "mcp" => Command::Mcp,
         other => return Err(Error::Usage(format!("unknown command {other:?}"))),
@@ -220,6 +246,66 @@ fn parse_up(parser: &mut lexopt::Parser) -> Result<Command> {
     }
     let repo = repo.ok_or_else(|| Error::Usage("up needs --repo <repo>".into()))?;
     Ok(Command::Up { repo, git_ref })
+}
+
+/// Reads the `init` flags. A repeated single flag, or both `--gh-signin`
+/// and `--no-gh-signin`, is a usage error.
+fn parse_init(parser: &mut lexopt::Parser) -> Result<Command> {
+    use lexopt::prelude::*;
+
+    let mut o = commands::init::Options::default();
+    let mut seen: Vec<&'static str> = Vec::new();
+    let mut once = |name: &'static str| -> Result<()> {
+        if seen.contains(&name) {
+            return Err(Error::Usage(format!("init takes --{name} once")));
+        }
+        seen.push(name);
+        Ok(())
+    };
+    while let Some(arg) = parser.next()? {
+        match arg {
+            Short('h') | Long("help") => return Ok(Command::InitHelp),
+            Long("non-interactive") => {
+                once("non-interactive")?;
+                o.non_interactive = true;
+            }
+            Long("github-user") => {
+                once("github-user")?;
+                o.github_user = Some(parser.value()?.string()?);
+            }
+            Long("allow-owner") => o.allow_owners.push(parser.value()?.string()?),
+            Long("gh-signin") | Long("no-gh-signin") => {
+                once("gh-signin")?;
+                o.gh_signin = Some(arg == Long("gh-signin"));
+            }
+            Long("accept-risks") => {
+                once("accept-risks")?;
+                o.accept_risks = true;
+            }
+            Long("boat-environment") => {
+                once("boat-environment")?;
+                o.boat_environment = Some(parser.value()?.string()?);
+            }
+            Long("boat-api-key-stdin") => {
+                once("boat-api-key-stdin")?;
+                o.boat_api_key_stdin = true;
+            }
+            Long("no-mcp") => {
+                once("no-mcp")?;
+                o.no_mcp = true;
+            }
+            Long("print-plan") => {
+                once("print-plan")?;
+                o.print_plan = true;
+            }
+            Long("force-new-key") => {
+                once("force-new-key")?;
+                o.force_new_key = true;
+            }
+            other => return Err(other.unexpected().into()),
+        }
+    }
+    Ok(Command::Init(Box::new(o)))
 }
 
 /// Reads an optional `--json` flag. A repeated flag is a usage error.
@@ -451,6 +537,57 @@ mod tests {
             split(&["list", "--config-set"]),
             Err(Error::Usage(_))
         ));
+    }
+
+    #[test]
+    fn init_flags_parse() {
+        let got = parse(&[
+            "init",
+            "--non-interactive",
+            "--github-user",
+            "octo-user",
+            "--allow-owner",
+            "octo-user",
+            "--allow-owner=octo-org",
+            "--no-gh-signin",
+            "--accept-risks",
+            "--boat-environment",
+            "kf",
+            "--no-mcp",
+            "--print-plan",
+            "--force-new-key",
+        ])
+        .unwrap();
+        let want = commands::init::Options {
+            non_interactive: true,
+            github_user: Some("octo-user".into()),
+            allow_owners: vec!["octo-user".into(), "octo-org".into()],
+            gh_signin: Some(false),
+            accept_risks: true,
+            boat_environment: Some("kf".into()),
+            no_mcp: true,
+            print_plan: true,
+            force_new_key: true,
+            boat_api_key_stdin: false,
+        };
+        assert_eq!(got, Command::Init(Box::new(want)));
+        assert_eq!(parse(&["init"]).unwrap(), Command::Init(Box::default()));
+        assert_eq!(parse(&["init", "--help"]).unwrap(), Command::InitHelp);
+    }
+
+    #[test]
+    fn init_rejects_repeats_and_unknown_flags() {
+        assert!(usage_err(&["init", "--gh-signin", "--no-gh-signin"]));
+        assert!(usage_err(&[
+            "init",
+            "--github-user",
+            "a",
+            "--github-user",
+            "b"
+        ]));
+        assert!(usage_err(&["init", "--github-user"]));
+        assert!(usage_err(&["init", "--bogus"]));
+        assert!(usage_err(&["init", "extra"]));
     }
 
     #[test]
