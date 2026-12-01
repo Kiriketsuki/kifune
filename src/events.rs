@@ -15,14 +15,18 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+mod job;
 mod local;
 mod log;
+mod machine;
 
+pub use job::{Job, JobKind, MAX_JOB_CHARS, OUTCOME_WORDS, Outcome, classify, clean};
 pub use local::utc_offset_minutes;
 pub use log::{
     EVENTS_FILE, LogRead, OLD_EVENTS_FILE, ROTATE_AT, append, old_path, parse, path, read,
     read_dir, record,
 };
+pub use machine::Machine;
 
 /// The schema version of each line.
 pub const EVENT_VERSION: u32 = 1;
@@ -101,6 +105,63 @@ pub struct Up {
     pub total_ms: u64,
     /// The step that failed, or `None` for a run that linked.
     pub failed_step: Option<String>,
+    /// The kind of the job that the caller named. Lines from v0.2 and
+    /// earlier have no job fields.
+    #[serde(
+        default,
+        deserialize_with = "job::lenient",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub job_kind: Option<JobKind>,
+    /// The job text after `Job::new` masked and cut it.
+    #[serde(
+        default,
+        deserialize_with = "job::lenient",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub job: Option<String>,
+    /// The local 1 minute load average at the start of `up`, times 100.
+    #[serde(
+        default,
+        deserialize_with = "job::lenient",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub load_1m_x100: Option<u32>,
+    /// The local free RAM at the start of `up`, in MiB.
+    #[serde(
+        default,
+        deserialize_with = "job::lenient",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub free_ram_mib: Option<u64>,
+    /// The busy heavy-job governor slots at the start of `up`.
+    #[serde(
+        default,
+        deserialize_with = "job::lenient",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub governor_busy: Option<u32>,
+}
+
+impl Up {
+    /// Sets the job fields from `job`.
+    pub fn with_job(self, job: Option<&Job>) -> Up {
+        Up {
+            job_kind: job.map(|j| j.kind),
+            job: job.map(|j| j.text.clone()),
+            ..self
+        }
+    }
+
+    /// Sets the machine fields from `m`.
+    pub fn with_machine(self, m: Machine) -> Up {
+        Up {
+            load_1m_x100: m.load_1m_x100,
+            free_ram_mib: m.free_ram_mib,
+            governor_busy: m.governor_busy,
+            ..self
+        }
+    }
 }
 
 /// The thread activity that the reaper saw on one sandbox, written just
@@ -129,6 +190,14 @@ pub struct Down {
     /// The seconds since the last thread activity, or since creation for a
     /// sandbox with no activity.
     pub idle_secs: Option<u64>,
+    /// How the work ended, when the caller of `down` said so. The reaper
+    /// and a rollback leave it out.
+    #[serde(
+        default,
+        deserialize_with = "job::lenient",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub outcome: Option<Outcome>,
 }
 
 /// One `up` that passed the guard through `explicit_owners`. `up` writes
@@ -220,6 +289,7 @@ pub(crate) mod tests {
                 cost_source: CostSource::Usage,
                 lifetime_secs: Some(42),
                 idle_secs: Some(700),
+                outcome: None,
             }),
         }
     }
@@ -258,6 +328,98 @@ pub(crate) mod tests {
         assert_eq!(v["github_user"], "example-user");
         assert_eq!(v["reason"], "run the tests");
         assert_eq!(parse(&serde_json::to_string(&e).unwrap()), vec![e]);
+    }
+
+    /// An `up` line and a `down` line as v0.2.1 wrote them.
+    const OLD_UP: &str = r#"{"v":1,"install_id":"0123456789abcdef","at":1700000000,"tz_offset_min":480,"kind":"up","sandbox_id":"bx_example1","repo":"octo-user/sample-repo","git_ref":null,"sandbox_type":"default","steps":[{"step":"create","ms":900}],"total_ms":900,"failed_step":null}"#;
+    const OLD_DOWN: &str = r#"{"v":1,"install_id":"0123456789abcdef","at":1700000000,"tz_offset_min":480,"kind":"down","sandbox_id":"bx_example1","repo":"octo-user/sample-repo","reason":"idle","cost_micros":420,"cost_source":"usage","lifetime_secs":42,"idle_secs":700}"#;
+
+    fn up_body() -> Up {
+        Up {
+            sandbox_id: Some("bx_example1".into()),
+            repo: "octo-user/sample-repo".into(),
+            git_ref: None,
+            sandbox_type: "default".into(),
+            steps: vec![StepTime {
+                step: "create".into(),
+                ms: 900,
+            }],
+            total_ms: 900,
+            failed_step: None,
+            job_kind: None,
+            job: None,
+            load_1m_x100: None,
+            free_ram_mib: None,
+            governor_busy: None,
+        }
+    }
+
+    #[test]
+    fn old_lines_still_read() {
+        let got = parse(&format!(
+            "{OLD_UP}
+{OLD_DOWN}"
+        ));
+        assert_eq!(got.len(), 2);
+        assert_eq!(got[0].body, Body::Up(up_body()));
+        assert_eq!(got[1], down_event());
+    }
+
+    #[test]
+    fn a_line_without_new_fields_keeps_the_old_shape() {
+        let line = serde_json::to_value(down_event()).unwrap();
+        let old: Value = serde_json::from_str(OLD_DOWN).unwrap();
+        assert_eq!(line, old);
+    }
+
+    #[test]
+    fn new_fields_round_trip() {
+        let job = Job::new("FOO=bar cargo test --workspace").unwrap();
+        let m = Machine {
+            load_1m_x100: Some(123),
+            free_ram_mib: Some(2048),
+            governor_busy: Some(2),
+        };
+        let up = Event {
+            body: Body::Up(up_body().with_job(Some(&job)).with_machine(m)),
+            ..down_event()
+        };
+        let v = serde_json::to_value(&up).unwrap();
+        assert_eq!(v["job_kind"], "test");
+        assert_eq!(v["job"], "FOO=*** cargo test --workspace");
+        assert_eq!(v["load_1m_x100"], 123);
+        assert_eq!(v["free_ram_mib"], 2048);
+        assert_eq!(v["governor_busy"], 2);
+        assert_eq!(parse(&serde_json::to_string(&up).unwrap()), vec![up]);
+
+        let mut down = down_event();
+        if let Body::Down(d) = &mut down.body {
+            d.outcome = Some(Outcome::Fail);
+        }
+        let v = serde_json::to_value(&down).unwrap();
+        assert_eq!(v["outcome"], "fail");
+        assert_eq!(parse(&serde_json::to_string(&down).unwrap()), vec![down]);
+    }
+
+    /// Adds `fields` to the end of the JSON object in `line`.
+    fn with_fields(line: &str, fields: &str) -> String {
+        format!("{},{fields}}}", &line[..line.len() - 1])
+    }
+
+    #[test]
+    fn unknown_new_values_read_as_none_or_other() {
+        let down = with_fields(OLD_DOWN, r#""outcome":"exploded""#);
+        assert_eq!(parse(&down), vec![down_event()]);
+        let up = with_fields(
+            OLD_UP,
+            r#""job_kind":"deploy","load_1m_x100":-5,"governor_busy":"x""#,
+        );
+        let got = parse(&up);
+        let Body::Up(u) = &got[0].body else {
+            panic!("not an up line")
+        };
+        assert_eq!(u.job_kind, Some(JobKind::Other));
+        assert_eq!((u.load_1m_x100, u.governor_busy), (None, None));
     }
 
     #[test]

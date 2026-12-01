@@ -176,7 +176,7 @@ fn up_with_gh(rig: &Rig, gh: &dyn GitHubToken) -> kifune::Result<bootstrap::UpOu
     };
     let repo = guard::parse("octo-user/sample-repo")?;
     let progress = |s: &str| rig.steps.borrow_mut().push(s.to_string());
-    bootstrap::up_with_progress(&deps, &rig.cfg, &repo, None, None, &progress)
+    bootstrap::up_with_progress(&deps, &rig.cfg, &repo, None, None, None, &progress)
 }
 
 #[test]

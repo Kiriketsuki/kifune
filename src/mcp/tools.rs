@@ -13,6 +13,7 @@ use crate::boat::ExecRequest;
 use crate::bootstrap;
 use crate::commands::{list, reap::KIFUNE_LABEL};
 use crate::error::redact;
+use crate::events;
 use crate::guard;
 use crate::install;
 use crate::reaper;
@@ -23,6 +24,14 @@ const DEFAULT_EXEC_TIMEOUT: u64 = 120;
 /// the value must be and that it must never be made up.
 const EXPLICIT_REASON_DOC: &str = "Only for an owner in explicit_owners. Quote the user's own words from the current request that ask to run this repo on a sandbox. Never infer it, never reuse an earlier request, and never write it yourself. Leave it out when the user did not ask in this request. kifune logs it for the user to audit.";
 const MAX_EXEC_TIMEOUT: u64 = 600;
+
+/// The `job` description. kifune masks secrets, but the model must still
+/// pass the command alone, with no env values.
+const JOB_DOC: &str = "The command you will run on the sandbox, such as \"cargo test --workspace\". kifune sorts it into test, build, lint, bench or other for stats. Pass the command only, with no env values or tokens.";
+
+/// The `outcome` description.
+const OUTCOME_DOC: &str =
+    "How the work on the sandbox ended: pass, fail or cancel. kifune records it for stats.";
 
 /// What a tool returns: the text for the model and the error flag.
 type Outcome = Result<String, String>;
@@ -36,7 +45,8 @@ pub fn definitions() -> Value {
             json!({
                 "repo": {"type": "string", "description": "owner/name or a github.com URL"},
                 "ref": {"type": "string", "description": "Branch or tag to clone. Default: the default branch"},
-                "explicit_reason": {"type": "string", "description": EXPLICIT_REASON_DOC}
+                "explicit_reason": {"type": "string", "description": EXPLICIT_REASON_DOC},
+                "job": {"type": "string", "description": JOB_DOC}
             }),
             &["repo"]
         ),
@@ -49,7 +59,10 @@ pub fn definitions() -> Value {
         tool(
             "boat_down",
             "Unlink and delete one sandbox, or every kifune sandbox with \"all\".",
-            json!({"sandbox_id": {"type": "string", "description": "Sandbox id, or \"all\""}}),
+            json!({
+                "sandbox_id": {"type": "string", "description": "Sandbox id, or \"all\""},
+                "outcome": {"type": "string", "enum": ["pass", "fail", "cancel"], "description": OUTCOME_DOC}
+            }),
             &["sandbox_id"]
         ),
         tool(
@@ -131,6 +144,7 @@ fn boat_up(args: &Map<String, Value>, ctx: &Ctx, opts: &Options) -> Outcome {
         None | Some(Value::Null) => None,
         Some(_) => Some(str_arg(args, "ref")?),
     };
+    let job = optional_str(args, "job")?;
     let deps = bootstrap::Deps {
         boat: ctx.boat.as_ref(),
         t3: ctx.t3.as_ref(),
@@ -138,7 +152,7 @@ fn boat_up(args: &Map<String, Value>, ctx: &Ctx, opts: &Options) -> Outcome {
         store: &ctx.store,
     };
     let out =
-        bootstrap::up(&deps, &ctx.cfg, &repo, git_ref, explicit).map_err(|e| e.to_string())?;
+        bootstrap::up(&deps, &ctx.cfg, &repo, git_ref, explicit, job).map_err(|e| e.to_string())?;
     serde_json::to_string(&out).map_err(|e| e.to_string())
 }
 
@@ -150,6 +164,26 @@ fn explicit_arg(args: &Map<String, Value>) -> Result<Option<&str>, String> {
         Some(Value::String(s)) => Ok(Some(s.as_str())),
         Some(_) => Err("explicit_reason must be a string".to_string()),
     }
+}
+
+/// Reads an optional string. A missing, null or blank value gives `None`.
+/// The error never quotes the value, because a job text can hold a secret.
+fn optional_str<'a>(args: &'a Map<String, Value>, key: &str) -> Result<Option<&'a str>, String> {
+    match args.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(s)) => Ok(Some(s.trim()).filter(|s| !s.is_empty())),
+        Some(_) => Err(format!("{key} must be a string")),
+    }
+}
+
+/// Reads the optional `outcome` word.
+fn outcome_arg(args: &Map<String, Value>) -> Result<Option<events::Outcome>, String> {
+    let Some(word) = optional_str(args, "outcome")? else {
+        return Ok(None);
+    };
+    events::Outcome::from_word(word)
+        .map(Some)
+        .ok_or_else(|| format!("outcome must be {}", events::OUTCOME_WORDS))
 }
 
 fn boat_list(ctx: &Ctx) -> Outcome {
@@ -165,6 +199,7 @@ fn boat_list(ctx: &Ctx) -> Outcome {
 
 fn boat_down(args: &Map<String, Value>, ctx: &Ctx) -> Outcome {
     let target = str_arg(args, "sandbox_id")?;
+    let outcome = outcome_arg(args)?;
     let managed = managed_ids(ctx)?;
     let ids: Vec<String> = if target == "all" {
         managed
@@ -176,6 +211,7 @@ fn boat_down(args: &Map<String, Value>, ctx: &Ctx) -> Outcome {
     let why = bootstrap::Why {
         reason: bootstrap::DownReason::User,
         install_id: &ctx.cfg.install_id,
+        outcome,
     };
     let results: Vec<(String, Option<String>)> = ids
         .iter()

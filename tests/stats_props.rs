@@ -64,6 +64,11 @@ fn up() -> impl Strategy<Value = Event> {
                 }],
                 total_ms: ms,
                 failed_step: failed,
+                job_kind: None,
+                job: None,
+                load_1m_x100: None,
+                free_ram_mib: None,
+                governor_busy: None,
             });
             event(T0 + t, tz, body)
         })
@@ -92,6 +97,7 @@ fn down() -> impl Strategy<Value = Event> {
                 },
                 lifetime_secs: life,
                 idle_secs: life,
+                outcome: None,
             });
             event(T0 + t, tz, body)
         })

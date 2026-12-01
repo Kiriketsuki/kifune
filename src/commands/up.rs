@@ -14,8 +14,14 @@ use crate::state::Store;
 use crate::t3::ProcessT3;
 
 /// Returns the process exit code on success. `explicit` is the reason
-/// for an owner in `explicit_owners`, from `--explicit`.
-pub fn run(repo: &str, git_ref: Option<&str>, explicit: Option<&str>) -> Result<i32> {
+/// for an owner in `explicit_owners`, from `--explicit`. `job` is the work
+/// to run, from `--job`, for the stats log.
+pub fn run(
+    repo: &str,
+    git_ref: Option<&str>,
+    explicit: Option<&str>,
+    job: Option<&str>,
+) -> Result<i32> {
     let cfg = config::load()?;
     let parsed = guard::parse(repo)?;
     guard::authorize(&parsed, &cfg, explicit)?;
@@ -31,7 +37,7 @@ pub fn run(repo: &str, git_ref: Option<&str>, explicit: Option<&str>) -> Result<
         gh: &GhCli::default(),
         store: &store,
     };
-    let outcome = bootstrap::up(&deps, &cfg, &parsed, git_ref, explicit)?;
+    let outcome = bootstrap::up(&deps, &cfg, &parsed, git_ref, explicit, job)?;
     println!("{}", serde_json::to_string(&outcome)?);
     Ok(0)
 }

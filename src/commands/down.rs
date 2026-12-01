@@ -13,12 +13,14 @@ use crate::bootstrap::{self, DownReason, Why};
 use crate::commands::reap::KIFUNE_LABEL;
 use crate::config;
 use crate::error::{Error, Result, redact};
+use crate::events::Outcome;
 use crate::install;
 use crate::state::Store;
 use crate::t3::{LinkedEnv, ProcessT3, T3Cli};
 
-/// Returns 0 when every teardown succeeds, else 1.
-pub fn run(target: &str) -> Result<i32> {
+/// Returns 0 when every teardown succeeds, else 1. `outcome` is how the
+/// work ended, from `--outcome`, for the stats log.
+pub fn run(target: &str, outcome: Option<Outcome>) -> Result<i32> {
     if target != "all" {
         bootstrap::check_sandbox_id(target)?;
     }
@@ -34,21 +36,23 @@ pub fn run(target: &str) -> Result<i32> {
             Box::new(MissingT3(e.to_string()))
         }
     };
-    run_with(&boat, t3.as_ref(), &store, &cfg.install_id, target)
+    run_with(&boat, t3.as_ref(), &store, &cfg.install_id, target, outcome)
 }
 
 /// Runs `down` for `target` through any services. `install_id` picks the
-/// boat sandboxes that `all` covers.
+/// boat sandboxes that `all` covers. Each `down` line gets `outcome`.
 pub fn run_with(
     boat: &dyn BoatApi,
     t3: &dyn T3Cli,
     store: &Store,
     install_id: &str,
     target: &str,
+    outcome: Option<Outcome>,
 ) -> Result<i32> {
     let why = Why {
         reason: DownReason::User,
         install_id,
+        outcome,
     };
     if target != "all" {
         bootstrap::down(boat, t3, store, target, &why)?;

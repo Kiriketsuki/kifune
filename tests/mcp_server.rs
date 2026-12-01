@@ -186,6 +186,11 @@ fn check_tool_list(tools: &Value) {
         doc.contains("own words") && doc.contains("Never infer"),
         "{doc}"
     );
+    let job = &tools[0]["inputSchema"]["properties"]["job"];
+    assert_eq!(job["type"], "string");
+    let outcome = &tools[2]["inputSchema"]["properties"]["outcome"];
+    assert_eq!(outcome["enum"], json!(["pass", "fail", "cancel"]));
+    assert_eq!(tools[2]["inputSchema"]["required"], json!(["sandbox_id"]));
     let timeout = &tools[3]["inputSchema"]["properties"]["timeout_seconds"];
     assert_eq!(timeout["type"], "integer");
     assert_eq!(
@@ -393,6 +398,57 @@ fn list_exec_and_down_act_only_on_kifune_sandboxes() {
         1
     );
     assert!(calls(&log).contains(&"boat.delete bx_aaaa0001".to_string()));
+}
+
+#[test]
+fn boat_down_logs_the_outcome_and_refuses_an_unknown_word() {
+    let log = Log::default();
+    let boat = FakeBoat::new(&log).with_sandbox("bx_aaaa0001", "2026-12-01T11:00:00Z");
+    let dir = TempDir::new("mcp-outcome");
+    let lines: Vec<String> = [
+        call(
+            1,
+            "boat_down",
+            json!({"sandbox_id": "all", "outcome": "ok"}),
+        ),
+        call(
+            2,
+            "boat_down",
+            json!({"sandbox_id": "all", "outcome": "fail"}),
+        ),
+    ]
+    .iter()
+    .map(Value::to_string)
+    .collect();
+    let out = run(&ctx(boat, &log, &dir), &opts(&log, None), &lines);
+    assert_eq!(out[0]["result"]["isError"], true);
+    assert!(text_of(&out[0]).contains("pass, fail or cancel"));
+    assert_eq!(out[1]["result"]["isError"], false);
+    let deletes = calls(&log)
+        .iter()
+        .filter(|c| c.starts_with("boat.delete"))
+        .count();
+    assert_eq!(deletes, 1, "the refused call deletes nothing");
+    let store = dir.store();
+    let lines = kifune::events::read(&kifune::events::path(&store)).unwrap();
+    let outcomes: Vec<_> = lines
+        .iter()
+        .filter_map(|e| match &e.body {
+            kifune::events::Body::Down(d) => Some(d.outcome),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(outcomes, [Some(kifune::events::Outcome::Fail)]);
+}
+
+#[test]
+fn boat_up_refuses_a_job_that_is_not_a_string_before_any_call() {
+    let log = Log::default();
+    let args = json!({"repo": "octo-user/x", "job": 5});
+    let out = session(FakeBoat::new(&log), &log, &[call(1, "boat_up", args)]);
+    assert_eq!(out[0]["result"]["isError"], true);
+    assert!(text_of(&out[0]).contains("job must be a string"));
+    assert!(calls(&log).is_empty(), "{:?}", calls(&log));
 }
 
 #[test]

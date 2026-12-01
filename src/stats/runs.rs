@@ -192,6 +192,7 @@ mod tests {
                 },
                 lifetime_secs: Some(60),
                 idle_secs: Some(5),
+                outcome: None,
             }),
         }
     }
