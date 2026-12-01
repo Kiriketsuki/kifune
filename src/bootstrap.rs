@@ -5,11 +5,13 @@
 //! sandbox. After `create`, any failed step rolls back: unlink if linked,
 //! then delete, then forget the state entry.
 
+use std::cell::RefCell;
 use std::time::{Instant, UNIX_EPOCH};
 
 use crate::boat::BoatApi;
 use crate::config::Config;
 use crate::error::{Error, Result};
+use crate::events::{self, Body, Event, Up};
 use crate::github::GitHubToken;
 use crate::guard::{self, RepoRef};
 use crate::state::Store;
@@ -19,8 +21,13 @@ mod provision;
 pub mod remote;
 mod step;
 mod teardown;
+mod timing;
 
 use step::{Secrets, wrap};
+use timing::StepTimer;
+
+pub use events::DownReason;
+pub use teardown::Why;
 
 /// The longest git ref that `up` accepts.
 const MAX_REF_LEN: usize = 200;
@@ -73,12 +80,44 @@ pub fn up(
 }
 
 /// Runs `up` and calls `progress` with each step name as the step starts.
+/// When the run ends, it appends one `up` line to the stats log with the
+/// time of each step, or the step that failed.
 pub fn up_with_progress(
     deps: &Deps<'_>,
     cfg: &Config,
     repo: &RepoRef,
     git_ref: Option<&str>,
     progress: &dyn Fn(&str),
+) -> Result<UpOutcome> {
+    let timer = StepTimer::new(progress);
+    let mark = |s: &str| timer.mark(s);
+    let made = RefCell::new(None);
+    let result = up_steps(deps, cfg, repo, git_ref, &mark, &made);
+    let failed_step = result
+        .as_ref()
+        .err()
+        .map(|_| timer.last_step().unwrap_or_else(|| "guard".to_string()));
+    let up = Up {
+        sandbox_id: made.into_inner(),
+        repo: repo.slug(),
+        git_ref: git_ref.map(str::to_string),
+        sandbox_type: cfg.sandbox_type.clone(),
+        steps: timer.steps(),
+        total_ms: timing::millis(timer.total()),
+        failed_step,
+    };
+    events::record(deps.store, &Event::now(&cfg.install_id, Body::Up(up)));
+    result
+}
+
+/// The steps of `up`. `made` receives the sandbox id once boat creates it.
+fn up_steps(
+    deps: &Deps<'_>,
+    cfg: &Config,
+    repo: &RepoRef,
+    git_ref: Option<&str>,
+    progress: &dyn Fn(&str),
+    made: &RefCell<Option<String>>,
 ) -> Result<UpOutcome> {
     progress("guard");
     guard::check(repo, &cfg.allowed_owners)?;
@@ -109,6 +148,7 @@ pub fn up_with_progress(
         .boat
         .create(&provision::create_request(cfg, repo))
         .map_err(|e| wrap("create", e, &secrets))?;
+    made.replace(Some(sandbox.id.clone()));
     let mut run = provision::Run {
         deps,
         cfg,
@@ -137,10 +177,17 @@ fn read_token(gh: &dyn GitHubToken, cfg: &Config, secrets: &Secrets) -> Result<S
 
 /// Unlinks the T3 environment that state holds for `sandbox_id`, deletes
 /// the sandbox, and removes the state entry. Running it twice is safe.
-pub fn down(boat: &dyn BoatApi, t3: &dyn T3Cli, store: &Store, sandbox_id: &str) -> Result<()> {
+/// `why` names the reason for the stats log.
+pub fn down(
+    boat: &dyn BoatApi,
+    t3: &dyn T3Cli,
+    store: &Store,
+    sandbox_id: &str,
+    why: &Why,
+) -> Result<()> {
     check_sandbox_id(sandbox_id)?;
     let env_id = teardown::tracked_env_id(store, sandbox_id)?;
-    teardown::teardown(boat, t3, store, sandbox_id, env_id.as_deref())
+    teardown::teardown(boat, t3, store, sandbox_id, env_id.as_deref(), why)
 }
 
 /// Returns the local T3 version. It requires a version in the supported

@@ -10,6 +10,7 @@ pub mod clients;
 pub mod commands;
 pub mod config;
 pub mod error;
+pub mod events;
 pub mod github;
 pub mod guard;
 pub mod install;

@@ -1,10 +1,26 @@
-//! Teardown: unlink, then delete, then forget. `down` and the `up`
-//! rollback both use it.
+//! Teardown: unlink, then delete, then forget. `down`, the reaper and the
+//! `up` rollback all use it, so it also writes the `down` stats line.
 
-use crate::boat::BoatApi;
+use crate::boat::{BoatApi, Sandbox};
 use crate::error::{Error, Result, redact};
-use crate::state::{self, Store};
+use crate::events::{self, Body, Delegate, Down, DownReason, Event};
+use crate::reaper;
+use crate::state::{self, Entry, Store};
 use crate::t3::T3Cli;
+
+/// Why a teardown runs, and which install it runs for. The install id goes
+/// into the stats line.
+#[derive(Debug, Clone, Copy)]
+pub struct Why<'a> {
+    pub reason: DownReason,
+    pub install_id: &'a str,
+}
+
+/// What kifune knew about a sandbox just before the delete.
+struct Before {
+    entry: Option<Entry>,
+    listed: Option<Sandbox>,
+}
 
 /// Unlinks `env_id` when it is known, deletes the sandbox, and removes the
 /// state entry.
@@ -13,16 +29,22 @@ use crate::t3::T3Cli;
 /// costs money and a stale link does not. The state entry stays when either
 /// call fails, so the next `down` or reaper pass retries the unlink. boat
 /// answers 404 for a deleted sandbox, and the client counts that as
-/// success, so a second run is safe.
+/// success, so a second run is safe. A second run can write a second
+/// `down` line, and the stats reader keeps only the first.
 pub fn teardown(
     boat: &dyn BoatApi,
     t3: &dyn T3Cli,
     store: &Store,
     sandbox_id: &str,
     env_id: Option<&str>,
+    why: &Why,
 ) -> Result<()> {
+    let before = read_before(boat, store, sandbox_id);
     let unlinked = env_id.map_or(Ok(()), |id| t3.unlink(id));
     let deleted = boat.delete(sandbox_id);
+    if deleted.is_ok() {
+        record_down(store, sandbox_id, &before, why);
+    }
     match (unlinked, deleted) {
         (Ok(()), Ok(())) => {
             store.update(|s| state::without(&s, sandbox_id))?;
@@ -45,4 +67,94 @@ pub fn tracked_env_id(store: &Store, sandbox_id: &str) -> Result<Option<String>>
         .into_iter()
         .find(|e| e.sandbox_id == sandbox_id)
         .and_then(|e| e.environment_id))
+}
+
+/// Reads the state entry and the boat listing with its cost. A failed read
+/// goes to stderr and gives `None`, because stats must never block a delete.
+fn read_before(boat: &dyn BoatApi, store: &Store, sandbox_id: &str) -> Before {
+    let entry = match store.load() {
+        Ok(st) => st
+            .sandboxes
+            .into_iter()
+            .find(|e| e.sandbox_id == sandbox_id),
+        Err(e) => {
+            stats_warn("cannot read state", &e);
+            None
+        }
+    };
+    let listed = match boat.listed_with_cost(sandbox_id) {
+        Ok(found) => found,
+        Err(e) => {
+            stats_warn("cannot read the cost", &e);
+            None
+        }
+    };
+    Before { entry, listed }
+}
+
+fn stats_warn(what: &str, e: &Error) {
+    eprintln!("kifune: stats: {what}: {}", redact(&e.to_string()));
+}
+
+/// Writes the `delegate` line when the reaper saw thread activity, then the
+/// `down` line.
+fn record_down(store: &Store, sandbox_id: &str, before: &Before, why: &Why) {
+    let now = reaper::now_secs();
+    let repo = repo_of(before);
+    if let Some(d) = delegate_of(sandbox_id, repo.as_deref(), before) {
+        events::record(store, &Event::now(why.install_id, Body::Delegate(d)));
+    }
+    let created = created_of(before);
+    let last_active = before
+        .entry
+        .as_ref()
+        .and_then(|e| e.last_busy_at)
+        .or(created);
+    let down = Down {
+        sandbox_id: sandbox_id.to_string(),
+        repo,
+        reason: why.reason,
+        cost_micros: before
+            .listed
+            .as_ref()
+            .and_then(|s| s.cost.as_ref())
+            .and_then(events::cost_micros),
+        lifetime_secs: created.map(|c| now.saturating_sub(c)),
+        idle_secs: last_active.map(|t| now.saturating_sub(t)),
+    };
+    events::record(store, &Event::now(why.install_id, Body::Down(down)));
+}
+
+fn delegate_of(sandbox_id: &str, repo: Option<&str>, before: &Before) -> Option<Delegate> {
+    let entry = before.entry.as_ref().filter(|e| e.ever_busy)?;
+    Some(Delegate {
+        sandbox_id: sandbox_id.to_string(),
+        repo: repo.unwrap_or(&entry.repo).to_string(),
+        first_activity: entry.first_busy_at,
+        last_activity: entry.last_busy_at?,
+    })
+}
+
+/// The repo from state, else from the `kifune.repo` label. The label holds
+/// `owner.name`, and a GitHub owner never holds a dot.
+fn repo_of(before: &Before) -> Option<String> {
+    if let Some(e) = &before.entry {
+        return Some(e.repo.clone());
+    }
+    let label = before.listed.as_ref()?.labels.get("kifune.repo")?;
+    let (owner, name) = label.split_once('.')?;
+    Some(format!("{owner}/{name}"))
+}
+
+/// The creation time from state, else from the boat listing.
+fn created_of(before: &Before) -> Option<u64> {
+    if let Some(e) = &before.entry {
+        return Some(e.created_at);
+    }
+    before
+        .listed
+        .as_ref()?
+        .created_at
+        .as_deref()
+        .and_then(reaper::parse_rfc3339)
 }

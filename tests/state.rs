@@ -36,6 +36,7 @@ fn entry(id: &str) -> Entry {
         created_at: 1_700_000_000,
         last_busy_at: None,
         ever_busy: false,
+        first_busy_at: None,
     }
 }
 

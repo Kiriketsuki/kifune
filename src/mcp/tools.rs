@@ -158,10 +158,15 @@ fn boat_down(args: &Map<String, Value>, ctx: &Ctx) -> Outcome {
     } else {
         return Err(format!("{target} is not a kifune sandbox"));
     };
+    let why = bootstrap::Why {
+        reason: bootstrap::DownReason::User,
+        install_id: &ctx.cfg.install_id,
+    };
     let results: Vec<(String, Option<String>)> = ids
         .iter()
         .map(|id| {
-            let err = bootstrap::down(ctx.boat.as_ref(), ctx.t3.as_ref(), &ctx.store, id).err();
+            let err =
+                bootstrap::down(ctx.boat.as_ref(), ctx.t3.as_ref(), &ctx.store, id, &why).err();
             (id.clone(), err.map(|e| e.to_string()))
         })
         .collect();

@@ -122,6 +122,11 @@ impl HttpBoat {
     }
 }
 
+/// The label of every kifune sandbox. `commands::reap::KIFUNE_LABEL` holds
+/// the same value. The boat module keeps its own copy, so it does not
+/// depend on the commands.
+const KIFUNE_LIST_LABEL: &str = "kifune=1";
+
 fn list_path(label: &str, cursor: Option<&str>) -> String {
     let mut path = format!(
         "/sandboxes?label={}&limit={LIST_PAGE_SIZE}&include=cost",
@@ -205,6 +210,13 @@ impl BoatApi for HttpBoat {
         Err(Error::Http(format!(
             "boat list did not end after {MAX_LIST_PAGES} pages"
         )))
+    }
+
+    /// boat ignores `include=cost` on a single `GET` (probe of 2026-12-01),
+    /// so this reads the labelled list, which carries the cost.
+    fn listed_with_cost(&self, id: &str) -> Result<Option<Sandbox>> {
+        let all = self.list_labelled(KIFUNE_LIST_LABEL)?;
+        Ok(all.into_iter().find(|s| s.id == id))
     }
 
     fn delete(&self, id: &str) -> Result<()> {

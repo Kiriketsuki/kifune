@@ -87,6 +87,13 @@ pub trait BoatApi: Send + Sync {
     fn exec(&self, id: &str, req: &ExecRequest) -> Result<ExecResult>;
     fn write_file(&self, id: &str, path: &str, content: &str) -> Result<()>;
     fn host(&self, id: &str, port: u16, public: bool, localhost: bool) -> Result<HostedPort>;
+
+    /// Returns the `kifune=1` listing of sandbox `id` with its cost, or
+    /// `None` when boat does not list it. Only the stats log reads it. The
+    /// default makes no call, so a test fake needs no change.
+    fn listed_with_cost(&self, _id: &str) -> Result<Option<Sandbox>> {
+        Ok(None)
+    }
 }
 
 /// Sandbox states in which the sandbox accepts commands.

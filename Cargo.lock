@@ -151,6 +151,7 @@ dependencies = [
  "flate2",
  "keyring-core",
  "lexopt",
+ "libc",
  "ring",
  "serde",
  "serde_json",
