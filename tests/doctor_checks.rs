@@ -3,7 +3,9 @@
 
 use std::path::PathBuf;
 
-use kifune::boat::{BoatApi, CreateSandbox, ExecRequest, ExecResult, HostedPort, Sandbox};
+use kifune::boat::{
+    BoatApi, CreateSandbox, ExecRequest, ExecResult, HostedPort, Limits, Me, Sandbox,
+};
 use kifune::commands::doctor::{
     self, Check, FIX_BOAT_DOWN, FIX_INIT, FIX_LINKED, FIX_NEW_KEY, Inputs, KeyExpiry,
 };
@@ -13,8 +15,23 @@ use kifune::github::GitHubToken;
 use kifune::state::Store;
 use kifune::t3::{LinkedEnv, T3Cli};
 
-/// A boat fake that answers only the list call.
-struct ListOnly(std::result::Result<usize, Error>);
+/// A boat fake that answers the list call, and the plan calls when the
+/// test sets them. `None` keeps the trait default, which makes no call.
+struct ListOnly(std::result::Result<usize, Error>, Plan);
+
+#[derive(Default)]
+struct Plan {
+    limits: Option<std::result::Result<Limits, Error>>,
+    me: Option<std::result::Result<Me, Error>>,
+}
+
+fn copy_opt<T: Clone>(v: &Option<std::result::Result<T, Error>>) -> Result<Option<T>> {
+    match v {
+        None => Ok(None),
+        Some(Ok(t)) => Ok(Some(t.clone())),
+        Some(Err(e)) => Err(clone_err(e)),
+    }
+}
 
 fn unused<T>() -> Result<T> {
     Err(Error::Http("not used by doctor".into()))
@@ -60,6 +77,12 @@ impl BoatApi for ListOnly {
     }
     fn host(&self, _: &str, _: u16, _: bool, _: bool) -> Result<HostedPort> {
         unused()
+    }
+    fn limits(&self) -> Result<Option<Limits>> {
+        copy_opt(&self.1.limits)
+    }
+    fn me(&self) -> Result<Option<Me>> {
+        copy_opt(&self.1.me)
     }
 }
 
@@ -115,6 +138,8 @@ struct Setup {
     expiry: Option<KeyExpiry>,
     secret_store: Option<String>,
     legacy: Vec<&'static str>,
+    limits: Option<std::result::Result<Limits, Error>>,
+    me: Option<std::result::Result<Me, Error>>,
 }
 
 impl Setup {
@@ -133,16 +158,26 @@ impl Setup {
             expiry: None,
             secret_store: None,
             legacy: Vec::new(),
+            limits: None,
+            me: None,
         }
     }
 
     fn checks(self) -> Vec<Check> {
         let boat = self.boat;
+        let (limits, me) = (self.limits, self.me);
         let make = move |_: &Config, _: &str| -> Box<dyn BoatApi> {
-            Box::new(ListOnly(match &boat {
-                Ok(n) => Ok(*n),
-                Err(e) => Err(clone_err(e)),
-            }))
+            let plan = Plan {
+                limits: limits.as_ref().map(|r| r.as_ref().map(Clone::clone).map_err(clone_err)),
+                me: me.as_ref().map(|r| r.as_ref().map(Clone::clone).map_err(clone_err)),
+            };
+            Box::new(ListOnly(
+                match &boat {
+                    Ok(n) => Ok(*n),
+                    Err(e) => Err(clone_err(e)),
+                },
+                plan,
+            ))
         };
         let expiry = self.expiry;
         let lookup = move |_: &str| expiry;
@@ -583,5 +618,97 @@ fn each_explicit_owner_gets_an_info_line_with_its_token_state() {
         "{out}"
     );
     assert!(!out.contains("gho_secretvalue"), "{out}");
+    assert!(out.ends_with("exit=0"), "{out}");
+}
+
+fn fixture_limits(name: &str) -> Limits {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/boat")
+        .join(name);
+    serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
+}
+
+fn octo_me() -> Me {
+    Me {
+        login: Some("octo-user".into()),
+        email: Some("octo-user@example.com".into()),
+    }
+}
+
+#[test]
+fn a_fake_without_the_plan_calls_prints_no_plan_lines() {
+    let out = Setup::healthy().text();
+    assert!(!out.contains("boat plan"), "{out}");
+    assert!(!out.contains("boat account"), "{out}");
+}
+
+#[test]
+fn a_paid_plan_passes_and_names_the_account() {
+    let out = Setup {
+        limits: Some(Ok(fixture_limits("limits.json"))),
+        me: Some(Ok(octo_me())),
+        ..Setup::healthy()
+    }
+    .text();
+    assert!(
+        out.contains("PASS boat plan: can start sandboxes, plan box_20
+"),
+        "{out}"
+    );
+    assert!(out.contains("INFO boat account: octo-user
+"), "{out}");
+    assert!(out.ends_with("exit=0"), "{out}");
+}
+
+#[test]
+fn a_billing_block_fails_and_names_the_login() {
+    let out = Setup {
+        limits: Some(Ok(fixture_limits("limits-blocked.json"))),
+        me: Some(Ok(octo_me())),
+        ..Setup::healthy()
+    }
+    .text();
+    let line = line_of(&out, "boat plan");
+    assert_eq!(
+        line,
+        "FAIL boat plan: boat refuses new sandboxes: subscription_required, access tier trial          fix: boat billing, or open https://boat.dev/dashboard as boat account octo-user, then kifune doctor"
+    );
+    assert!(out.ends_with("exit=1"), "{out}");
+}
+
+#[test]
+fn can_start_false_alone_fails() {
+    let limits = Limits {
+        can_start: Some(false),
+        ..fixture_limits("limits.json")
+    };
+    let out = Setup {
+        limits: Some(Ok(limits)),
+        me: Some(Err(Error::Http("down".into()))),
+        ..Setup::healthy()
+    }
+    .text();
+    let line = line_of(&out, "boat plan");
+    assert!(line.starts_with("FAIL boat plan: boat refuses new sandboxes: canStart is false"), "{line}");
+    assert!(line.contains("as the account of this key"), "{line}");
+    assert!(out.contains("INFO boat account: unknown (http error: down)"), "{out}");
+    assert!(out.ends_with("exit=1"), "{out}");
+}
+
+#[test]
+fn a_key_without_account_read_warns_and_never_fails() {
+    let refused = Error::Boat {
+        status: 403,
+        code: "forbidden".into(),
+        message: "missing scope".into(),
+    };
+    let out = Setup {
+        limits: Some(Err(refused)),
+        ..Setup::healthy()
+    }
+    .text();
+    let line = line_of(&out, "boat plan");
+    assert!(line.starts_with("WARN boat plan: cannot read the plan"), "{line}");
+    assert!(line.ends_with(&format!("fix: {}", doctor::plan::FIX_ACCOUNT_READ)), "{line}");
     assert!(out.ends_with("exit=0"), "{out}");
 }
