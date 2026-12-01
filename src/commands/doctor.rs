@@ -33,6 +33,7 @@ use crate::t3::{ProcessT3, T3Cli, version};
 
 pub mod expiry;
 pub mod explicit;
+pub mod plan;
 
 pub use expiry::KeyExpiry;
 
@@ -193,8 +194,9 @@ pub fn checks(inp: &Inputs) -> Vec<Check> {
     out.extend(legacy_check(inp));
     out.push(check("api key", key_check(inp)));
     out.extend(expiry_check(inp));
+    out.push(check("boat", boat_check(inp)));
+    out.extend(plan::check(inp));
     out.extend([
-        check("boat", boat_check(inp)),
         check("t3 cli", t3_check(inp)),
         check("t3 version", version_check(inp)),
         check("linked environments", linked_check(inp)),
@@ -402,6 +404,7 @@ pub fn info(inp: &Inputs) -> Vec<Check> {
         "gh active account",
         format!("{active} (information only)"),
     )];
+    out.extend(plan::account_info(inp));
     out.extend(gh_info(inp));
     out.extend(explicit::lines(inp));
     if let Some(detail) = &inp.secret_store {

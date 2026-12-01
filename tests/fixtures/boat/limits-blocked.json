@@ -1,0 +1,3 @@
+{"ok":true,"type":"limits.info","accessTier":"trial","blockedReason":"subscription_required",
+"canStart":false,"activeSandboxes":0,"maxActiveSandboxes":1,"billingStatus":"none",
+"sandboxPlanKey":"trial","planIncluded":null,"wallet":null,"starts":{"unlimited":false}}

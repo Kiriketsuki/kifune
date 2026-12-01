@@ -6,6 +6,15 @@ All notable changes to kifune are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `kifune stats` shows a live `Plan` section from boat `GET /limits` and
+  `GET /me`: the account, the VM hours left, the burn rate, a run-out
+  forecast, the starts, the wallet and the kifune share. `--json` gives a
+  `plan` object. `--offline` skips the calls (#26).
+- `kifune doctor` fails when boat refuses new sandboxes, and names the boat
+  account of the key in an INFO line (#25).
+
 ## [0.2.1] - 2026-12-01
 
 ### Fixed

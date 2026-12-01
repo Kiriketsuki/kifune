@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
+use super::account::{Limits, Me, MeReply};
 use super::encode::{check_id, encode_component};
 use super::retry::{CallKind, Failure, next_wait};
 use super::transport::{HttpRequest, HttpResponse, Transport, UreqTransport};
@@ -27,6 +28,13 @@ pub const USAGE_TIMEOUT: Duration = Duration::from_secs(3);
 /// The longest wait for the list read before a delete. With
 /// `USAGE_TIMEOUT`, the stats reads delay a delete by 5 s at most.
 pub const LIST_COST_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// The longest wait for `GET /limits`. With `ME_TIMEOUT`, the plan reads
+/// of `kifune stats` take 5 s at most.
+pub const LIMITS_TIMEOUT: Duration = Duration::from_secs(3);
+
+/// The longest wait for `GET /me`.
+pub const ME_TIMEOUT: Duration = Duration::from_secs(2);
 
 const USER_AGENT: &str = concat!("kifune/", env!("CARGO_PKG_VERSION"));
 
@@ -122,9 +130,10 @@ impl HttpBoat {
         }
     }
 
-    /// Sends one GET with a short timeout and no retry. Only the stats
-    /// cost read uses it, so a slow boat delays a delete by at most
-    /// `timeout`.
+    /// Sends one GET with a short timeout and no retry. The stats cost
+    /// reads use it, so a slow boat delays a delete by at most `timeout`.
+    /// The plan reads use it, so a slow boat delays `stats` and `doctor`
+    /// by at most `timeout`.
     fn get_once(&self, path: &str, timeout: Duration) -> Result<HttpResponse> {
         let req = HttpRequest {
             timeout: Some(timeout),
@@ -254,6 +263,16 @@ impl BoatApi for HttpBoat {
         let resp = self.get_once(&path, USAGE_TIMEOUT)?;
         let value: Value = parse_body(&resp, "usage")?;
         Ok(Some(value))
+    }
+
+    fn limits(&self) -> Result<Option<Limits>> {
+        let resp = self.get_once("/limits", LIMITS_TIMEOUT)?;
+        Ok(Some(parse_body(&resp, "limits")?))
+    }
+
+    fn me(&self) -> Result<Option<Me>> {
+        let resp = self.get_once("/me", ME_TIMEOUT)?;
+        Ok(parse_body::<MeReply>(&resp, "me")?.user)
     }
 
     fn delete(&self, id: &str) -> Result<()> {

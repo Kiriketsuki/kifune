@@ -222,9 +222,13 @@ or INFO:
   Any FAIL line makes doctor exit with code 1.
 - A WARN line also ends with `fix: <command>`. It does not change the exit
   code. For example, doctor warns when the boat key expires within 14 days.
+- The `boat plan` line reads `GET /limits`. It fails when boat refuses new
+  sandboxes, for example after a trial ends, and names the boat account.
+  It warns when the key cannot read the plan.
 - An INFO line only reports a fact. It has no fix and does not change the
-  exit code. The INFO lines name the active local `gh` account, whether a
-  private repo can get a GitHub token, and the secret store, for example
+  exit code. The INFO lines name the active local `gh` account, the boat
+  account of the key, whether a private repo can get a GitHub token, and
+  the secret store, for example
   `INFO secret store: file /home/user/.config/kifune/secrets`.
 
 `kifune doctor --json` prints
@@ -269,7 +273,7 @@ kifune down all
 | `kifune down <id\|all>` | Unlink and delete one sandbox, or all of them |
 | `kifune list [--json]` | Show the managed sandboxes with state, age, idle time and cost |
 | `kifune reap` | Run one reaper pass |
-| `kifune stats [--json] [--since <date>] [--repo <repo>]` | Show stats from this machine's kifune history. See [Stats](#stats) |
+| `kifune stats [--json] [--since <date>] [--repo <repo>] [--offline]` | Show stats from this machine's kifune history and the live boat plan. See [Stats](#stats) |
 | `kifune exec <id> -- <cmd...>` | Run a command on a sandbox |
 | `kifune mcp` | Serve MCP over stdio, with the reaper every 60 s |
 | `kifune self-update [--check]` | Replace the binary with the newest release, or only check for one |
@@ -559,6 +563,11 @@ kifune stats: all time (UTC+08:00)
 - `--since <YYYY-MM-DD>` and `--repo <owner/name>` filter the log.
 - `--ascii` replaces the block characters. kifune also falls back to ASCII
   with `TERM=dumb` or a non-UTF-8 Unix locale.
+- The `Plan` section reads the boat plan live with the stored key: the
+  account, the VM hours left, the burn rate, a run-out forecast, the starts,
+  the wallet and the kifune share. It counts every machine of the account.
+  The key needs the `account.read` scope. `--offline` skips the boat calls.
+  A failed call prints one `plan: unavailable (<reason>)` line.
 
 Costs come from the boat usage endpoint just before each delete. Job times
 need the reaper, which runs inside `kifune mcp`. See

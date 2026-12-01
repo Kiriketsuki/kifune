@@ -207,6 +207,39 @@ earliest run holds the record.
 | cost per sandbox | The total known cost over the sandboxes with a known cost | `down` | `-` |
 | cost per job-minute (sandboxes with a job only) | The cost of the sandboxes with a job only, over their summed job minutes. A sandbox with no job adds neither cost nor minutes | `down`, `delegate` | `-` |
 
+### The plan
+
+The `Plan` section is live data from boat, not from the log. `kifune
+stats` reads `GET /limits` and `GET /me` with the stored key. The key
+needs the `account.read` scope. The two calls have a timeout of 3 s and
+2 s, and no retry. The section counts the use of every machine and every
+key of the account.
+
+- `--offline`, a missing config and a missing key skip the calls. The text
+  report then prints no plan line, and `--json` gives `"status":
+  "skipped"`.
+- When `/limits` fails or times out, the report prints one line,
+  `plan: unavailable (<reason>)`, and keeps the rest. A 401 or 403 names
+  the `account.read` scope.
+- When only `/me` fails, the plan shows and the account stays unknown.
+- The plan shows with an empty log too, after the empty-state line.
+
+| Field | Meaning | Source |
+|---|---|---|
+| `login`, `email` | The boat account of the key | `/me` `user` |
+| `plan_key`, `access_tier` | The plan, such as `box_20`, and the tier, such as `trial` | `sandboxPlanKey`, `accessTier` |
+| `quota_secs`, `remaining_secs` | The included VM time of the period and what is left, in seconds of a `default` machine | `subscriptionQuotaSeconds` and `subscriptionRemainingSeconds`, else `planIncluded.vmHours` and `vmHoursRemaining` |
+| `used_secs` | `quota_secs` minus `remaining_secs`. kifune does not read `creditUsedSeconds`, because it counts more than this period | derived |
+| `period_start`, `period_end` | Local dates. boat sends no start, so kifune takes the end minus one calendar month. A day past the end of the shorter month moves back to its last day | `planIncluded.periodEnd` |
+| `last_24h_secs` | VM time in the last 24 h | `last24hUsageSeconds` |
+| `avg_per_day_secs` | `used_secs` per day since `period_start`, over at least one hour | derived |
+| `forecast_24h`, `forecast_avg` | When `remaining_secs` runs out at the 24 h rate and at the average. `kind` is `runs_out` (with `date`), `lasts_past_period_end`, `exhausted` or `unknown` | derived |
+| `starts` | `unlimited`, and `day`, `hour`, `minute`: each null or `limit`, `used`, `remaining` | `starts` |
+| `wallet_micros` | The wallet balance in micro-USD. Below zero during a grace period | `wallet.balanceDollars` |
+| `extra_starts` | Whether the wallet pays for starts above the limits | `keepGoing.enabled`, else whether `startLimitsWithWallet` is set |
+| `can_start`, `blocked_reason`, `warning` | The block that boat reports. A set `blockedReason` or `canStart: false` gives a warning line with `fix: boat billing` | `canStart`, `blockedReason` |
+| `kifune_secs`, `kifune_share_pct` | The lifetime of the sandboxes that this machine deleted in this period, and its share of `used_secs` | `down` lines |
+
 ## Cut stats
 
 | Candidate | Why it was cut |
@@ -241,6 +274,10 @@ kifune can add the stat when the agent CLIs publish a usage export.
 - `--since <YYYY-MM-DD>` keeps the lines on or after that local day.
   `--repo <owner/name>` keeps one repo.
 - With no runs and no deletes, `kifune stats` prints one line and exits 0.
+  A live plan follows that line.
+- The plan goes after the scope line. The sectioned layout gives it the
+  heading `Plan (live from boat)`. The dense layout gives it two lines.
+  `--offline` skips it.
 
 ### `--json` schema, version 1
 
@@ -264,3 +301,4 @@ field raises `schema`. A new field does not.
 | `laptop_relief_secs_estimate` | number |
 | `unit` | `cost_per_sandbox_micros` (sandboxes with a known cost), `cost_per_job_minute_micros` (sandboxes with a job only): each a number or null |
 | `cost_by_repo` | object of repo to micro-USD |
+| `plan` | absent, or an object tagged by `status`. `live` carries the fields of [The plan](#the-plan). `unavailable` and `skipped` carry `reason` |
