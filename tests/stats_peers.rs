@@ -135,7 +135,10 @@ fn two_peers_with_one_short_name_get_an_index_and_two_caches() {
     ]);
     let peers = ["box.two.ts.net".to_string(), "box.one.ts.net".to_string()];
     let got = peers::gather(&peers, &src, &dir, SystemTime::now(), false, "laptop");
-    assert_eq!(got[0].status.name, "box-2", "the index follows the full names");
+    assert_eq!(
+        got[0].status.name, "box-2",
+        "the index follows the full names"
+    );
     assert_eq!(got[1].status.name, "box-1");
     assert_ne!(
         peers::cache_file(&dir, &peers[0]),
@@ -152,7 +155,14 @@ fn a_peer_named_twice_is_read_once() {
     let src = fake(vec![]);
     let peers = ["Kiwork".to_string(), "kiwork".to_string()];
     assert_eq!(peers::dedupe(&peers), ["Kiwork"]);
-    let got = peers::gather(&peers, &src, &temp_dir("dupe"), SystemTime::now(), false, "laptop");
+    let got = peers::gather(
+        &peers,
+        &src,
+        &temp_dir("dupe"),
+        SystemTime::now(),
+        false,
+        "laptop",
+    );
     assert_eq!(got.len(), 1);
     assert_eq!(*src.calls.lock().unwrap(), 1);
 }
@@ -164,21 +174,35 @@ fn a_peer_named_twice_is_read_once() {
 fn a_peer_over_the_cap_is_too_large_and_keeps_the_old_cache() {
     use kifune::commands::stats::peers::Ssh;
     let dir = temp_dir("cap");
-    let old = format!("{}
-", down_line(PEER, "bx_old", 7));
+    let old = format!(
+        "{}
+",
+        down_line(PEER, "bx_old", 7)
+    );
     std::fs::write(peers::cache_file(&dir, "kiwork"), &old).unwrap();
     use std::os::unix::fs::PermissionsExt;
     let script = dir.join("fake-ssh");
-    std::fs::write(&script, "#!/bin/sh
+    std::fs::write(
+        &script,
+        "#!/bin/sh
 exec yes x
-").unwrap();
+",
+    )
+    .unwrap();
     std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
     let ssh = Ssh {
         exe: script,
         timeout: Duration::from_secs(10),
         max_bytes: 1_000,
     };
-    let got = peers::gather(&["kiwork".to_string()], &ssh, &dir, SystemTime::now(), false, "laptop");
+    let got = peers::gather(
+        &["kiwork".to_string()],
+        &ssh,
+        &dir,
+        SystemTime::now(),
+        false,
+        "laptop",
+    );
     let s = &got[0].status;
     assert_eq!(s.notes[0].code, NoteCode::TooLarge, "{:?}", s.notes);
     assert_eq!(s.state, PeerState::Stale);

@@ -150,10 +150,15 @@ mod tests {
         let far = UP.replace("\"tz_offset_min\":0", "\"tz_offset_min\":2147483647");
         let east = UP.replace("\"tz_offset_min\":0", "\"tz_offset_min\":840");
         let west = UP.replace("\"tz_offset_min\":0", "\"tz_offset_min\":-841");
-        let x = read(&format!("{far}
+        let x = read(
+            &format!(
+                "{far}
 {east}
 {west}
-"), 1_000);
+"
+            ),
+            1_000,
+        );
         assert_eq!(x.events.len(), 1);
         assert_eq!(x.events[0].tz_offset_min, 840);
     }
