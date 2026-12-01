@@ -1,0 +1,9 @@
+{"ok":true,"type":"limits.info","accessTier":"paid","blockedReason":null,"canStart":true,
+"activeSandboxes":1,"maxActiveSandboxes":100,"billingStatus":"active","sandboxPlanKey":"box_20",
+"planIncluded":{"vmHours":555.56,"vmHoursRemaining":547.53,"periodEnd":"2026-12-26T07:20:16.000Z"},
+"last24hUsageSeconds":14475,"creditUsedSeconds":56750,"subscriptionQuotaSeconds":2000000,
+"subscriptionRemainingSeconds":1971121,
+"starts":{"unlimited":false,"minute":{"limit":10,"used":1,"remaining":9},
+"hour":{"limit":50,"used":4,"remaining":46},"day":{"limit":150,"used":21,"remaining":129}},
+"wallet":{"balanceDollars":12.5},"keepGoing":{"enabled":true},
+"startLimitsWithWallet":{"perMinute":30,"perHour":150,"perDay":450}}

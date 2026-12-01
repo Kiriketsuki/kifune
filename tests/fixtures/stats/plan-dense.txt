@@ -1,0 +1,24 @@
+kifune stats: all time (UTC+08:00)
+plan box_20  547.5h left of 555.6h, ends 2026-12-26  24h 4.0h  avg 1.5h/day
+  at 24h rate past end  at avg past end  wallet $12.50  extra starts on
+runs 0 (0 linked, no failures)
+sandboxes 3  boat time 20m50s  cost $0.0000
+link  -
+job   - (no delegated work seen)
+fastest link   -
+longest job    -
+cheapest run   -
+priciest run   -
+      0     6     12    18
+  Mon ························
+  Tue ························
+  Wed ························
+  Thu ························
+  Fri ························
+  Sat ························
+  Sun ························
+streak 0d (longest 0d)  active days 0  busiest -
+ended by  you 100%  idle reaper 0%  ttl 0%  other 0%
+median idle before a reap  -
+laptop relief  ~0s of job time ran on boat (estimate)
+unit  - per sandbox  - per job-minute (sandboxes with a job only)

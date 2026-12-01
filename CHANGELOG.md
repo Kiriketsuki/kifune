@@ -8,6 +8,12 @@ All notable changes to kifune are listed here. The format follows
 
 ### Added
 
+- `kifune stats` shows a live `Plan` section from boat `GET /limits` and
+  `GET /me`: the account, the VM hours left, the burn rate, a run-out
+  forecast, the starts, the wallet and the kifune share. `--json` gives a
+  `plan` object. `--offline` skips the calls (#26).
+- `kifune doctor` fails when boat refuses new sandboxes, and names the boat
+  account of the key in an INFO line (#25).
 - `up` and `down` record the job, its kind, the outcome and the local machine
   load in the stats log. `kifune up --job`, `kifune down --outcome`, and the
   `job` and `outcome` tool inputs set them. kifune masks secrets in the job
