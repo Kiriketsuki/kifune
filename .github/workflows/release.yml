@@ -61,10 +61,22 @@ jobs:
           persist-credentials: false
           submodules: recursive
       - name: Install dist
-        # we specify bash to get pipefail; it guards against the `curl` command
-        # failing. otherwise `sh` won't catch that `curl` returned non-0
+        # kifune edit (#45). The asset host sometimes answers with HTTP 618.
+        # This step retries the download and the install, and fails on error.
         shell: bash
-        run: "curl --proto '=https' --tlsv1.2 -LsSf https://github.com/axodotdev/cargo-dist/releases/download/v0.34.0/cargo-dist-installer.sh | sh"
+        run: |
+          set -euo pipefail
+          url="https://github.com/axodotdev/cargo-dist/releases/download/v0.34.0/cargo-dist-installer.sh"
+          installer="$RUNNER_TEMP/cargo-dist-installer.sh"
+          for try in 1 2 3; do
+            if curl --proto '=https' --tlsv1.2 -LsSf --retry 5 --retry-delay 10 --retry-all-errors -o "$installer" "$url" && sh "$installer"; then
+              exit 0
+            fi
+            echo "dist install try $try of 3 failed" >&2
+            if [ "$try" -lt 3 ]; then sleep $((try * 30)); fi
+          done
+          echo "dist install failed after 3 tries" >&2
+          exit 1
       - name: Cache dist
         uses: actions/upload-artifact@v7
         with:
@@ -127,8 +139,47 @@ jobs:
             curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
             echo "$HOME/.cargo/bin" >> $GITHUB_PATH
           fi
+      # kifune edit (#45). These two steps replace `${{ matrix.install_dist.run }}`.
+      # That line pipes curl into sh with no retry and no pipefail, so an HTTP
+      # 618 from the asset host passed the step and failed the build later.
       - name: Install dist
-        run: ${{ matrix.install_dist.run }}
+        if: ${{ runner.os != 'Windows' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          url="https://github.com/axodotdev/cargo-dist/releases/download/v0.34.0/cargo-dist-installer.sh"
+          installer="$RUNNER_TEMP/cargo-dist-installer.sh"
+          for try in 1 2 3; do
+            if curl --proto '=https' --tlsv1.2 -LsSf --retry 5 --retry-delay 10 --retry-all-errors -o "$installer" "$url" && sh "$installer"; then
+              exit 0
+            fi
+            echo "dist install try $try of 3 failed" >&2
+            if [ "$try" -lt 3 ]; then sleep $((try * 30)); fi
+          done
+          echo "dist install failed after 3 tries" >&2
+          exit 1
+      - name: Install dist
+        if: ${{ runner.os == 'Windows' }}
+        shell: pwsh
+        # The installer calls `exit 1` on failure, so a child pwsh runs it.
+        # Under `iex`, that exit ends this step and skips the retries.
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $url = 'https://github.com/axodotdev/cargo-dist/releases/download/v0.34.0/cargo-dist-installer.ps1'
+          $installer = Join-Path $env:RUNNER_TEMP 'cargo-dist-installer.ps1'
+          for ($try = 1; $try -le 3; $try++) {
+            try {
+              Invoke-WebRequest -Uri $url -OutFile $installer -MaximumRetryCount 5 -RetryIntervalSec 10
+              pwsh -NoProfile -NonInteractive -File $installer
+              if ($LASTEXITCODE -eq 0) { exit 0 }
+              Write-Warning "dist install try $try of 3 failed: installer exit code $LASTEXITCODE"
+            } catch {
+              Write-Warning "dist install try $try of 3 failed: $_"
+            }
+            if ($try -lt 3) { Start-Sleep -Seconds (30 * $try) }
+          }
+          Write-Error 'dist install failed after 3 tries'
+          exit 1
       # Get the dist-manifest
       - name: Fetch local artifacts
         uses: actions/download-artifact@v8
