@@ -125,28 +125,60 @@ fn a_live_peer_fills_the_cache_and_a_dead_one_reads_it_stale() {
 }
 
 #[test]
-fn two_peers_with_one_short_name_keep_two_caches_and_full_names() {
+fn two_peers_with_one_short_name_get_an_index_and_two_caches() {
     let dir = temp_dir("names");
     let a = down_line(PEER, "bx_a", 7);
     let b = down_line("cccccccccccccccc", "bx_b", 8);
     let src = fake(vec![
-        ("box.one.ts.net", Fetch::Lines(a)),
         ("box.two.ts.net", Fetch::Lines(b)),
+        ("box.one.ts.net", Fetch::Lines(a)),
     ]);
-    let peers = ["box.one.ts.net".to_string(), "box.two.ts.net".to_string()];
+    let peers = ["box.two.ts.net".to_string(), "box.one.ts.net".to_string()];
     let got = peers::gather(&peers, &src, &dir, SystemTime::now(), false, "laptop");
-    assert_eq!(got[0].status.name, "box.one.ts.net");
-    assert_eq!(got[1].status.name, "box.two.ts.net");
+    assert_eq!(got[0].status.name, "box-2", "the index follows the full names");
+    assert_eq!(got[1].status.name, "box-1");
     assert_ne!(
         peers::cache_file(&dir, &peers[0]),
         peers::cache_file(&dir, &peers[1])
     );
     let names = peers::display_names(&["laptop.ts.net".into()], "laptop");
-    assert_eq!(
-        names,
-        ["laptop.ts.net"],
-        "a peer never takes this machine's name"
-    );
+    assert_eq!(names, ["laptop-2"], "this machine keeps index 1");
+    let json = serde_json::to_string(&got[0].status).unwrap();
+    assert!(!json.contains("ts.net"), "{json}");
+}
+
+#[test]
+fn a_peer_named_twice_is_read_once() {
+    let src = fake(vec![]);
+    let peers = ["Kiwork".to_string(), "kiwork".to_string()];
+    assert_eq!(peers::dedupe(&peers), ["Kiwork"]);
+    let got = peers::gather(&peers, &src, &temp_dir("dupe"), SystemTime::now(), false, "laptop");
+    assert_eq!(got.len(), 1);
+    assert_eq!(*src.calls.lock().unwrap(), 1);
+}
+
+/// `yes` prints its arguments forever, so it stands in for a peer that
+/// prints more than the cap.
+#[cfg(unix)]
+#[test]
+fn a_peer_over_the_cap_is_too_large_and_keeps_the_old_cache() {
+    use kifune::commands::stats::peers::Ssh;
+    let dir = temp_dir("cap");
+    let old = format!("{}
+", down_line(PEER, "bx_old", 7));
+    std::fs::write(peers::cache_file(&dir, "kiwork"), &old).unwrap();
+    let ssh = Ssh {
+        exe: PathBuf::from("yes"),
+        timeout: Duration::from_secs(10),
+        max_bytes: 1_000,
+    };
+    let got = peers::gather(&["kiwork".to_string()], &ssh, &dir, SystemTime::now(), false, "laptop");
+    let s = &got[0].status;
+    assert_eq!(s.notes[0].code, NoteCode::TooLarge, "{s:?}");
+    assert_eq!(s.state, PeerState::Stale);
+    assert_eq!(got[0].export.events.len(), 1);
+    let kept = std::fs::read_to_string(peers::cache_file(&dir, "kiwork")).unwrap();
+    assert_eq!(kept, old, "the old cache stays");
 }
 
 #[test]

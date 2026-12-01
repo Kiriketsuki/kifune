@@ -2,10 +2,13 @@
 //! rule. A config that does not load never makes a private repo public.
 //!
 //! When `config::resolve` fails, this module reads the config file as
-//! plain JSON. It takes `peers` and `explicit_owners` from it when they
-//! read cleanly and no env variable could change them. Otherwise it fails
-//! closed: every owner outside `allowed_owners` is private, and with no
-//! readable `allowed_owners` every owner is private.
+//! plain JSON. It takes each valid name in the file's `peers`, and ignores
+//! the env and the flags for them. It takes `explicit_owners` from the
+//! file only when it reads cleanly and no env variable or `--config-set`
+//! flag sets it. Otherwise it fails closed: every owner outside
+//! `allowed_owners` is private, and with no readable `allowed_owners`
+//! every owner is private. An env variable or a flag for `allowed_owners`
+//! makes the file value untrusted in the same way.
 
 use std::collections::BTreeSet;
 
@@ -38,8 +41,11 @@ pub fn load() -> StatsConfig {
             let text = config::config_dir()
                 .ok()
                 .and_then(|d| std::fs::read_to_string(d.join(CONFIG_FILE)).ok());
-            let env = |k: &str| std::env::var_os(keys::env_name(k)).is_some();
-            from_raw(text.as_deref(), &e.to_string(), &env)
+            let flags = config::config_set_keys();
+            let set = |k: &str| {
+                std::env::var_os(keys::env_name(k)).is_some() || flags.iter().any(|f| f == k)
+            };
+            from_raw(text.as_deref(), &e.to_string(), &set)
         }
     }
 }
@@ -56,7 +62,7 @@ pub fn from_config(c: &config::Config) -> StatsConfig {
 
 /// The stats config of a config that did not load. `text` is the config
 /// file, `error` the load error, and `env_set` tells whether an env
-/// variable sets a key.
+/// variable or a `--config-set` flag sets a key.
 pub fn from_raw(text: Option<&str>, error: &str, env_set: &dyn Fn(&str) -> bool) -> StatsConfig {
     let file: Value = text
         .and_then(|t| serde_json::from_str(t).ok())

@@ -177,6 +177,17 @@ fn flag_items() -> &'static OnceLock<Vec<String>> {
     &FLAGS
 }
 
+/// The key names that the `--config-set` flags of this process set.
+pub fn config_set_keys() -> Vec<String> {
+    flag_items().get().map_or(Vec::new(), |items| {
+        items
+            .iter()
+            .filter_map(|i| i.split_once('='))
+            .map(|(k, _)| k.trim().to_string())
+            .collect()
+    })
+}
+
 /// Marks this process as a plan-only run. `dirs` then reports the legacy
 /// migration and moves no file. `main` calls it before the first `dirs`
 /// call, for `init --print-plan` and `uninstall --print-plan`.

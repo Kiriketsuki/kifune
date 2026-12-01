@@ -2,3 +2,4 @@ target/
 *.log
 .kifune/
 __pycache__/
+target-*/

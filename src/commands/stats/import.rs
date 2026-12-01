@@ -18,6 +18,10 @@ pub const OWNERS_KIND: &str = "private_owners";
 /// a little off still counts. A wrong year does not.
 pub const FUTURE_SLACK_SECS: u64 = 86_400;
 
+/// The UTC offsets that exist, in minutes: UTC-14:00 to UTC+14:00. A peer
+/// line outside them would land years away in the calendar.
+pub const TZ_RANGE_MIN: std::ops::RangeInclusive<i32> = -840..=840;
+
 /// The first line of an export.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 pub struct OwnersLine {
@@ -56,7 +60,7 @@ pub fn read(text: &str, now: u64) -> Export {
     let limit = now.saturating_add(FUTURE_SLACK_SECS);
     let events = events::parse(text)
         .into_iter()
-        .filter(|e| e.at <= limit)
+        .filter(|e| e.at <= limit && TZ_RANGE_MIN.contains(&e.tz_offset_min))
         .map(clean)
         .collect();
     Export {
@@ -139,6 +143,19 @@ mod tests {
         };
         assert_eq!(u.repo, "octo-user/app");
         assert_eq!(u.steps[0].step, "create");
+    }
+
+    #[test]
+    fn a_line_with_an_impossible_utc_offset_is_dropped() {
+        let far = UP.replace("\"tz_offset_min\":0", "\"tz_offset_min\":2147483647");
+        let east = UP.replace("\"tz_offset_min\":0", "\"tz_offset_min\":840");
+        let west = UP.replace("\"tz_offset_min\":0", "\"tz_offset_min\":-841");
+        let x = read(&format!("{far}
+{east}
+{west}
+"), 1_000);
+        assert_eq!(x.events.len(), 1);
+        assert_eq!(x.events[0].tz_offset_min, 840);
     }
 
     #[test]

@@ -107,8 +107,20 @@ fn run(
     )))
 }
 
+/// Reads at most `cap` bytes, and one more to learn whether the source
+/// holds more. The flag is true when it does. The caller then drops the
+/// pipe, so a child that keeps writing gets a broken pipe and stops.
+pub fn read_capped<R: Read>(r: R, cap: usize) -> (Vec<u8>, bool) {
+    let limit = u64::try_from(cap).unwrap_or(u64::MAX).saturating_add(1);
+    let mut buf = Vec::new();
+    let _ = r.take(limit).read_to_end(&mut buf);
+    let over = buf.len() > cap;
+    buf.truncate(cap);
+    (buf, over)
+}
+
 /// Reads a pipe to its end on a thread. With a cap, it keeps the first
-/// `cap` bytes, drops the rest, and reports true when it dropped any.
+/// `cap` bytes and stops there. The flag is true when the pipe held more.
 fn drain<R: Read + Send + 'static>(
     pipe: Option<R>,
     cap: Option<usize>,
@@ -123,13 +135,7 @@ fn drain<R: Read + Send + 'static>(
                     let mut p = p;
                     let _ = p.read_to_end(&mut buf);
                 }
-                Some(cap) => {
-                    let limit = u64::try_from(cap).unwrap_or(u64::MAX);
-                    let mut head = p.take(limit);
-                    let _ = head.read_to_end(&mut buf);
-                    let mut rest = head.into_inner();
-                    over = std::io::copy(&mut rest, &mut std::io::sink()).unwrap_or(0) > 0;
-                }
+                Some(cap) => (buf, over) = read_capped(p, cap),
             }
         }
         let _ = tx.send((String::from_utf8_lossy(&buf).into_owned(), over));
@@ -206,4 +212,19 @@ mod tree {
 
     #[cfg(not(any(unix, windows)))]
     pub fn kill(_child: &Child) {}
+}
+
+#[cfg(test)]
+mod tests {
+    use super::read_capped;
+
+    #[test]
+    fn a_capped_read_stops_at_the_cap() {
+        let (buf, over) = read_capped(std::io::repeat(b'x'), 10);
+        assert_eq!((buf.len(), over), (10, true), "an endless source stops");
+        let (buf, over) = read_capped(&b"abc"[..], 3);
+        assert_eq!((buf.as_slice(), over), (&b"abc"[..], false));
+        let (buf, over) = read_capped(&b"abcd"[..], 3);
+        assert_eq!((buf.as_slice(), over), (&b"abc"[..], true));
+    }
 }

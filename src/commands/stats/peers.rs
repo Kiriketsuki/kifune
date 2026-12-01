@@ -144,20 +144,42 @@ pub struct PeerRead {
     pub export: Export,
 }
 
-/// The report name of each peer: the short host name, or the full name in
-/// lower case when another peer or this machine has the same short name.
+/// Keeps the first entry of each peer name, compared in lower case, so
+/// `Kiwork` and `kiwork` share no thread and no cache file.
+pub fn dedupe(peers: &[String]) -> Vec<String> {
+    let mut seen = std::collections::BTreeSet::new();
+    peers
+        .iter()
+        .map(|p| p.trim().to_string())
+        .filter(|p| seen.insert(p.to_ascii_lowercase()))
+        .collect()
+}
+
+/// The report name of each peer: the short host name. When other peers or
+/// this machine share that short name, each peer of the group gets the
+/// short name plus an index, in the order of the full names, such as
+/// `kiwork-2`. This machine counts as index 1 of its group. The report and
+/// `--json` never hold a full host name.
 pub fn display_names(peers: &[String], local_host: &str) -> Vec<String> {
     let shorts: Vec<String> = peers.iter().map(|p| short_host(p)).collect();
     peers
         .iter()
         .zip(&shorts)
         .map(|(p, s)| {
-            let shared = shorts.iter().filter(|x| *x == s).count() > 1 || s == local_host;
-            if shared {
-                p.trim().to_ascii_lowercase()
-            } else {
-                s.clone()
+            let mut group: Vec<String> = peers
+                .iter()
+                .zip(&shorts)
+                .filter(|(_, x)| *x == s)
+                .map(|(q, _)| q.trim().to_ascii_lowercase())
+                .collect();
+            let local = s == local_host;
+            if group.len() == 1 && !local {
+                return s.clone();
             }
+            group.sort();
+            let me = p.trim().to_ascii_lowercase();
+            let rank = group.iter().position(|q| *q == me).unwrap_or(0);
+            format!("{s}-{}", rank + 1 + usize::from(local))
         })
         .collect()
 }
@@ -172,7 +194,8 @@ pub fn gather(
     offline: bool,
     local_host: &str,
 ) -> Vec<PeerRead> {
-    let names = display_names(peers, local_host);
+    let peers = dedupe(peers);
+    let names = display_names(&peers, local_host);
     std::thread::scope(|s| {
         let handles: Vec<_> = peers
             .iter()
