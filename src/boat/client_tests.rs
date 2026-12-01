@@ -247,7 +247,10 @@ fn limits_reads_the_plan_once_with_a_short_timeout() {
     assert_eq!(l.subscription_remaining_seconds, Some(1_971_121));
     let inc = l.plan_included.as_ref().unwrap();
     assert_eq!(inc.period_end.as_deref(), Some("2026-12-26T07:20:16.000Z"));
-    assert_eq!(l.starts.as_ref().unwrap().day.as_ref().unwrap().used, Some(21));
+    assert_eq!(
+        l.starts.as_ref().unwrap().day.as_ref().unwrap().used,
+        Some(21)
+    );
     assert_eq!(l.wallet.as_ref().unwrap().balance_dollars, Some(12.5));
     assert_eq!(l.keep_going.as_ref().unwrap().enabled, Some(true));
     assert_eq!(l.block(), None);

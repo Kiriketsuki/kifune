@@ -11,8 +11,7 @@ use crate::error::{Error, redact};
 use crate::stats::render_plan::FIX_BILLING;
 
 /// The fix for a key that cannot read the plan.
-pub const FIX_ACCOUNT_READ: &str =
-    "give the boat key the account.read scope, or ignore this line";
+pub const FIX_ACCOUNT_READ: &str = "give the boat key the account.read scope, or ignore this line";
 
 /// The boat page that shows the plan of the signed-in account.
 pub const DASHBOARD: &str = "https://boat.dev/dashboard";
@@ -24,7 +23,13 @@ fn boat(inp: &Inputs) -> Option<Box<dyn BoatApi>> {
 }
 
 fn is_refused(e: &Error) -> bool {
-    matches!(e, Error::Boat { status: 401 | 403, .. })
+    matches!(
+        e,
+        Error::Boat {
+            status: 401 | 403,
+            ..
+        }
+    )
 }
 
 /// The account name from `GET /me`, or `None` when the call fails.
@@ -53,9 +58,7 @@ pub fn check(inp: &Inputs) -> Option<Check> {
                     detail: redact(&format!(
                         "boat refuses new sandboxes: {reason}, access tier {tier}"
                     )),
-                    fix: format!(
-                        "{FIX_BILLING}, or open {DASHBOARD} as {who}, then kifune doctor"
-                    ),
+                    fix: format!("{FIX_BILLING}, or open {DASHBOARD} as {who}, then kifune doctor"),
                 }
             }
         },

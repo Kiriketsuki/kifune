@@ -168,8 +168,10 @@ impl Setup {
         let (limits, me) = (self.limits, self.me);
         let make = move |_: &Config, _: &str| -> Box<dyn BoatApi> {
             let plan = Plan {
-                limits: limits.as_ref().map(|r| r.as_ref().map(Clone::clone).map_err(clone_err)),
-                me: me.as_ref().map(|r| r.as_ref().map(Clone::clone).map_err(clone_err)),
+                limits: limits
+                    .as_ref()
+                    .map(|r| r.as_ref().map_err(clone_err).cloned()),
+                me: me.as_ref().map(|r| r.as_ref().map_err(clone_err).cloned()),
             };
             Box::new(ListOnly(
                 match &boat {
@@ -651,12 +653,19 @@ fn a_paid_plan_passes_and_names_the_account() {
     }
     .text();
     assert!(
-        out.contains("PASS boat plan: can start sandboxes, plan box_20
-"),
+        out.contains(
+            "PASS boat plan: can start sandboxes, plan box_20
+"
+        ),
         "{out}"
     );
-    assert!(out.contains("INFO boat account: octo-user
-"), "{out}");
+    assert!(
+        out.contains(
+            "INFO boat account: octo-user
+"
+        ),
+        "{out}"
+    );
     assert!(out.ends_with("exit=0"), "{out}");
 }
 
@@ -689,9 +698,15 @@ fn can_start_false_alone_fails() {
     }
     .text();
     let line = line_of(&out, "boat plan");
-    assert!(line.starts_with("FAIL boat plan: boat refuses new sandboxes: canStart is false"), "{line}");
+    assert!(
+        line.starts_with("FAIL boat plan: boat refuses new sandboxes: canStart is false"),
+        "{line}"
+    );
     assert!(line.contains("as the account of this key"), "{line}");
-    assert!(out.contains("INFO boat account: unknown (http error: down)"), "{out}");
+    assert!(
+        out.contains("INFO boat account: unknown (http error: down)"),
+        "{out}"
+    );
     assert!(out.ends_with("exit=1"), "{out}");
 }
 
@@ -708,7 +723,13 @@ fn a_key_without_account_read_warns_and_never_fails() {
     }
     .text();
     let line = line_of(&out, "boat plan");
-    assert!(line.starts_with("WARN boat plan: cannot read the plan"), "{line}");
-    assert!(line.ends_with(&format!("fix: {}", doctor::plan::FIX_ACCOUNT_READ)), "{line}");
+    assert!(
+        line.starts_with("WARN boat plan: cannot read the plan"),
+        "{line}"
+    );
+    assert!(
+        line.ends_with(&format!("fix: {}", doctor::plan::FIX_ACCOUNT_READ)),
+        "{line}"
+    );
     assert!(out.ends_with("exit=0"), "{out}");
 }

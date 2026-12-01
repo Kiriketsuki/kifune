@@ -6,8 +6,8 @@ use std::collections::BTreeMap;
 
 use super::math::Bucket;
 use super::plan::PlanSection;
-use super::render_plan;
 use super::render_parts::{bar, clip, dur, dur_ms, offset, pct, shade, sparkline, usd};
+use super::render_plan;
 use super::{Record, Report};
 use crate::events::DownReason;
 
@@ -66,13 +66,13 @@ pub fn render(r: &Report, style: Style, cs: Charset) -> String {
         }
     };
     // The plan goes after the scope line, so a billing warning shows first.
-    let at = usize::from(!r.is_empty());
+    // An empty report has the empty line in that place.
+    let at = 1;
     let plan = plan_lines(r, style, cs);
     lines.splice(at..at, plan);
     lines
         .into_iter()
-        .map(|l| l.trim_end().to_string() + "
-")
+        .map(|l| l.trim_end().to_string() + "\n")
         .collect()
 }
 

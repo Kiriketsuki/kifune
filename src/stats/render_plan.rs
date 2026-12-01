@@ -19,9 +19,10 @@ const BAR_WIDTH: usize = 20;
 pub fn lines(section: &PlanSection, dense: bool, cs: Charset) -> Option<Vec<String>> {
     match section {
         PlanSection::Skipped { .. } => None,
-        PlanSection::Unavailable { reason } => {
-            Some(vec![format!("plan: unavailable ({})", clip(reason, 56, cs))])
-        }
+        PlanSection::Unavailable { reason } => Some(vec![format!(
+            "plan: unavailable ({})",
+            clip(reason, 56, cs)
+        )]),
         PlanSection::Live(p) if dense => Some(dense_lines(p, cs)),
         PlanSection::Live(p) => Some(sectioned_lines(p, cs)),
     }
@@ -163,7 +164,7 @@ fn short_forecast(f: &Forecast) -> String {
     match f {
         Forecast::Exhausted => "none left".to_string(),
         Forecast::RunsOut { date } => format!("out {date}"),
-        Forecast::LastsPastPeriodEnd => "past period end".to_string(),
+        Forecast::LastsPastPeriodEnd => "past end".to_string(),
         Forecast::Unknown => "-".to_string(),
     }
 }

@@ -5,7 +5,9 @@
 
 use std::path::{Path, PathBuf};
 
-use kifune::boat::{BoatApi, CreateSandbox, ExecRequest, ExecResult, HostedPort, Limits, Me, Sandbox};
+use kifune::boat::{
+    BoatApi, CreateSandbox, ExecRequest, ExecResult, HostedPort, Limits, Me, Sandbox,
+};
 use kifune::commands::stats::{fetch_plan, unavailable_reason};
 use kifune::events::Event;
 use kifune::stats::plan::{self, Forecast, Plan, PlanSection};
@@ -233,7 +235,11 @@ fn text_shows_one_line_when_unavailable_and_none_when_skipped() {
     for style in [Style::Dense, Style::Sectioned] {
         let text = render::render(&r, style, Charset::Ascii);
         let hits: Vec<&str> = text.lines().filter(|l| l.contains("plan")).collect();
-        assert_eq!(hits, ["plan: unavailable (boat answered 503 busy)"], "{text}");
+        assert_eq!(
+            hits,
+            ["plan: unavailable (boat answered 503 busy)"],
+            "{text}"
+        );
         assert!(!text.contains("Plan (live"), "{text}");
     }
     let skipped = report_with(PlanSection::Skipped {
@@ -280,10 +286,25 @@ fn plan_goldens_fit_80_columns() {
         CLOCK,
     ))));
     let cases = [
-        ("plan-sectioned.txt", &live, Style::Sectioned, Charset::Unicode),
-        ("plan-sectioned-ascii.txt", &live, Style::Sectioned, Charset::Ascii),
+        (
+            "plan-sectioned.txt",
+            &live,
+            Style::Sectioned,
+            Charset::Unicode,
+        ),
+        (
+            "plan-sectioned-ascii.txt",
+            &live,
+            Style::Sectioned,
+            Charset::Ascii,
+        ),
         ("plan-dense.txt", &live, Style::Dense, Charset::Unicode),
-        ("plan-blocked.txt", &blocked, Style::Sectioned, Charset::Unicode),
+        (
+            "plan-blocked.txt",
+            &blocked,
+            Style::Sectioned,
+            Charset::Unicode,
+        ),
     ];
     for (name, r, style, cs) in cases {
         let text = render::render(r, style, cs);

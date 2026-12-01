@@ -147,12 +147,12 @@ fn non_negative(v: i64) -> Option<u64> {
 /// `None`.
 fn hours_to_secs(h: f64) -> Option<u64> {
     let s = (h * 3600.0).round();
-    (s.is_finite() && s >= 0.0 && s < 1e15).then(|| s as u64)
+    (s.is_finite() && (0.0..1e15).contains(&s)).then_some(s as u64)
 }
 
 fn dollars_to_micros(d: f64) -> Option<i64> {
     let m = (d * 1e6).round();
-    (m.is_finite() && m.abs() < 1e15).then(|| m as i64)
+    (m.is_finite() && m.abs() < 1e15).then_some(m as i64)
 }
 
 /// Returns the same UTC time one calendar month before `end`. A day past
@@ -176,7 +176,12 @@ fn average(used: u64, start: u64, now: u64) -> Option<u64> {
     super::math::div_round(used.saturating_mul(DAY), elapsed)
 }
 
-fn forecast(remaining: Option<u64>, per_day: Option<u64>, end: Option<u64>, clock: Clock) -> Forecast {
+fn forecast(
+    remaining: Option<u64>,
+    per_day: Option<u64>,
+    end: Option<u64>,
+    clock: Clock,
+) -> Forecast {
     let (Some(left), Some(rate), Some(end)) = (remaining, per_day, end) else {
         return Forecast::Unknown;
     };
@@ -186,9 +191,9 @@ fn forecast(remaining: Option<u64>, per_day: Option<u64>, end: Option<u64>, cloc
     if rate == 0 {
         return Forecast::LastsPastPeriodEnd;
     }
-    let at = clock
-        .now
-        .saturating_add(u64::try_from(u128::from(left) * u128::from(DAY) / u128::from(rate)).unwrap_or(u64::MAX));
+    let at = clock.now.saturating_add(
+        u64::try_from(u128::from(left) * u128::from(DAY) / u128::from(rate)).unwrap_or(u64::MAX),
+    );
     if at >= end {
         return Forecast::LastsPastPeriodEnd;
     }

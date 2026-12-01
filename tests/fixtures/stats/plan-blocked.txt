@@ -1,0 +1,37 @@
+kifune stats: all time (UTC+08:00)
+── Plan (live from boat) ───────────────────────────────────────────────────────
+  WARNING boat refuses new sandboxes: subscription_required fix: boat billing
+  account octo-user <octo-user@example.com>  plan trial
+  vm time - left of -    ends -
+  burn - in the last 24h  -/day average since -
+  at the 24h rate  -
+  at the average   -
+  starts used day -  hour -  minute -
+  wallet -  extra starts -
+  kifune 0s from this machine - used this period
+── Totals ──────────────────────────────────────────────────────────────────────
+  runs 0  linked 0  no failures
+  sandboxes 3  boat time 20m50s  cost $0.0000
+  unit  - per sandbox  - per job-minute (sandboxes with a job only)
+── Speed ───────────────────────────────────────────────────────────────────────
+  link  -
+  job   - (no delegated work seen)
+  laptop relief  ~0s of job time ran on boat (estimate)
+── Records ─────────────────────────────────────────────────────────────────────
+  fastest link   -
+  longest job    -
+  cheapest run   -
+  priciest run   -
+── Habits (local time, one column per hour) ────────────────────────────────────
+      0           6           12          18
+  Mon · · · · · · · · · · · · · · · · · · · · · · · ·
+  Tue · · · · · · · · · · · · · · · · · · · · · · · ·
+  Wed · · · · · · · · · · · · · · · · · · · · · · · ·
+  Thu · · · · · · · · · · · · · · · · · · · · · · · ·
+  Fri · · · · · · · · · · · · · · · · · · · · · · · ·
+  Sat · · · · · · · · · · · · · · · · · · · · · · · ·
+  Sun · · · · · · · · · · · · · · · · · · · · · · · ·
+  streak 0d (longest 0d)  active days 0  busiest -
+── Teardown ────────────────────────────────────────────────────────────────────
+  user          3  100% ██████████████████████████████
+  median idle before a reap  -
