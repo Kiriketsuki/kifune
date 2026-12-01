@@ -448,7 +448,7 @@ fn other_file_keys_are_kept() {
     std::fs::create_dir_all(w.config_dir()).unwrap();
     std::fs::write(
         w.config_path(),
-        "{\"version\": 2, \"idle_minutes\": 20, \"sandbox_type\": \"large\"}",
+        "{\"version\": 2, \"idle_minutes\": 20, \"sandbox_type\": \"large\", \"explicit_owners\": [{\"owner\": \"example-org\", \"github_user\": \"example-user\"}]}",
     )
     .unwrap();
     assert_eq!(w.run(&scripted(), &[]).code, 0);
@@ -456,6 +456,8 @@ fn other_file_keys_are_kept() {
     assert_eq!(v["idle_minutes"], 20);
     assert_eq!(v["sandbox_type"], "large");
     assert_eq!(v["github_user"], "octo-user");
+    let entry = serde_json::json!([{"owner": "example-org", "github_user": "example-user"}]);
+    assert_eq!(v["explicit_owners"], entry);
 }
 
 #[test]

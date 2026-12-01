@@ -32,6 +32,7 @@ use crate::state::Store;
 use crate::t3::{ProcessT3, T3Cli, version};
 
 pub mod expiry;
+pub mod explicit;
 
 pub use expiry::KeyExpiry;
 
@@ -362,6 +363,7 @@ pub fn info(inp: &Inputs) -> Vec<Check> {
         format!("{active} (information only)"),
     )];
     out.extend(gh_info(inp));
+    out.extend(explicit::lines(inp));
     if let Some(detail) = &inp.secret_store {
         out.push(info_line("secret store", detail.clone()));
     }

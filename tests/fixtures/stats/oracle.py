@@ -87,6 +87,7 @@ def main():
     out = {
         "runs": len(ups),
         "refused": len(refused),
+        "explicit_runs": sum(1 for l in lines if l["kind"] == "explicit"),
         "cost_sources": sources,
         "sandboxes_with_cost": len(costed),
         "linked": len(links),

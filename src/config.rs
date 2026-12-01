@@ -59,6 +59,10 @@ pub const TTL_MINUTES_RANGE: (u64, u64) = (5, 10080);
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
     pub allowed_owners: Vec<String>,
+    /// Owners that pass the guard only with an explicit request in that
+    /// call. Each entry names the GitHub account that kifune reads the
+    /// clone token for. `kifune init` never adds an entry.
+    pub explicit_owners: Vec<ExplicitOwner>,
     /// The one GitHub account that kifune reads a token for. Every token
     /// read uses it, never the repo owner and never the active `gh` account.
     pub github_user: String,
@@ -78,10 +82,20 @@ pub struct Config {
     pub install_id: String,
 }
 
+/// One `explicit_owners` entry: a repo owner and the GitHub account whose
+/// token clones its repos.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ExplicitOwner {
+    pub owner: String,
+    pub github_user: String,
+}
+
 impl Default for Config {
     fn default() -> Self {
         Config {
             allowed_owners: Vec::new(),
+            explicit_owners: Vec::new(),
             github_user: String::new(),
             gh_signin: false,
             idle_minutes: 10,
@@ -112,6 +126,7 @@ pub fn validate(c: &Config) -> Result<()> {
     check_one_of("sandbox_type", &c.sandbox_type, &SANDBOX_TYPES)?;
     check_one_of("t3_access", &c.t3_access, &T3_ACCESS_MODES)?;
     check_owners(&c.allowed_owners)?;
+    check_explicit_owners(&c.explicit_owners, &c.allowed_owners)?;
     if !c.github_user.is_empty() && !guard::is_valid_name(&c.github_user) {
         return Err(field_error(
             "github_user",
@@ -449,6 +464,36 @@ fn check_owners(owners: &[String]) -> Result<()> {
     }
 }
 
+/// Checks each `explicit_owners` entry. An owner that is also in
+/// `allowed_owners` is an error, because the permanent entry would make the
+/// explicit gate do nothing. A repeated owner is an error, so one owner
+/// cannot map to two accounts. Both checks ignore case, like the guard.
+fn check_explicit_owners(entries: &[ExplicitOwner], allowed: &[String]) -> Result<()> {
+    const FIELD: &str = "explicit_owners";
+    for (i, e) in entries.iter().enumerate() {
+        for (what, value) in [("owner", &e.owner), ("github_user", &e.github_user)] {
+            if !guard::is_valid_name(value) {
+                let why = format!("{what} {value:?} must match [A-Za-z0-9_.-]+");
+                return Err(field_error(FIELD, &why));
+            }
+        }
+        if allowed.iter().any(|a| a.eq_ignore_ascii_case(&e.owner)) {
+            let why = format!(
+                "{:?} is also in allowed_owners. Remove it from one of the two lists",
+                e.owner
+            );
+            return Err(field_error(FIELD, &why));
+        }
+        if entries[..i]
+            .iter()
+            .any(|p| p.owner.eq_ignore_ascii_case(&e.owner))
+        {
+            return Err(field_error(FIELD, &format!("{:?} appears twice", e.owner)));
+        }
+    }
+    Ok(())
+}
+
 /// The key travels in a header to `api_base`. Plain HTTP is allowed only for
 /// a loopback host, so a test server works and the key never crosses a
 /// network in clear text.
@@ -487,6 +532,7 @@ mod tests {
     fn defaults_match_the_spec() {
         let c = Config::default();
         assert!(c.allowed_owners.is_empty());
+        assert!(c.explicit_owners.is_empty());
         assert_eq!(c.github_user, "");
         assert!(!c.gh_signin);
         assert_eq!(c.idle_minutes, 10);
@@ -519,6 +565,22 @@ mod tests {
             (r#"{"allowed_owners": ["a b"]}"#, "allowed_owners"),
             (r#"{"allowed_owners": ["-x"]}"#, "allowed_owners"),
             (r#"{"environment": "a;b"}"#, "environment"),
+            (
+                r#"{"explicit_owners": [{"owner": "a b", "github_user": "u"}]}"#,
+                "explicit_owners",
+            ),
+            (
+                r#"{"explicit_owners": [{"owner": "o", "github_user": "-u"}]}"#,
+                "explicit_owners",
+            ),
+            (
+                r#"{"allowed_owners": ["Org"], "explicit_owners": [{"owner": "org", "github_user": "u"}]}"#,
+                "explicit_owners",
+            ),
+            (
+                r#"{"explicit_owners": [{"owner": "o", "github_user": "u"}, {"owner": "O", "github_user": "v"}]}"#,
+                "explicit_owners",
+            ),
             (r#"{"github_user": "-x"}"#, "github_user"),
             (r#"{"github_user": "a b"}"#, "github_user"),
             (r#"{"github_user": "$(id)"}"#, "github_user"),

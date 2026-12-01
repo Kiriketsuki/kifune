@@ -58,6 +58,11 @@ fn schema_types_match_the_key_kinds() {
             Kind::Bool => p["type"] == "boolean",
             Kind::U64 => p["type"] == "integer",
             Kind::OptStr => p["type"] == serde_json::json!(["string", "null"]),
+            Kind::OwnerMap => {
+                p["type"] == "array"
+                    && p["items"]["type"] == "object"
+                    && p["items"]["required"] == serde_json::json!(["owner", "github_user"])
+            }
         };
         assert!(ok, "{}: {p}", key.name);
     }

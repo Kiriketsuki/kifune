@@ -131,6 +131,22 @@ pub struct Down {
     pub idle_secs: Option<u64>,
 }
 
+/// One `up` that passed the guard through `explicit_owners`. `up` writes
+/// it before any network call, and refuses to go on when the write fails,
+/// so no explicit use goes unlogged. `reason` quotes the user's request.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct Explicit {
+    pub repo: String,
+    /// The account whose token clones the repo.
+    pub github_user: String,
+    /// At most `MAX_REASON_CHARS` characters.
+    pub reason: String,
+}
+
+/// The longest reason that an `explicit` line keeps, in characters. A
+/// longer reason is cut, so one request cannot grow the log without limit.
+pub const MAX_REASON_CHARS: usize = 2000;
+
 /// The payload of one line.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -138,6 +154,7 @@ pub enum Body {
     Up(Up),
     Delegate(Delegate),
     Down(Down),
+    Explicit(Explicit),
 }
 
 /// One line of the log.
@@ -224,6 +241,23 @@ pub(crate) mod tests {
         let torn = &good[..good.len() / 2];
         let text = format!("{good}\n\n{v2}\n{odd}\n{torn}");
         assert_eq!(parse(&text), vec![down_event()]);
+    }
+
+    #[test]
+    fn explicit_line_shape() {
+        let e = Event {
+            body: Body::Explicit(Explicit {
+                repo: "example-org/sample-repo".into(),
+                github_user: "example-user".into(),
+                reason: "run the tests".into(),
+            }),
+            ..down_event()
+        };
+        let v = serde_json::to_value(&e).unwrap();
+        assert_eq!(v["kind"], "explicit");
+        assert_eq!(v["github_user"], "example-user");
+        assert_eq!(v["reason"], "run the tests");
+        assert_eq!(parse(&serde_json::to_string(&e).unwrap()), vec![e]);
     }
 
     #[test]

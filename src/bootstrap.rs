@@ -56,43 +56,38 @@ pub const NO_INSTALL_ID: &str = "install_id is not set in the config. Run: kifun
 
 /// Runs `up` and prints one progress line per step on stderr. Each line
 /// carries the seconds since the start, so a reader can time each step.
+/// `explicit` is the reason for an owner in `explicit_owners`.
 pub fn up(
-    boat: &dyn BoatApi,
-    t3: &dyn T3Cli,
-    gh: &dyn GitHubToken,
+    deps: &Deps<'_>,
     cfg: &Config,
     repo: &RepoRef,
     git_ref: Option<&str>,
-    store: &Store,
+    explicit: Option<&str>,
 ) -> Result<UpOutcome> {
     let start = Instant::now();
     let progress =
         |step: &str| eprintln!("kifune: {step}... ({:.1} s)", start.elapsed().as_secs_f64());
-    let deps = Deps {
-        boat,
-        t3,
-        gh,
-        store,
-    };
-    let outcome = up_with_progress(&deps, cfg, repo, git_ref, &progress)?;
+    let outcome = up_with_progress(deps, cfg, repo, git_ref, explicit, &progress)?;
     eprintln!("kifune: up done ({:.1} s)", start.elapsed().as_secs_f64());
     Ok(outcome)
 }
 
 /// Runs `up` and calls `progress` with each step name as the step starts.
 /// When the run ends, it appends one `up` line to the stats log with the
-/// time of each step, or the step that failed.
+/// time of each step, or the step that failed. `explicit` is the reason
+/// for an owner in `explicit_owners`. See `guard::authorize`.
 pub fn up_with_progress(
     deps: &Deps<'_>,
     cfg: &Config,
     repo: &RepoRef,
     git_ref: Option<&str>,
+    explicit: Option<&str>,
     progress: &dyn Fn(&str),
 ) -> Result<UpOutcome> {
     let timer = StepTimer::new(progress);
     let mark = |s: &str| timer.mark(s);
     let made = RefCell::new(None);
-    let result = up_steps(deps, cfg, repo, git_ref, &mark, &made);
+    let result = up_steps(deps, cfg, repo, git_ref, explicit, &mark, &made);
     let failed_step = result
         .as_ref()
         .err()
@@ -119,11 +114,15 @@ fn up_steps(
     cfg: &Config,
     repo: &RepoRef,
     git_ref: Option<&str>,
+    explicit: Option<&str>,
     progress: &dyn Fn(&str),
     made: &RefCell<Option<String>>,
 ) -> Result<UpOutcome> {
     progress("guard");
-    guard::check(repo, &cfg.allowed_owners)?;
+    let access = guard::authorize(repo, cfg, explicit)?;
+    // Every later step reads the token account and `gh_signin` from this
+    // config, so an explicit owner never uses `github_user` or gh sign-in.
+    let cfg = &access.effective(cfg);
     // A sandbox without this install's label is one that no reaper of this
     // install deletes, so `up` refuses before it creates one.
     if !crate::install::is_valid(&cfg.install_id) {
@@ -131,6 +130,9 @@ fn up_steps(
     }
     if let Some(r) = git_ref {
         check_git_ref(r)?;
+    }
+    if let Some(reason) = access.reason() {
+        log_explicit(deps.store, cfg, repo, reason)?;
     }
     progress("t3-version");
     let version = local_version(deps.t3)?;
@@ -164,6 +166,23 @@ fn up_steps(
     };
     run.provision(git_ref, &version, token.as_deref())
         .map_err(|e| run.rollback(e))
+}
+
+/// Appends the `explicit` line to the event log before any network call.
+/// It uses `events::append`, not `events::record`, so a failed write
+/// refuses the `up` and no explicit use goes unlogged.
+fn log_explicit(store: &Store, cfg: &Config, repo: &RepoRef, reason: &str) -> Result<()> {
+    let body = Body::Explicit(events::Explicit {
+        repo: repo.slug(),
+        github_user: cfg.github_user.clone(),
+        reason: reason.chars().take(events::MAX_REASON_CHARS).collect(),
+    });
+    events::append(store, &Event::now(&cfg.install_id, body)).map_err(|e| {
+        Error::Config(format!(
+            "cannot write the explicit request to the event log {}: {e}. kifune up refuses an explicit owner without it",
+            events::path(store).display()
+        ))
+    })
 }
 
 /// Reads the token of `github_user`, never of the repo owner. An empty

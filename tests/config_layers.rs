@@ -57,6 +57,7 @@ fn every_key_reads_its_env_variable() {
     let dir = TempDir::new("cfg-env");
     let env = env_of(&[
         ("KIFUNE_ALLOWED_OWNERS", "octo-user, octo-org"),
+        ("KIFUNE_EXPLICIT_OWNERS", "example-org:example-user"),
         ("KIFUNE_GITHUB_USER", "octo-user"),
         ("KIFUNE_GH_SIGNIN", "true"),
         ("KIFUNE_IDLE_MINUTES", "15"),
@@ -71,6 +72,11 @@ fn every_key_reads_its_env_variable() {
     let r = config::resolve_in(dir.path(), &env, &[]).unwrap();
     let c = &r.config;
     assert_eq!(c.allowed_owners, vec!["octo-user", "octo-org"]);
+    let explicit = config::ExplicitOwner {
+        owner: "example-org".into(),
+        github_user: "example-user".into(),
+    };
+    assert_eq!(c.explicit_owners, vec![explicit]);
     assert_eq!(c.github_user, "octo-user");
     assert!(c.gh_signin);
     assert_eq!((c.idle_minutes, c.ttl_minutes), (15, 90));

@@ -14,8 +14,10 @@ const USAGE: &str = "\
 Usage: kifune <command> [args]
 
 Commands:
-  up --repo <repo> [--ref <branch>]
-                           Start a sandbox for <repo> and link it to T3
+  up --repo <repo> [--ref <branch>] [--explicit <request>]
+                           Start a sandbox for <repo> and link it to T3.
+                           An owner in explicit_owners needs --explicit
+                           with the user's own words from the request
   down <id|all>            Unlink and delete one sandbox, or all of them
   list [--json]            Show the managed sandboxes
   reap                     Delete idle, expired and orphan sandboxes
@@ -63,6 +65,7 @@ enum Command {
     Up {
         repo: String,
         git_ref: Option<String>,
+        explicit: Option<String>,
     },
     Down {
         target: String,
@@ -148,7 +151,11 @@ fn dispatch(cmd: Command) -> Result<i32> {
             println!("kifune {}", env!("CARGO_PKG_VERSION"));
             Ok(0)
         }
-        Command::Up { repo, git_ref } => commands::up::run(&repo, git_ref.as_deref()),
+        Command::Up {
+            repo,
+            git_ref,
+            explicit,
+        } => commands::up::run(&repo, git_ref.as_deref(), explicit.as_deref()),
         Command::Down { target } => commands::down::run(&target),
         Command::List { json } => commands::list::run(json),
         Command::Reap => commands::reap::run(),
@@ -266,26 +273,35 @@ fn parse_command(name: &str, parser: &mut lexopt::Parser) -> Result<Command> {
     Ok(cmd)
 }
 
-/// Reads `--repo <repo>` and an optional `--ref <branch>`, in any order.
-/// A repeated flag is a usage error, so a typo cannot pick the wrong value.
+/// Reads `--repo <repo>`, an optional `--ref <branch>` and an optional
+/// `--explicit <reason>`, in any order. A repeated flag is a usage error,
+/// so a typo cannot pick the wrong value.
 fn parse_up(parser: &mut lexopt::Parser) -> Result<Command> {
     use lexopt::prelude::*;
 
     let mut repo = None;
     let mut git_ref = None;
+    let mut explicit = None;
     while let Some(arg) = parser.next()? {
         let slot = match arg {
             Long("repo") => &mut repo,
             Long("ref") => &mut git_ref,
+            Long("explicit") => &mut explicit,
             other => return Err(other.unexpected().into()),
         };
         if slot.is_some() {
-            return Err(Error::Usage("up takes --repo and --ref once each".into()));
+            return Err(Error::Usage(
+                "up takes --repo, --ref and --explicit once each".into(),
+            ));
         }
         *slot = Some(parser.value()?.string()?);
     }
     let repo = repo.ok_or_else(|| Error::Usage("up needs --repo <repo>".into()))?;
-    Ok(Command::Up { repo, git_ref })
+    Ok(Command::Up {
+        repo,
+        git_ref,
+        explicit,
+    })
 }
 
 /// Reads the `init` flags. A repeated single flag, or both `--gh-signin`
@@ -496,6 +512,7 @@ mod tests {
         let want = Command::Up {
             repo: "octo-user/sample-repo".into(),
             git_ref: None,
+            explicit: None,
         };
         assert_eq!(
             parse(&["up", "--repo", "octo-user/sample-repo"]).unwrap(),
@@ -512,6 +529,7 @@ mod tests {
         let want = Command::Up {
             repo: "octo-user/sample-repo".into(),
             git_ref: Some("feature/1-x".into()),
+            explicit: None,
         };
         let a = [
             "up",
@@ -523,6 +541,33 @@ mod tests {
         let b = ["up", "--ref=feature/1-x", "--repo", "octo-user/sample-repo"];
         assert_eq!(parse(&a).unwrap(), want);
         assert_eq!(parse(&b).unwrap(), want);
+    }
+
+    #[test]
+    fn up_with_explicit_reason() {
+        let want = Command::Up {
+            repo: "example-org/sample-repo".into(),
+            git_ref: None,
+            explicit: Some("run the tests for example-org/sample-repo".into()),
+        };
+        let a = [
+            "up",
+            "--explicit",
+            "run the tests for example-org/sample-repo",
+            "--repo",
+            "example-org/sample-repo",
+        ];
+        assert_eq!(parse(&a).unwrap(), want);
+        assert!(usage_err(&["up", "--repo", "a/b", "--explicit"]));
+        assert!(usage_err(&[
+            "up",
+            "--repo",
+            "a/b",
+            "--explicit",
+            "x",
+            "--explicit",
+            "y"
+        ]));
     }
 
     #[test]

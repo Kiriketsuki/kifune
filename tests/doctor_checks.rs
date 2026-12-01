@@ -529,3 +529,36 @@ fn file_secret_store_is_an_info_line() {
     assert!(line["fix"].is_null());
     assert_eq!(kifune::secrets::store_info("os", dir), "os");
 }
+
+#[test]
+fn each_explicit_owner_gets_an_info_line_with_its_token_state() {
+    let mut setup = Setup::healthy();
+    setup.config = Ok(Config {
+        explicit_owners: vec![
+            config::ExplicitOwner {
+                owner: "example-org".into(),
+                github_user: "octo-user".into(),
+            },
+            config::ExplicitOwner {
+                owner: "example-team".into(),
+                github_user: "example-user".into(),
+            },
+        ],
+        ..setup.config.unwrap()
+    });
+    let out = setup.text();
+    assert!(
+        out.contains(
+            "INFO explicit owner example-org: needs an explicit request. Clones as octo-user, gh sign-in off. Token: present\n"
+        ),
+        "{out}"
+    );
+    assert!(
+        out.contains(
+            "INFO explicit owner example-team: needs an explicit request. Clones as example-user, gh sign-in off. Token: missing. Run gh auth login and sign in as example-user\n"
+        ),
+        "{out}"
+    );
+    assert!(!out.contains("gho_secretvalue"), "{out}");
+    assert!(out.ends_with("exit=0"), "{out}");
+}

@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Serialize;
 
-use crate::events::{CostSource, DownReason, Event};
+use crate::events::{Body, CostSource, DownReason, Event};
 
 pub mod calendar;
 pub mod math;
@@ -49,6 +49,9 @@ pub struct Totals {
     pub runs: u64,
     /// Guard refusals: no sandbox existed.
     pub refused: u64,
+    /// `up` attempts for an owner in `explicit_owners` that passed the
+    /// guard, from the `explicit` lines. The text report leaves it out.
+    pub explicit_runs: u64,
     pub linked: u64,
     pub failed: u64,
     pub failures_by_step: BTreeMap<String, u64>,
@@ -176,7 +179,12 @@ pub fn compute(events: &[Event], filter: &Filter, clock: Clock) -> Report {
             .min_by_key(|e| e.at)
             .map(|e| calendar::date_text(calendar::local_day(e.at, e.tz_offset_min))),
         repo: filter.repo.clone(),
-        totals: totals(&runs, refused.len() as u64, &tds),
+        totals: totals(
+            &runs,
+            refused.len() as u64,
+            explicit_runs(events, filter),
+            &tds,
+        ),
         link_ms: math::dist(&links),
         link_histogram: math::histogram(&links, &math::LINK_EDGES),
         job_secs: math::dist(&jobs),
@@ -200,7 +208,18 @@ fn keep(filter: &Filter, repo: &str, at: u64, tz: i32) -> bool {
     day_ok && repo_ok
 }
 
-fn totals(runs: &[Run], refused: u64, tds: &[Teardown]) -> Totals {
+/// Counts the `explicit` lines that the filter keeps.
+fn explicit_runs(events: &[Event], filter: &Filter) -> u64 {
+    events
+        .iter()
+        .filter(|e| match &e.body {
+            Body::Explicit(x) => keep(filter, &x.repo, e.at, e.tz_offset_min),
+            _ => false,
+        })
+        .count() as u64
+}
+
+fn totals(runs: &[Run], refused: u64, explicit_runs: u64, tds: &[Teardown]) -> Totals {
     let failures_by_step =
         runs.iter()
             .filter_map(|r| r.failed_step.clone())
@@ -212,6 +231,7 @@ fn totals(runs: &[Run], refused: u64, tds: &[Teardown]) -> Totals {
     Totals {
         runs: runs.len() as u64,
         refused,
+        explicit_runs,
         linked: runs.len() as u64 - failed,
         failed,
         failures_by_step,

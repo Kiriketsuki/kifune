@@ -190,3 +190,38 @@ fn a_rolled_log_names_its_oldest_day_instead_of_all_time() {
         "kifune stats: since 2026-11-02, the oldest event kept (UTC+08:00)"
     );
 }
+
+/// `explicit` lines count in `totals.explicit_runs`, follow the repo filter,
+/// and never put a reason into the text report.
+#[test]
+fn explicit_lines_count_in_json_only() {
+    let mut log = events::read(&dir().join("events.jsonl")).unwrap();
+    let reason = "please run the example-org tests on boat";
+    let base = log[0].clone();
+    let line = |repo: &str| events::Event {
+        body: events::Body::Explicit(events::Explicit {
+            repo: repo.into(),
+            github_user: "example-user".into(),
+            reason: reason.into(),
+        }),
+        ..base.clone()
+    };
+    log.push(line("example-org/sample-repo"));
+    log.push(line("example-org/other-repo"));
+    let clock = Clock {
+        now: NOW,
+        tz_offset_min: TZ,
+    };
+    let all = stats::compute(&log, &Filter::default(), clock);
+    assert_eq!(all.totals.explicit_runs, 2);
+    assert_eq!(all.totals.runs, 68, "an explicit line is not a run");
+    let one = Filter {
+        since: None,
+        repo: Some("example-org/sample-repo".into()),
+    };
+    assert_eq!(stats::compute(&log, &one, clock).totals.explicit_runs, 1);
+    for style in [Style::Sectioned, Style::Dense] {
+        let text = render::render(&all, style, Charset::Unicode);
+        assert!(!text.contains(reason), "{text}");
+    }
+}

@@ -8,7 +8,8 @@ behaviour, the text describes the release behaviour and says so.
 ## How kifune works, in short
 
 1. An agent on the local machine calls `kifune up` or the MCP tool `boat_up`.
-2. kifune checks the repo owner against `allowed_owners`.
+2. kifune checks the repo owner against `allowed_owners`, and against
+   `explicit_owners` when the request carries an explicit reason.
 3. kifune asks boat for a sandbox in the boat environment `kifune`.
 4. kifune installs T3 Code on the sandbox and starts `t3 serve` on
    `127.0.0.1:3773`.
@@ -209,6 +210,17 @@ environment. That is part of T3 Code.
   GitHub user, or to the `--allow-owner` values. The guard refuses every other
   owner before any boat call. The MCP server instructions name the allowed
   owners, so agents know the limit.
+- Mitigation for `explicit_owners`: an owner in this list passes the guard
+  only when the request carries a reason that is not blank
+  (`kifune up --explicit` or `boat_up explicit_reason`). The tool description
+  tells the agent to quote the user's own words and never to infer them.
+  kifune cannot prove that the agent quoted the user. So it writes each use
+  as an `explicit` line to the event log `events.jsonl` before it creates
+  the sandbox, and refuses `up` when the write fails. The user audits those
+  lines.
+  For these owners, kifune clones with the token of the entry's
+  `github_user` and keeps `gh_signin` off, so agents on the sandbox cannot
+  push to that owner.
 
 ### R9. Orphan sandboxes and cost
 

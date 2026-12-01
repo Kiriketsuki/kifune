@@ -3,7 +3,12 @@
 //! The guard runs before any boat or network call. The owner and the name
 //! later go into a remote shell string, so `parse` accepts only a small safe
 //! character set. That check blocks command injection at the source.
+//!
+//! `authorize` adds the explicit owners. An owner in `explicit_owners`
+//! passes only when the call carries a reason that is not blank. The
+//! caller runs `parse`, then `authorize`, before any network call.
 
+use crate::config::Config;
 use crate::error::{Error, Result};
 
 /// The longest owner or name that the guard accepts. GitHub limits are
@@ -77,6 +82,72 @@ pub fn check(r: &RepoRef, allowed: &[String]) -> Result<()> {
         r.owner,
         allowed.join(", ")
     )))
+}
+
+/// How a repo passed the guard.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Access {
+    /// The owner is in `allowed_owners`.
+    Allowed,
+    /// The owner is in `explicit_owners`, and the call carried `reason`.
+    /// `github_user` is the account of the matching entry.
+    Explicit { github_user: String, reason: String },
+}
+
+impl Access {
+    /// Returns the config that `up` runs with. For an explicit owner, the
+    /// token account is the one of the entry, and `gh_signin` is off
+    /// whatever the config says, so agents on the sandbox cannot push as
+    /// that account. An allowed owner keeps the config as it is.
+    pub fn effective(&self, cfg: &Config) -> Config {
+        match self {
+            Access::Allowed => cfg.clone(),
+            Access::Explicit { github_user, .. } => Config {
+                github_user: github_user.clone(),
+                gh_signin: false,
+                ..cfg.clone()
+            },
+        }
+    }
+
+    /// The reason of an explicit owner, else `None`.
+    pub fn reason(&self) -> Option<&str> {
+        match self {
+            Access::Allowed => None,
+            Access::Explicit { reason, .. } => Some(reason),
+        }
+    }
+}
+
+/// Returns the refusal for an explicit owner with no reason or a blank one.
+pub fn explicit_refusal(owner: &str) -> String {
+    format!(
+        "repo owner {owner:?} needs an explicit request. Pass the user's own words from this request with kifune up --explicit \"<request>\" or boat_up explicit_reason"
+    )
+}
+
+/// Checks the owner against both owner lists. An allowed owner passes and
+/// ignores `reason`. An explicit owner passes only with a reason that is
+/// not blank. Any other owner gets the `check` refusal. The match ignores
+/// case. This function makes no network call.
+pub fn authorize(r: &RepoRef, cfg: &Config, reason: Option<&str>) -> Result<Access> {
+    if check(r, &cfg.allowed_owners).is_ok() {
+        return Ok(Access::Allowed);
+    }
+    let Some(entry) = cfg
+        .explicit_owners
+        .iter()
+        .find(|e| e.owner.eq_ignore_ascii_case(&r.owner))
+    else {
+        return check(r, &cfg.allowed_owners).map(|()| Access::Allowed);
+    };
+    match reason.map(str::trim).filter(|t| !t.is_empty()) {
+        Some(t) => Ok(Access::Explicit {
+            github_user: entry.github_user.clone(),
+            reason: t.to_string(),
+        }),
+        None => Err(Error::Guard(explicit_refusal(&r.owner))),
+    }
 }
 
 /// Returns the `owner/name` part of `s`, or `None` for a foreign host.
