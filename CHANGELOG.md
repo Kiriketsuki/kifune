@@ -46,6 +46,8 @@ All notable changes to kifune are listed here. The format follows
 - Plain `kifune init` on a machine without the boat CLI asks for the key
   with a hidden prompt, instead of failing. An empty or refused key exits
   with code 1 and one line (#12).
+- The MCP server instructions say that gh on the sandbox is signed in only
+  when `gh_signin` is true. Before, they said so for every allowed owner.
 
 ## [0.1.0] - 2026-12-01
 

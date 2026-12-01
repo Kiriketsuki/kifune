@@ -10,6 +10,7 @@
 use serde_json::{Map, Value, json};
 
 use super::{Ctx, Options, tools};
+use crate::config::Config;
 
 /// The `_meta` key that carries the protocol version of a modern request.
 pub const VERSION_KEY: &str = "io.modelcontextprotocol/protocolVersion";
@@ -272,14 +273,28 @@ pub fn instructions(ctx: &Ctx) -> String {
          2. Call boat_up with repo owner/name. Only these owners work: {}. \
          3. Call delegate_task with target {{environmentId, projectId}} from the boat_up result. \
          4. Leave the sandbox when done: the reaper deletes it after {} idle minutes. \
-         Call boat_down to delete it at once. \
-         For the owners above, gh and git on the sandbox are signed in as {}. \
-         Agents there can commit, push, and open PRs.{}",
+         Call boat_down to delete it at once. {}{}",
         ctx.cfg.allowed_owners.join(", "),
         ctx.cfg.idle_minutes,
-        ctx.cfg.github_user,
+        gh_note(&ctx.cfg),
         explicit_note(ctx)
     )
+}
+
+/// Says what gh can do on a sandbox for an allowed owner. It follows
+/// `gh_signin`, because `up` signs gh in only when that key is true.
+pub fn gh_note(cfg: &Config) -> String {
+    if cfg.gh_signin {
+        format!(
+            "For the owners above, gh and git on the sandbox are signed in as {}. \
+             Agents there can commit, push, and open PRs.",
+            cfg.github_user
+        )
+    } else {
+        "For the owners above, gh stays signed out on the sandbox (gh_signin is false), \
+         so agents there cannot push or open PRs."
+            .to_string()
+    }
 }
 
 /// Names the explicit owners, or returns an empty string when there are
