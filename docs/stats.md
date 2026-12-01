@@ -335,14 +335,26 @@ For each peer, `kifune stats` runs this, all peers at once:
 ssh -o BatchMode=yes -o ConnectTimeout=5 kiwork kifune stats --export
 ```
 
-- The whole call stops after 10 s. A peer name must match
-  `[A-Za-z0-9_][A-Za-z0-9_.-]*`, so SSH never reads it as an option.
-- `--export` prints the local log, both files, as JSON lines. It reads no
-  peer and no cache, so two peers never loop. Each `explicit` line keeps
-  its repo and account, and its `reason` becomes `""`. An older reader
-  still parses the line.
-- A good read replaces `peers/<host>.jsonl` in the data dir through a
-  temp file and a rename. `kifune uninstall` deletes it with the data dir.
+- The whole call stops after 10 s, and kifune keeps at most 64 MiB of
+  its output. A larger output fails the read with `too_large` and keeps
+  the old cache. A peer name must match `[A-Za-z0-9_][A-Za-z0-9_.-]*`, so
+  SSH never reads it as an option.
+- `--export` prints one `private_owners` line, then the local log, both
+  files, as JSON lines. It reads no peer and no cache, so two peers never
+  loop. Each `explicit` line keeps its repo and account, and its `reason`
+  becomes `""`. An older reader skips the owners line as an unknown kind
+  and still parses every event.
+- The owners line names the explicit owners of the peer. With a config
+  that did not load, it also names every owner in the peer log outside
+  `allowed_owners`. The reader adds them to its private owners.
+- The reader strips control characters and escape sequences from every
+  peer string, and drops a peer event more than one day in the future.
+- A good read replaces `peers/<peer>.jsonl` in the data dir through a
+  temp file with the process id in its name and a rename. The file name
+  is the full peer name in lower case, so two peers never share a cache.
+  `kifune uninstall` deletes the `peers` dir.
+- The report names a peer by its short host name. When two peers, or a
+  peer and this machine, share a short name, it uses the full name.
 - A failed read uses that cache, and the `Machines` section marks the peer
   `stale` with the age of the cache and one note. With no cache the peer
   shows `no data`. No peer read fails the command.
@@ -353,9 +365,16 @@ ssh -o BatchMode=yes -o ConnectTimeout=5 kiwork kifune stats --export
 - The peers and the explicit owners come from the config without the
   `init` gate, so `KIFUNE_PEERS=kiwork kifune stats` works before
   `kifune init` too.
+- A config that does not load never makes a private repo public. stats
+  prints one note line on stderr and reads the config file as plain JSON.
+  It keeps `peers` and `explicit_owners` from the file when they read
+  cleanly and no env variable sets `explicit_owners`. Otherwise every
+  repo of an owner outside `allowed_owners` is private, and with no
+  readable `allowed_owners` every repo is private.
 - The local log claims its install ids first. A peer line from an install
-  id that this machine or an earlier peer owns is dropped, so a peer that
-  points back at this machine counts nothing twice.
+  id that this machine or an earlier peer owns is dropped with a
+  `shared_install_id` note, so a peer that points back at this machine
+  counts nothing twice. `events` counts the lines that the report used.
 - The `Plan` section still reads the local log only, because
   `kifune_secs` counts what this machine deleted.
 
@@ -430,5 +449,5 @@ field raises `schema`. A new field does not.
 | `money` | `by_repo`, `by_machine`, `by_job_kind` (arrays of `name`, `cost_micros`, `sandboxes`), `weekly` (array of `week`, `cost_micros`, `sandboxes`), `idle_cost_micros`, `idle_secs` |
 | `health` | `steps` (array of `step`, `runs`, `failed`, `p50_ms`), `link_weekly` (array of `week`, `linked`, `p50_ms`), `outcomes` (`pass`, `fail`, `cancel`, `unset`) |
 | `private_folded` | true when each private repo shows as `private work`. Always true for `--json` |
-| `peers` | array of `name`, `state` (`live`, `stale` or `missing`), `age_secs`, `events`, `note` |
+| `peers` | array of `name`, `state` (`live`, `stale` or `missing`), `age_secs`, `events` (counted after the merge), `notes` (array of codes: `ssh_failed`, `timeout`, `old_kifune`, `not_on_path`, `cache_write`, `too_large`, `offline`, `shared_install_id`). The note text shows in the terminal only, because it can hold a host name, an address or a path |
 | `plan` | absent, or an object tagged by `status`. `live` carries the fields of [The plan](#the-plan). `unavailable` and `skipped` carry `reason` |

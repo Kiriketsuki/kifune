@@ -286,15 +286,22 @@ running.
 - SSH runs with `BatchMode=yes`, so it never asks for a password, and with
   a 10 s limit. kifune checks each peer name against
   `[A-Za-z0-9_][A-Za-z0-9_.-]*`, so a name cannot pass an SSH option.
-- kifune parses the peer output as event lines and skips any other line.
-  It never runs or prints the raw output.
-- The cache `peers/<host>.jsonl` sits in the data dir with the same
+- kifune keeps at most 64 MiB of peer output. It parses the output as
+  event lines, skips any other line, strips control characters from every
+  peer string, and drops an event more than one day in the future. It
+  never runs or prints the raw output.
+- The export starts with the private owners of the peer, so a repo that
+  is private on the peer stays private here. A config that does not load
+  fails closed on both sides: every owner outside `allowed_owners` is
+  private.
+- The cache `peers/<peer>.jsonl` sits in the data dir with the same
   access as `events.jsonl`. `kifune uninstall` deletes it.
 - Each explicit-owner repo shows as `private work` in `--json` and, unless
   `--show-private` is set, in the terminal. A stats card that reads
   `--json` cannot name such a repo.
-- Residual risk: a peer note quotes the first SSH error line, up to 60
-  characters, and `--json` prints it. A card should not publish `note`.
+- `--json` prints only a fixed code for each peer note. The note text,
+  which can quote 60 characters of an SSH error, shows in the terminal
+  only.
 
 ## Out of scope
 
