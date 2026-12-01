@@ -102,6 +102,18 @@ impl Command {
             _ => false,
         }
     }
+
+    /// Reports whether this command must change no file. It covers the
+    /// plan-only runs and the commands that only report. Such a run skips
+    /// the legacy move and the version 1 upgrade write. `list` is not here,
+    /// because its config load adds the install id.
+    fn writes_nothing(&self) -> bool {
+        self.is_plan_only()
+            || matches!(
+                self,
+                Command::Doctor { .. } | Command::ConfigShow { .. } | Command::Stats(_)
+            )
+    }
 }
 
 fn main() {
@@ -120,6 +132,8 @@ fn real_main() -> i32 {
         .inspect(|cmd| {
             if cmd.is_plan_only() {
                 config::set_plan_only();
+            } else if cmd.writes_nothing() {
+                config::set_read_only();
             }
         })
         .and_then(dispatch);
@@ -781,5 +795,26 @@ mod tests {
         assert!(!plan_only(&["init"]));
         assert!(!plan_only(&["uninstall", "--yes"]));
         assert!(!plan_only(&["doctor"]));
+    }
+
+    /// Issue #10: doctor and config show moved and upgraded a legacy config.
+    #[test]
+    fn report_and_plan_runs_write_nothing() {
+        let quiet = |args: &[&str]| parse(args).unwrap().writes_nothing();
+        for args in [
+            &["doctor"][..],
+            &["doctor", "--json"],
+            &["config", "show"],
+            &["config", "show", "--json"],
+            &["stats"],
+            &["stats", "--json"],
+            &["init", "--print-plan"],
+            &["uninstall", "--print-plan"],
+        ] {
+            assert!(quiet(args), "{args:?}");
+        }
+        for args in [&["init"][..], &["list"], &["reap"], &["mcp"]] {
+            assert!(!quiet(args), "{args:?}");
+        }
     }
 }

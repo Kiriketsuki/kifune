@@ -128,6 +128,74 @@ fn kifune_home_turns_the_migration_off() {
     assert_eq!(rig.tmp.read(".kifune/config.json"), V1_CONFIG);
 }
 
+/// Issue #10: a write run removes the legacy dir once it is empty.
+#[test]
+fn a_move_that_empties_the_legacy_dir_removes_it() {
+    let rig = Rig::new("mig-empty");
+    rig.legacy(CONFIG_FILE, V1_CONFIG);
+    rig.legacy(STATE_FILE, STATE);
+    let lines = migrate::migrate_legacy(&rig.dirs).unwrap();
+    assert_eq!(lines.len(), 3, "{lines:?}");
+    assert_eq!(lines[2], "kifune: removed the empty legacy dir ~/.kifune");
+    assert!(!rig.dirs.legacy.clone().unwrap().exists());
+    assert!(migrate::migrate_legacy(&rig.dirs).unwrap().is_empty());
+}
+
+/// Kifune 0.1.0 moved the files and left the empty dir. The next write run
+/// removes it, though no file moves.
+#[test]
+fn an_empty_legacy_dir_from_an_earlier_move_goes() {
+    let rig = Rig::new("mig-stray");
+    rig.tmp.write("cfg/kifune/config.json", "{}");
+    std::fs::create_dir_all(rig.dirs.legacy.clone().unwrap()).unwrap();
+    assert_eq!(
+        migrate::legacy_notes(&rig.dirs),
+        [format!(
+            "the empty legacy dir {} is still there",
+            rig.dirs.legacy.clone().unwrap().display()
+        )]
+    );
+    let lines = migrate::migrate_legacy(&rig.dirs).unwrap();
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(!rig.dirs.legacy.clone().unwrap().exists());
+    assert!(migrate::legacy_notes(&rig.dirs).is_empty());
+}
+
+#[test]
+fn kifune_home_keeps_an_empty_legacy_dir() {
+    let rig = Rig::new("mig-home-empty");
+    let legacy = rig.dirs.legacy.clone().unwrap();
+    std::fs::create_dir_all(&legacy).unwrap();
+    let dirs = Dirs {
+        overridden: true,
+        ..rig.dirs.clone()
+    };
+    assert!(migrate::migrate_legacy(&dirs).unwrap().is_empty());
+    assert!(migrate::legacy_notes(&dirs).is_empty());
+    assert!(legacy.is_dir());
+}
+
+/// A read-only run reads each pending file in the legacy dir and lists it.
+#[test]
+fn read_only_view_points_at_the_pending_legacy_files() {
+    let rig = Rig::new("mig-view");
+    rig.legacy(CONFIG_FILE, V1_CONFIG);
+    rig.legacy(STATE_FILE, STATE);
+    let legacy = rig.dirs.legacy.clone().unwrap();
+    let view = migrate::read_only_view(&rig.dirs);
+    assert_eq!(view.config, legacy);
+    assert_eq!(view.data, legacy);
+    assert_eq!(view.legacy, rig.dirs.legacy);
+    let notes = migrate::legacy_notes(&rig.dirs);
+    assert_eq!(notes.len(), 2, "{notes:?}");
+    assert!(notes[1].starts_with("the config is still in the legacy dir "));
+
+    // After the move, the view is the new dirs and no note is left.
+    migrate::migrate_legacy(&rig.dirs).unwrap();
+    assert_eq!(migrate::read_only_view(&rig.dirs), rig.dirs);
+    assert!(migrate::legacy_notes(&rig.dirs).is_empty());
+}
+
 #[test]
 fn missing_legacy_dir_does_nothing() {
     let rig = Rig::new("mig-none");
@@ -260,9 +328,13 @@ fn plan_lists_the_moves_and_changes_no_file() {
     rig.legacy(CONFIG_FILE, V1_CONFIG);
     rig.legacy(STATE_FILE, STATE);
     let lines = migrate::plan_legacy(&rig.dirs);
-    assert_eq!(lines.len(), 2, "{lines:?}");
+    assert_eq!(lines.len(), 3, "{lines:?}");
     assert!(lines[0].starts_with("kifune: would move state from ~/.kifune to "));
     assert!(lines[1].starts_with("kifune: would move config from ~/.kifune to "));
+    assert_eq!(
+        lines[2],
+        "kifune: would remove the empty legacy dir ~/.kifune"
+    );
     let legacy = rig.dirs.legacy.clone().unwrap();
     assert!(legacy.join(CONFIG_FILE).is_file());
     assert!(legacy.join(STATE_FILE).is_file());
@@ -272,7 +344,10 @@ fn plan_lists_the_moves_and_changes_no_file() {
     let moved = migrate::migrate_legacy(&rig.dirs).unwrap();
     let planned: Vec<String> = lines
         .iter()
-        .map(|l| l.replace("would move", "moved"))
+        .map(|l| {
+            l.replace("would move", "moved")
+                .replace("would remove", "removed")
+        })
         .collect();
     assert_eq!(moved, planned);
 }

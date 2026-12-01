@@ -140,6 +140,9 @@ pub struct Inputs<'a> {
     pub key_expiry: ExpiryLookup<'a>,
     /// The current time in Unix seconds.
     pub now: u64,
+    /// The legacy items that `kifune init` cleans up. See
+    /// `config::legacy_notes`.
+    pub legacy: Result<Vec<String>>,
 }
 
 /// Returns the process exit code: 0 when no check fails.
@@ -162,6 +165,7 @@ pub fn run(as_json: bool) -> Result<i32> {
             .map(|d| secrets::store_info(config::secret_store(&d).kind(), &d.config)),
         key_expiry: &expiry::live,
         now,
+        legacy: config::legacy_notes(),
     };
     let all = all_checks(&inputs);
     if as_json {
@@ -182,10 +186,9 @@ pub fn all_checks(inp: &Inputs) -> Vec<Check> {
 /// Runs every check in a fixed order. The gh token check is present only
 /// with `gh_signin` true. See the module doc for the rule.
 pub fn checks(inp: &Inputs) -> Vec<Check> {
-    let mut out = vec![
-        check("config", config_check(inp)),
-        check("api key", key_check(inp)),
-    ];
+    let mut out = vec![check("config", config_check(inp))];
+    out.extend(legacy_check(inp));
+    out.push(check("api key", key_check(inp)));
     out.extend(expiry_check(inp));
     out.extend([
         check("boat", boat_check(inp)),
@@ -270,6 +273,23 @@ fn expiry_check(inp: &Inputs) -> Option<Check> {
     Some(Check {
         name: "api key expiry".to_string(),
         outcome,
+    })
+}
+
+/// Warns on each legacy item that `kifune init` cleans up. It is absent
+/// when there is none. Doctor reports the items and changes no file.
+fn legacy_check(inp: &Inputs) -> Option<Check> {
+    let detail = match &inp.legacy {
+        Ok(notes) if notes.is_empty() => return None,
+        Ok(notes) => notes.join(". "),
+        Err(e) => format!("cannot check the legacy config: {}", redact(&e.to_string())),
+    };
+    Some(Check {
+        name: "legacy config".to_string(),
+        outcome: Outcome::Warn {
+            detail,
+            fix: FIX_INIT.to_string(),
+        },
     })
 }
 

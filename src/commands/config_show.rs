@@ -9,6 +9,11 @@ use crate::error::Result;
 
 /// Returns the process exit code on success. `--json` prints one object.
 pub fn run(json_flag: bool) -> Result<i32> {
+    // config show changes no file, so it reports the legacy items on
+    // stderr and leaves the clean up to kifune init.
+    for note in config::legacy_notes()? {
+        eprintln!("kifune: WARN legacy config: {note} fix: kifune init");
+    }
     let resolved = config::resolve()?;
     if json_flag {
         println!("{}", serde_json::to_string_pretty(&to_json(&resolved)?)?);

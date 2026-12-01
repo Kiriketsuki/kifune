@@ -114,6 +114,7 @@ struct Setup {
     gh_active: Option<&'static str>,
     expiry: Option<KeyExpiry>,
     secret_store: Option<String>,
+    legacy: Vec<&'static str>,
 }
 
 impl Setup {
@@ -131,6 +132,7 @@ impl Setup {
             gh_active: Some("other-user"),
             expiry: None,
             secret_store: None,
+            legacy: Vec::new(),
         }
     }
 
@@ -156,6 +158,7 @@ impl Setup {
             secret_store: self.secret_store,
             key_expiry: &lookup,
             now: NOW,
+            legacy: Ok(self.legacy.iter().map(|s| s.to_string()).collect()),
         };
         doctor::all_checks(&inputs)
     }
@@ -195,6 +198,26 @@ fn healthy_setup_passes_and_checks_only_github_user() {
     );
     assert!(!out.contains("fix:"), "{out}");
     assert!(out.ends_with("exit=0"), "{out}");
+}
+
+/// Issue #10: doctor reports a legacy config as a WARN line and keeps
+/// exit code 0.
+#[test]
+fn legacy_config_is_a_warn_line_with_fix_kifune_init() {
+    let setup = Setup {
+        legacy: vec!["the config is still in the legacy dir /h/.kifune/config.json"],
+        ..Setup::healthy()
+    };
+    let out = setup.text();
+    assert!(
+        out.contains(
+            "WARN legacy config: the config is still in the legacy dir /h/.kifune/config.json fix: kifune init
+"
+        ),
+        "{out}"
+    );
+    assert!(out.ends_with("exit=0"), "{out}");
+    assert!(!Setup::healthy().text().contains("legacy config"));
 }
 
 /// Spec scenario "missing key": no boat key in any layer or store.
