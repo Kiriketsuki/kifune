@@ -3,6 +3,7 @@
 
 use super::render::Charset;
 
+
 const SPARK_UNICODE: [char; 8] = ['▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'];
 const SPARK_ASCII: [char; 8] = ['_', '.', '-', '~', '=', '+', '*', '#'];
 const SHADE_UNICODE: [char; 5] = ['·', '░', '▒', '▓', '█'];
@@ -126,6 +127,28 @@ pub fn offset(min: i32) -> String {
     let sign = if min < 0 { '-' } else { '+' };
     let a = min.unsigned_abs();
     format!("UTC{sign}{:02}:{:02}", a / 60, a % 60)
+}
+
+/// Picks the charset from the environment. `TERM=dumb` and a Unix locale
+/// without UTF-8 give ASCII. Windows 10 and later consoles draw the block
+/// characters, and Rust writes to them as UTF-16, so Windows gets Unicode.
+pub fn charset(env: &dyn Fn(&str) -> Option<String>, windows: bool) -> Charset {
+    if env("TERM").as_deref() == Some("dumb") {
+        return Charset::Ascii;
+    }
+    if windows {
+        return Charset::Unicode;
+    }
+    let locale = ["LC_ALL", "LC_CTYPE", "LANG"]
+        .iter()
+        .find_map(|k| env(k).filter(|v| !v.is_empty()))
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    if locale.contains("utf-8") || locale.contains("utf8") {
+        Charset::Unicode
+    } else {
+        Charset::Ascii
+    }
 }
 
 #[cfg(test)]

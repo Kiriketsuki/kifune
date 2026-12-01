@@ -9,6 +9,7 @@ use super::plan::PlanSection;
 use super::render_parts::{bar, clip, dur, dur_ms, heading, offset, pct, shade, sparkline, usd};
 use super::render_plan;
 use super::render_sections;
+pub use super::render_parts::charset;
 use super::{Record, Report};
 use crate::events::DownReason;
 
@@ -33,33 +34,15 @@ pub enum Style {
     Sectioned,
 }
 
-/// Picks the charset from the environment. `TERM=dumb` and a Unix locale
-/// without UTF-8 give ASCII. Windows 10 and later consoles draw the block
-/// characters, and Rust writes to them as UTF-16, so Windows gets Unicode.
-pub fn charset(env: &dyn Fn(&str) -> Option<String>, windows: bool) -> Charset {
-    if env("TERM").as_deref() == Some("dumb") {
-        return Charset::Ascii;
-    }
-    if windows {
-        return Charset::Unicode;
-    }
-    let locale = ["LC_ALL", "LC_CTYPE", "LANG"]
-        .iter()
-        .find_map(|k| env(k).filter(|v| !v.is_empty()))
-        .unwrap_or_default()
-        .to_ascii_lowercase();
-    if locale.contains("utf-8") || locale.contains("utf8") {
-        Charset::Unicode
-    } else {
-        Charset::Ascii
-    }
-}
-
 /// Renders `r`. An empty report gives the one-line empty state, and then
 /// the plan, because the plan counts the use of every machine.
 pub fn render(r: &Report, style: Style, cs: Charset) -> String {
+    // A peer line still shows with no runs, so a stale peer is never
+    // hidden.
     let mut lines = if r.is_empty() {
-        vec![EMPTY.to_string()]
+        std::iter::once(EMPTY.to_string())
+            .chain(render_sections::dense_lines(r, cs))
+            .collect()
     } else {
         match style {
             Style::Dense => dense(r, cs),

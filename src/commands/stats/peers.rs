@@ -169,7 +169,7 @@ fn read_one(
     offline: bool,
 ) -> PeerRead {
     let fetched = if offline {
-        Fetch::Failed("--offline".to_string())
+        Fetch::Failed("--offline skipped SSH".to_string())
     } else {
         src.fetch(peer)
     };
