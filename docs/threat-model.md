@@ -275,6 +275,27 @@ running.
 - Residual risk: a CLI argument shows in `ps` and in the shell history.
   Agents should prefer the MCP `job` input.
 
+### R11. Stats events that a peer reads
+
+- `kifune stats` runs `ssh <peer> kifune stats --export` for each name in
+  `peers`. The export prints the local event log: repo names, sandbox ids,
+  costs, times and machine load. A peer is one of the user's own machines
+  on the tailnet, and SSH carries the lines.
+- The export drops the reason of each `explicit` line, so the text of a
+  user request never leaves the machine.
+- SSH runs with `BatchMode=yes`, so it never asks for a password, and with
+  a 10 s limit. kifune checks each peer name against
+  `[A-Za-z0-9_][A-Za-z0-9_.-]*`, so a name cannot pass an SSH option.
+- kifune parses the peer output as event lines and skips any other line.
+  It never runs or prints the raw output.
+- The cache `peers/<host>.jsonl` sits in the data dir with the same
+  access as `events.jsonl`. `kifune uninstall` deletes it.
+- Each explicit-owner repo shows as `private work` in `--json` and, unless
+  `--show-private` is set, in the terminal. A stats card that reads
+  `--json` cannot name such a repo.
+- Residual risk: a peer note quotes the first SSH error line, up to 60
+  characters, and `--json` prints it. A card should not publish `note`.
+
 ## Out of scope
 
 - A compromised local machine. An attacker with the user's local account can

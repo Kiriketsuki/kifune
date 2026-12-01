@@ -84,9 +84,10 @@ impl PeerSource for Ssh {
             .stderr(Stdio::piped());
         hide_window(&mut cmd);
         match run_captured_tree(cmd, self.timeout) {
-            Ok(Some(out)) => classify(peer, out.status.code(), out.stdout, &out.stderr),
+            Ok(Some(out)) => classify(&short_host(peer), out.status.code(), out.stdout, &out.stderr),
             Ok(None) => Fetch::Failed(format!(
-                "{peer} did not answer in {} s",
+                "{} did not answer in {} s",
+                short_host(peer),
                 self.timeout.as_secs()
             )),
             Err(e) => Fetch::Failed(format!("cannot run ssh: {e}")),
@@ -104,7 +105,9 @@ pub fn classify(peer: &str, code: Option<i32>, stdout: String, stderr: &str) -> 
         Some(USAGE) if stderr.contains("export") => Fetch::Failed(format!(
             "{peer} runs a kifune with no stats --export. Run kifune self-update there"
         )),
-        Some(NOT_FOUND) => Fetch::Failed(format!("kifune is not on the SSH PATH of {peer}")),
+        Some(NOT_FOUND) => Fetch::Failed(format!(
+            "kifune is not on the SSH PATH of {peer}. Link it into /usr/local/bin there"
+        )),
         Some(SSH_FAILED) => Fetch::Failed(format!("ssh to {peer} failed: {short}")),
         Some(c) => Fetch::Failed(format!("{peer} exited {c}: {short}")),
         None => Fetch::Failed(format!("{peer} stopped on a signal")),

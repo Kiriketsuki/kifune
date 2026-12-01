@@ -122,7 +122,9 @@ pub fn run(o: &Options) -> Result<i32> {
         tz_offset_min: events::utc_offset_minutes(now),
     };
     let filter = filter(o, calendar::local_day(now, clock.tz_offset_min))?;
-    let cfg = config::load_no_write().ok();
+    // The peers and the explicit owners need no init, so the stats read
+    // the config without the init gate.
+    let cfg = config::resolve().ok().map(|r| r.config);
     let peer_list = cfg.as_ref().map_or(&[][..], |c| c.peers.as_slice());
     let reads = peers::gather(
         peer_list,

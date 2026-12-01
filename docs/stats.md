@@ -5,7 +5,10 @@ numbers about how this install uses kifune and boat. This file defines
 each stat. It also lists the events that each stat needs, the empty state,
 and the stats that were cut.
 
-The stats are pure functions in `src/stats`. The golden tests in
+The stats are pure functions in `src/stats`. `tests/stats_sections.rs`
+checks the worth-it, money and health sections on a small two-machine
+log, with the hand count of each value in the comment on its `log`. The
+golden tests in
 `tests/stats_golden.rs` check each stat on the fixture in
 `tests/fixtures/stats`. Its README gives each expected value with the
 hand count.
@@ -347,6 +350,9 @@ ssh -o BatchMode=yes -o ConnectTimeout=5 kiwork kifune stats --export
   says to run `kifune self-update` there. Exit 127 says kifune is not on
   the SSH `PATH` of the peer. Exit 255 quotes the first SSH error line.
 - `--offline` makes no SSH call and uses the caches.
+- The peers and the explicit owners come from the config without the
+  `init` gate, so `KIFUNE_PEERS=kiwork kifune stats` works before
+  `kifune init` too.
 - The local log claims its install ids first. A peer line from an install
   id that this machine or an earlier peer owns is dropped, so a peer that
   points back at this machine counts nothing twice.
