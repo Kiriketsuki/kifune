@@ -42,6 +42,9 @@ pub enum Error {
         detail: String,
     },
     Mcp(String),
+    /// A local tool did not answer in time. The message is complete and
+    /// names the cause, so `Display` adds no prefix.
+    Timeout(String),
     NotImplemented(&'static str),
 }
 
@@ -74,6 +77,7 @@ impl fmt::Display for Error {
             Error::T3(m) => write!(f, "t3 error: {m}"),
             Error::Step { step, detail } => write!(f, "step {step} failed: {detail}"),
             Error::Mcp(m) => write!(f, "mcp error: {m}"),
+            Error::Timeout(m) => write!(f, "{m}"),
             Error::NotImplemented(what) => write!(f, "not implemented: {what}"),
         }
     }

@@ -28,7 +28,7 @@ pub fn run(repo: &str, git_ref: Option<&str>, explicit: Option<&str>) -> Result<
     let deps = bootstrap::Deps {
         boat: &boat,
         t3: &t3,
-        gh: &GhCli,
+        gh: &GhCli::default(),
         store: &store,
     };
     let outcome = bootstrap::up(&deps, &cfg, &parsed, git_ref, explicit)?;

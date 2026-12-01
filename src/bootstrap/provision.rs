@@ -272,6 +272,7 @@ impl Run<'_> {
                 other => other.to_string(),
             };
             let why = probe.unwrap_or_default();
+            let inner = inner.trim_end_matches('.');
             let detail = format!("{inner}. The repo needs a token: the public probe gave {why}");
             fail("gh-token", &detail, &self.secrets)
         })?;

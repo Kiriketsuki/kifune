@@ -2,22 +2,19 @@
 //! MCP clients and terminal.
 
 use std::io::{BufRead, IsTerminal, Write};
-use std::path::Path;
-use std::time::Duration;
+use std::process::{Command, Stdio};
 
 use super::{Deps, GhLogin, Options, Prompter, T3Found, run_with};
 use crate::boat::{BoatApi, HttpBoat};
 use crate::boatcli::{self, BoatCli, ProcessBoatCli};
-use crate::clients::{self, McpClient, run_tool};
+use crate::clients::{self, McpClient};
 use crate::commands::reap::KIFUNE_LABEL;
 use crate::config;
 use crate::error::{Error, Result, redact};
+use crate::github::GH_TIMEOUT;
 use crate::install;
 use crate::secrets::ENV_KIFUNE_BOAT_API_KEY;
-use crate::t3::ProcessT3;
-
-/// `gh api user` makes one API call.
-const GH_TIMEOUT: Duration = Duration::from_secs(30);
+use crate::t3::{ProcessT3, hide_window, run_captured_tree};
 
 /// Runs `init` with the live dependencies and returns the exit code.
 pub fn run(opts: &Options) -> Result<i32> {
@@ -127,8 +124,15 @@ struct GhCliLogin;
 
 impl GhLogin for GhCliLogin {
     fn login(&self) -> Option<String> {
-        let args = ["api", "user", "--jq", ".login"];
-        let out = run_tool(Path::new("gh"), &args, GH_TIMEOUT, "gh api user").ok()?;
+        // `gh api user` reads the token from the keyring, so it gets the gh
+        // limit and the tree kill. A timeout counts as no login (#21).
+        let mut cmd = Command::new("gh");
+        cmd.args(["api", "user", "--jq", ".login"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        hide_window(&mut cmd);
+        let out = run_captured_tree(cmd, GH_TIMEOUT).ok()??;
         let login = out.stdout.trim();
         (out.status.success() && !login.is_empty()).then(|| login.to_string())
     }

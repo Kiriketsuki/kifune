@@ -6,6 +6,13 @@ All notable changes to kifune are listed here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- `doctor`, `up` and `init` no longer hang when `gh` waits on a locked
+  keyring. Each local `gh` call stops after 10 s, and kifune kills its
+  process tree. `doctor` shows the token lines as WARN and prints every
+  line. `up` fails at the `gh-token` step and rolls back (#21).
+
 ## [0.2.0] - 2026-12-01
 
 ### Added
