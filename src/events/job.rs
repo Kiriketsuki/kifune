@@ -151,13 +151,7 @@ pub fn clean(raw: &str) -> Option<String> {
         .chars()
         .map(|c| if c.is_control() { ' ' } else { c })
         .collect();
-    let words = split_words(&flat);
-    let mut out: Vec<String> = Vec::with_capacity(words.len());
-    for (i, word) in words.iter().enumerate() {
-        let prev = i.checked_sub(1).map(|p| words[p].as_str());
-        out.push(mask_word(word, prev));
-    }
-    let masked = redact(&out.join(" "));
+    let masked = redact(&mask_words(&flat));
     let cut: String = masked.chars().take(MAX_JOB_CHARS).collect();
     let cut = cut.trim_end().to_string();
     (!cut.is_empty()).then_some(cut)
@@ -201,10 +195,32 @@ fn split_words(s: &str) -> Vec<String> {
     words
 }
 
-/// Masks one word. `prev` is the word before it.
+/// Splits `text` into words, masks each word, and joins them with one
+/// space.
+fn mask_words(text: &str) -> String {
+    let words = split_words(text);
+    let mut out: Vec<String> = Vec::with_capacity(words.len());
+    for (i, word) in words.iter().enumerate() {
+        let prev = i.checked_sub(1).map(|p| words[p].as_str());
+        out.push(mask_word(word, prev));
+    }
+    out.join(" ")
+}
+
+/// Masks one word. `prev` is the word before it. A quoted word that holds
+/// whitespace, such as the script of `bash -c "..."`, gets the same word
+/// pass on its inside.
 fn mask_word(word: &str, prev: Option<&str>) -> String {
     if prev.is_some_and(takes_secret) {
         return MASK.to_string();
+    }
+    if let Some((q, inner)) = quoted_inside(word)
+        && inner.contains(char::is_whitespace)
+    {
+        return format!("{q}{}{q}", mask_words(inner));
+    }
+    if let Some(flag) = attached_secret_flag(word) {
+        return format!("{flag}{MASK}");
     }
     if let Some((key, _)) = word.split_once('=')
         && !key.is_empty()
@@ -218,6 +234,23 @@ fn mask_word(word: &str, prev: Option<&str>) -> String {
         return MASK.to_string();
     }
     word.to_string()
+}
+
+/// Returns the quote and the inside of a word that one pair of quotes
+/// wraps.
+fn quoted_inside(word: &str) -> Option<(char, &str)> {
+    let q = word.chars().next().filter(|c| matches!(c, '"' | '\''))?;
+    let inner = word.strip_prefix(q)?.strip_suffix(q)?;
+    Some((q, inner))
+}
+
+/// Returns the flag of a short secret flag with its value attached, such
+/// as `-uuser:pw`. `-p` stays out, because cargo uses `-p<crate>`.
+fn attached_secret_flag(word: &str) -> Option<&'static str> {
+    SECRET_SHORT_FLAGS
+        .iter()
+        .copied()
+        .find(|f| word.len() > f.len() && word.starts_with(f))
 }
 
 /// True when the word after `prev` holds a secret: the value of a secret
@@ -245,13 +278,14 @@ fn mask_url_user(word: &str) -> Option<String> {
 }
 
 /// True for a long word of token characters with both letters and digits,
-/// such as a hex or base64 token. A path holds `/` and stays readable.
+/// such as a hex or base64 token or a JWT. A path holds `/` and stays
+/// readable.
 fn is_opaque(word: &str) -> bool {
     let bare = word.trim_matches(|c| c == '"' || c == '\'');
     bare.chars().count() >= MIN_OPAQUE_LEN
         && bare
             .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '+' | '='))
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '+' | '=' | '.'))
         && bare.chars().any(|c| c.is_ascii_digit())
         && bare.chars().any(|c| c.is_ascii_alphabetic())
 }
@@ -328,6 +362,28 @@ mod tests {
             "curl -H *** https://x"
         );
         assert_eq!(c("echo Bearer abc"), "echo Bearer ***");
+    }
+
+    #[test]
+    fn secrets_inside_a_quoted_script_are_masked() {
+        assert_eq!(
+            c("bash -c \"tool --token abc123 && cargo test\""),
+            "bash -c \"tool --token *** && cargo test\""
+        );
+        assert_eq!(
+            c("sh -c 'curl -H \"Authorization: Bearer abc\" https://x'"),
+            "sh -c 'curl -H *** https://x'"
+        );
+        assert_eq!(c("sh -c 'FOO=bar make'"), "sh -c 'FOO=*** make'");
+    }
+
+    #[test]
+    fn attached_and_jwt_values_are_masked() {
+        assert_eq!(c("curl -uuser:pw https://x"), "curl -u*** https://x");
+        assert_eq!(c("curl -HX-Key:abc https://x"), "curl -H*** https://x");
+        assert_eq!(c("cargo test -pkifune"), "cargo test -pkifune");
+        let jwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0In0.c2lnbmF0dXJlMTIz";
+        assert_eq!(c(&format!("call {jwt}")), "call ***");
     }
 
     #[test]
