@@ -122,7 +122,9 @@ fn an_older_kifune_gives_a_note_not_a_failure() {
     let f = peers::classify("kiwork", Some(127), String::new(), "kifune: not found");
     assert_eq!(
         f,
-        Fetch::Failed("kifune is not on the SSH PATH of kiwork. Link it into /usr/local/bin there".into())
+        Fetch::Failed(
+            "kifune is not on the SSH PATH of kiwork. Link it into /usr/local/bin there".into()
+        )
     );
     let f = peers::classify(
         "kiwork",

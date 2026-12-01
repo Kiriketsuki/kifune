@@ -84,7 +84,12 @@ impl PeerSource for Ssh {
             .stderr(Stdio::piped());
         hide_window(&mut cmd);
         match run_captured_tree(cmd, self.timeout) {
-            Ok(Some(out)) => classify(&short_host(peer), out.status.code(), out.stdout, &out.stderr),
+            Ok(Some(out)) => classify(
+                &short_host(peer),
+                out.status.code(),
+                out.stdout,
+                &out.stderr,
+            ),
             Ok(None) => Fetch::Failed(format!(
                 "{} did not answer in {} s",
                 short_host(peer),
