@@ -146,7 +146,7 @@ pub struct LogRead {
 
 /// Reads the rotated log, then the current log, from the data dir `dir`.
 ///
-/// It takes no lock, so `kifune stats` never writes to the data dir. A
+/// It takes no lock, so a stats read never writes to a log file. A
 /// rotation between the two reads would move the current file to `.1`
 /// after `.1` was read, and its events would be lost from this read. The
 /// rotation always changes the size or the time of `.1`, so `read_dir`

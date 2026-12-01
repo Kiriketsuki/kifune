@@ -110,11 +110,44 @@ pub fn clip(text: &str, max: usize, cs: Charset) -> String {
     text.chars().take(max.saturating_sub(1)).collect::<String>() + mark
 }
 
+/// A section heading that fills the report width with a rule.
+pub fn heading(title: &str, cs: Charset) -> String {
+    let rule = match cs {
+        Charset::Unicode => "─",
+        Charset::Ascii => "-",
+    };
+    let lead = rule.repeat(2);
+    let tail = rule.repeat(super::render::WIDTH.saturating_sub(title.chars().count() + 4));
+    format!("{lead} {title} {tail}")
+}
+
 /// Formats a UTC offset as `UTC+08:00`.
 pub fn offset(min: i32) -> String {
     let sign = if min < 0 { '-' } else { '+' };
     let a = min.unsigned_abs();
     format!("UTC{sign}{:02}:{:02}", a / 60, a % 60)
+}
+
+/// Picks the charset from the environment. `TERM=dumb` and a Unix locale
+/// without UTF-8 give ASCII. Windows 10 and later consoles draw the block
+/// characters, and Rust writes to them as UTF-16, so Windows gets Unicode.
+pub fn charset(env: &dyn Fn(&str) -> Option<String>, windows: bool) -> Charset {
+    if env("TERM").as_deref() == Some("dumb") {
+        return Charset::Ascii;
+    }
+    if windows {
+        return Charset::Unicode;
+    }
+    let locale = ["LC_ALL", "LC_CTYPE", "LANG"]
+        .iter()
+        .find_map(|k| env(k).filter(|v| !v.is_empty()))
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    if locale.contains("utf-8") || locale.contains("utf8") {
+        Charset::Unicode
+    } else {
+        Charset::Ascii
+    }
 }
 
 #[cfg(test)]

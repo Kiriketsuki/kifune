@@ -47,7 +47,7 @@ pub struct RunOutput {
 /// threads drain both pipes while it waits, so a large output cannot block
 /// the child.
 pub fn run_captured(cmd: Command, timeout: Duration) -> std::io::Result<Option<RunOutput>> {
-    run(cmd, timeout, false)
+    run(cmd, timeout, false, None).map(|o| o.map(|(out, _)| out))
 }
 
 /// Runs `cmd` like `run_captured`, but a timeout kills the whole process
@@ -60,17 +60,31 @@ pub fn run_captured_tree(
     timeout: Duration,
 ) -> std::io::Result<Option<RunOutput>> {
     tree::own_group(&mut cmd);
-    run(cmd, timeout, true)
+    run(cmd, timeout, true, None).map(|o| o.map(|(out, _)| out))
+}
+
+/// Runs `cmd` like `run_captured_tree`, but keeps at most `cap` bytes of
+/// stdout. The reader stops at the cap and closes the pipe, so a child
+/// that keeps writing gets a broken pipe and stops. The flag is true when
+/// stdout held more than the cap. Stderr has the same cap.
+pub fn run_captured_tree_capped(
+    mut cmd: Command,
+    timeout: Duration,
+    cap: usize,
+) -> std::io::Result<Option<(RunOutput, bool)>> {
+    tree::own_group(&mut cmd);
+    run(cmd, timeout, true, Some(cap))
 }
 
 fn run(
     mut cmd: Command,
     timeout: Duration,
     whole_tree: bool,
-) -> std::io::Result<Option<RunOutput>> {
+    cap: Option<usize>,
+) -> std::io::Result<Option<(RunOutput, bool)>> {
     let mut child = cmd.spawn()?;
-    let stdout = drain(child.stdout.take());
-    let stderr = drain(child.stderr.take());
+    let stdout = drain(child.stdout.take(), cap);
+    let stderr = drain(child.stderr.take(), cap);
     let Some(status) = wait_until(&mut child, timeout)? else {
         // The tree kill runs before `wait`, so the child id still names
         // the same process.
@@ -81,21 +95,50 @@ fn run(
         let _ = child.wait();
         return Ok(None);
     };
-    Ok(Some(RunOutput {
-        status,
-        stdout: stdout.recv_timeout(PIPE_GRACE).unwrap_or_default(),
-        stderr: stderr.recv_timeout(PIPE_GRACE).unwrap_or_default(),
-    }))
+    let (out, over) = stdout.recv_timeout(PIPE_GRACE).unwrap_or_default();
+    let (err, _) = stderr.recv_timeout(PIPE_GRACE).unwrap_or_default();
+    Ok(Some((
+        RunOutput {
+            status,
+            stdout: out,
+            stderr: err,
+        },
+        over,
+    )))
 }
 
-fn drain<R: Read + Send + 'static>(pipe: Option<R>) -> mpsc::Receiver<String> {
+/// Reads at most `cap` bytes, and one more to learn whether the source
+/// holds more. The flag is true when it does. The caller then drops the
+/// pipe, so a child that keeps writing gets a broken pipe and stops.
+pub fn read_capped<R: Read>(r: R, cap: usize) -> (Vec<u8>, bool) {
+    let limit = u64::try_from(cap).unwrap_or(u64::MAX).saturating_add(1);
+    let mut buf = Vec::new();
+    let _ = r.take(limit).read_to_end(&mut buf);
+    let over = buf.len() > cap;
+    buf.truncate(cap);
+    (buf, over)
+}
+
+/// Reads a pipe to its end on a thread. With a cap, it keeps the first
+/// `cap` bytes and stops there. The flag is true when the pipe held more.
+fn drain<R: Read + Send + 'static>(
+    pipe: Option<R>,
+    cap: Option<usize>,
+) -> mpsc::Receiver<(String, bool)> {
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || {
         let mut buf = Vec::new();
-        if let Some(mut p) = pipe {
-            let _ = p.read_to_end(&mut buf);
+        let mut over = false;
+        if let Some(p) = pipe {
+            match cap {
+                None => {
+                    let mut p = p;
+                    let _ = p.read_to_end(&mut buf);
+                }
+                Some(cap) => (buf, over) = read_capped(p, cap),
+            }
         }
-        let _ = tx.send(String::from_utf8_lossy(&buf).into_owned());
+        let _ = tx.send((String::from_utf8_lossy(&buf).into_owned(), over));
     });
     rx
 }
@@ -169,4 +212,19 @@ mod tree {
 
     #[cfg(not(any(unix, windows)))]
     pub fn kill(_child: &Child) {}
+}
+
+#[cfg(test)]
+mod tests {
+    use super::read_capped;
+
+    #[test]
+    fn a_capped_read_stops_at_the_cap() {
+        let (buf, over) = read_capped(std::io::repeat(b'x'), 10);
+        assert_eq!((buf.len(), over), (10, true), "an endless source stops");
+        let (buf, over) = read_capped(&b"abc"[..], 3);
+        assert_eq!((buf.as_slice(), over), (&b"abc"[..], false));
+        let (buf, over) = read_capped(&b"abcd"[..], 3);
+        assert_eq!((buf.as_slice(), over), (&b"abc"[..], true));
+    }
 }

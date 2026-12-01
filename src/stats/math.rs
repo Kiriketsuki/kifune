@@ -75,6 +75,11 @@ pub fn histogram(values_ms: &[u64], edges: &[u64]) -> Vec<Bucket> {
         .collect()
 }
 
+/// Sums with saturation, so a hostile peer value cannot overflow a total.
+pub fn sat_sum(values: impl IntoIterator<Item = u64>) -> u64 {
+    values.into_iter().fold(0, u64::saturating_add)
+}
+
 /// Divides and rounds to the nearest whole number. A zero divisor gives
 /// `None`.
 pub fn div_round(num: u64, den: u64) -> Option<u64> {

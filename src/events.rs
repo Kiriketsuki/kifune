@@ -9,8 +9,9 @@
 //! reader skips a torn last line, an unknown version and an unknown kind,
 //! so an old kifune can read a log that a newer one wrote.
 //!
-//! The log stays on this machine. kifune sends nothing from it over the
-//! network.
+//! kifune sends nothing from the log to boat or to any service. The one
+//! copy that leaves the machine is `kifune stats --export`, which a peer
+//! in `peers` reads over SSH. The export drops each explicit reason.
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;

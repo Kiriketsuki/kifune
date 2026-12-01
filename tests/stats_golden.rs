@@ -120,13 +120,14 @@ fn filters_narrow_the_report() {
     let since = Filter {
         since: calendar::parse_date("2026-11-12"),
         repo: Some("octo-org/tool-repo".into()),
+        ..Filter::default()
     };
     let r = report(&since);
     assert!(r.totals.runs > 0 && r.totals.runs < 68);
     assert!(r.cost_by_repo.keys().all(|k| k == "octo-org/tool-repo"));
     let none = Filter {
         since: calendar::parse_date("2027-01-01"),
-        repo: None,
+        ..Filter::default()
     };
     let empty = report(&none);
     assert!(empty.is_empty());
@@ -216,8 +217,8 @@ fn explicit_lines_count_in_json_only() {
     assert_eq!(all.totals.explicit_runs, 2);
     assert_eq!(all.totals.runs, 68, "an explicit line is not a run");
     let one = Filter {
-        since: None,
         repo: Some("example-org/sample-repo".into()),
+        ..Filter::default()
     };
     assert_eq!(stats::compute(&log, &one, clock).totals.explicit_runs, 1);
     for style in [Style::Sectioned, Style::Dense] {

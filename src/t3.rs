@@ -19,7 +19,9 @@ pub use parse::{
     CmdLaunch, parse_env_list, parse_link_output, parse_t3_cmd, parse_version, pick_linked,
     resolve_link, settings_enabled, urls_match,
 };
-pub use run::{RunOutput, hide_window, run_captured, run_captured_tree, scrub};
+pub use run::{
+    RunOutput, hide_window, run_captured, run_captured_tree, run_captured_tree_capped, scrub,
+};
 
 /// A link waits for the remote server to answer the pairing, so it gets more time.
 const LINK_TIMEOUT: Duration = Duration::from_secs(90);

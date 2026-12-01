@@ -4,6 +4,7 @@
   "tz_offset_min": 480,
   "since": null,
   "repo": null,
+  "machine": null,
   "log_rotated": false,
   "log_since": "2026-11-02",
   "totals": {
@@ -334,5 +335,126 @@
     "octo-org/tool-repo": 124249,
     "octo-user/other-repo": 166982,
     "octo-user/sample-repo": 175765
-  }
+  },
+  "worth_it": {
+    "machines": [
+      {
+        "machine": "unknown",
+        "jobs": 58,
+        "job_secs": 21960,
+        "linked_runs": 64,
+        "load_1m_p50_x100": null,
+        "governor": [],
+        "left_full_governor": 0,
+        "cost_per_laptop_hour_micros": 67908
+      }
+    ],
+    "job_secs": 21960,
+    "cost_per_laptop_hour_micros": 67908
+  },
+  "money": {
+    "by_repo": [
+      {
+        "name": "octo-user/sample-repo",
+        "cost_micros": 175765,
+        "sandboxes": 26
+      },
+      {
+        "name": "octo-user/other-repo",
+        "cost_micros": 166982,
+        "sandboxes": 23
+      },
+      {
+        "name": "octo-org/tool-repo",
+        "cost_micros": 124249,
+        "sandboxes": 21
+      }
+    ],
+    "by_machine": [
+      {
+        "name": "unknown",
+        "cost_micros": 466996,
+        "sandboxes": 70
+      }
+    ],
+    "by_job_kind": [
+      {
+        "name": "unset",
+        "cost_micros": 466996,
+        "sandboxes": 70
+      }
+    ],
+    "weekly": [
+      {
+        "week": "2026-11-02",
+        "cost_micros": 234008,
+        "sandboxes": 34
+      },
+      {
+        "week": "2026-11-09",
+        "cost_micros": 205122,
+        "sandboxes": 32
+      },
+      {
+        "week": "2026-11-16",
+        "cost_micros": 27866,
+        "sandboxes": 4
+      }
+    ],
+    "idle_cost_micros": 180547,
+    "idle_secs": 18792
+  },
+  "health": {
+    "steps": [
+      {
+        "step": "create",
+        "runs": 68,
+        "failed": 0,
+        "p50_ms": 18800
+      },
+      {
+        "step": "link",
+        "runs": 68,
+        "failed": 0,
+        "p50_ms": 18800
+      },
+      {
+        "step": "clone",
+        "runs": 2,
+        "failed": 2,
+        "p50_ms": null
+      },
+      {
+        "step": "serve",
+        "runs": 2,
+        "failed": 2,
+        "p50_ms": null
+      }
+    ],
+    "link_weekly": [
+      {
+        "week": "2026-11-02",
+        "linked": 32,
+        "p50_ms": 37500
+      },
+      {
+        "week": "2026-11-09",
+        "linked": 28,
+        "p50_ms": 40000
+      },
+      {
+        "week": "2026-11-16",
+        "linked": 4,
+        "p50_ms": 35000
+      }
+    ],
+    "outcomes": {
+      "pass": 0,
+      "fail": 0,
+      "cancel": 0,
+      "unset": 70
+    }
+  },
+  "private_folded": false,
+  "peers": []
 }

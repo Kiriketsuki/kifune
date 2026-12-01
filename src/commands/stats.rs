@@ -4,7 +4,9 @@
 //! CLI and no network, so they work offline and before `init`. The `Plan`
 //! section makes two short boat calls, `GET /limits` and `GET /me`, with
 //! the stored key. `--offline`, or no config or key, skips them. A failed
-//! call gives one `plan: unavailable` line and keeps the rest.
+//! call gives one `plan: unavailable` line and keeps the rest. Each peer in
+//! `peers` adds its events through `kifune stats --export` over SSH. See
+//! `peers`.
 
 use crate::boat::{BoatApi, HttpBoat};
 use crate::config;
@@ -18,6 +20,13 @@ use crate::stats::plan::{self, PlanSection};
 use crate::stats::render::{self, Charset, Style};
 use crate::stats::{self, Clock, Filter};
 
+pub mod import;
+pub mod merge;
+pub mod peers;
+pub mod settings;
+
+pub use merge::{export, merge};
+
 /// The parsed `kifune stats` flags.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Options {
@@ -26,8 +35,14 @@ pub struct Options {
     pub repo: Option<String>,
     pub style: Style,
     pub ascii: bool,
-    /// Skips the boat calls of the `Plan` section.
+    /// Skips the boat calls of the `Plan` section and the peer reads.
     pub offline: bool,
+    /// Keeps the events of one machine, by the name that the report shows.
+    pub machine: Option<String>,
+    /// Shows each explicit-owner repo by name in the text report.
+    pub show_private: bool,
+    /// Prints this machine's events as JSON lines, for a peer to read.
+    pub export: bool,
 }
 
 impl Default for Options {
@@ -39,27 +54,48 @@ impl Default for Options {
             style: Style::Sectioned,
             ascii: false,
             offline: false,
+            machine: None,
+            show_private: false,
+            export: false,
         }
     }
 }
 
-/// Builds the filter. A bad date or repo is a usage error.
-pub fn filter(o: &Options) -> Result<Filter> {
-    let since = o
-        .since
-        .as_deref()
-        .map(|d| {
-            calendar::parse_date(d).ok_or_else(|| {
-                Error::Usage(format!("--since wants a date as YYYY-MM-DD, not {d:?}"))
-            })
-        })
-        .transpose()?;
+/// Builds the filter. `today` is the local day number that `7d` and `30d`
+/// count back from. A bad date, repo or machine is a usage error.
+pub fn filter(o: &Options, today: i64) -> Result<Filter> {
+    let since = match o.since.as_deref() {
+        None => None,
+        Some(d) => calendar::parse_since(d, today).ok_or_else(|| {
+            Error::Usage(format!(
+                "--since wants 7d, 30d, all or a date as YYYY-MM-DD, not {d:?}"
+            ))
+        })?,
+    };
     let repo = o
         .repo
         .as_deref()
         .map(|r| guard::parse(r).map(|p| p.slug()))
         .transpose()?;
-    Ok(Filter { since, repo })
+    let machine = o
+        .machine
+        .as_deref()
+        .map(|m| {
+            let name = m.trim().to_ascii_lowercase();
+            if config::is_valid_peer(&name) {
+                Ok(name)
+            } else {
+                Err(Error::Usage(format!(
+                    "--machine wants a host name, not {m:?}"
+                )))
+            }
+        })
+        .transpose()?;
+    Ok(Filter {
+        since,
+        repo,
+        machine,
+    })
 }
 
 /// Parses a `--style` value.
@@ -75,19 +111,43 @@ pub fn parse_style(text: &str) -> Result<Style> {
 
 /// Returns the process exit code on success.
 pub fn run(o: &Options) -> Result<i32> {
-    let filter = filter(o)?;
     let dir = config::data_dir()?;
     let read = events::read_dir(&dir)?;
+    // The peers and the private owners need no init. A config that does
+    // not load folds more repos, never fewer.
+    let sc = settings::load();
+    if let Some(note) = &sc.note {
+        eprintln!("kifune stats: {note}");
+    }
+    if o.export {
+        print!("{}", export(&read.events, &sc)?);
+        return Ok(0);
+    }
     let log = read.events;
     let now = reaper::now_secs();
     let clock = Clock {
         now,
         tz_offset_min: events::utc_offset_minutes(now),
     };
+    let filter = filter(o, calendar::local_day(now, clock.tz_offset_min))?;
+    let host = peers::local_host();
+    let reads = peers::gather(
+        &sc.peers,
+        &peers::Ssh::default(),
+        &dir.join(peers::CACHE_DIR),
+        std::time::SystemTime::now(),
+        o.offline,
+        &host,
+    );
+    let fold = o.json || !o.show_private;
+    let (all, ctx, statuses) = merge(&log, reads, &sc, &host, fold);
     let report = stats::Report {
         log_rotated: read.rotated,
+        peers: statuses,
+        // The plan counts what this machine deleted, so it reads the local
+        // log only.
         plan: Some(plan_section(o, &log, clock)),
-        ..stats::compute(&log, &filter, clock)
+        ..stats::compute_with(&all, &filter, clock, &ctx)
     };
     if o.json {
         println!("{}", serde_json::to_string_pretty(&report)?);

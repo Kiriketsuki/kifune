@@ -34,3 +34,21 @@ kifune stats: all time (UTC+08:00)
 -- Teardown --------------------------------------------------------------------
   user          3  100% ##############################
   median idle before a reap  -
+-- Worth it --------------------------------------------------------------------
+  unknown             0 jobs  ~0s      moved  -
+                   load p50 -  no governor data
+  all machines ~0s of job time moved, - (estimate)
+-- Money -----------------------------------------------------------------------
+  by repo
+    octo-user/sample-repo            $0.0000    3 boxes
+  by machine
+    unknown                          $0.0000    3 boxes
+  by job kind
+    unset                            $0.0000    3 boxes
+  by week
+    week of 2026-11-16    $0.0000    1 boxes
+    week of 2026-11-23    $0.0000    0 boxes
+    week of 2026-11-30    $0.0000    2 boxes
+  idle  $0.0000 of $0.0000 (0%) in 0s after the last activity (estimate)
+-- Health ----------------------------------------------------------------------
+  - (no runs)

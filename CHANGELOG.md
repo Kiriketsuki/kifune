@@ -22,6 +22,29 @@ All notable changes to kifune are listed here. The format follows
   `kifune down --outcome`, and the `job` and `outcome` tool inputs set them.
   kifune never stores the job text. The label is a program and a
   subcommand from a fixed list, or `other` (#28).
+- `kifune stats` shows three new sections. `Worth it` gives the job time
+  that left each machine, the load and governor slots when each job left,
+  and the cost per laptop-hour saved. `Money` gives the cost by repo,
+  machine, job kind and week, and the idle cost. `Health` gives the
+  failure rate and the p50 of each `up` step, the link time by week, and
+  the pass, fail and cancel counts. `--json` gives `worth_it`, `money`,
+  `health`, `private_folded` and `peers` (#29).
+- `--since` takes `7d`, `30d` and `all` as well as a date. `--machine
+  <host>` keeps one machine (#29).
+- The `peers` config key names other machines, such as `["kiwork"]`.
+  `kifune stats` reads each one over SSH with `kifune stats --export`,
+  caches the result in the data dir, and marks a peer that is off as
+  stale with the age of its cache. A peer with an older kifune gives one
+  note line. `--export` prints the private owners and the local events as
+  JSON lines with each explicit reason dropped. kifune caps a peer read
+  at 64 MiB, strips control characters from peer text, and prints only
+  note codes in `--json` (#29).
+- Each `explicit_owners` repo shows as `private work` in every per-repo
+  line, the records and the JSON. `--show-private` names it in the
+  terminal. `--json` always folds it, so the existing `cost_by_repo`,
+  `habits.top_repos` and `records.*.repo` fields no longer name it. A
+  config that does not load folds every repo outside `allowed_owners`
+  (#29).
 
 ### Fixed
 

@@ -80,6 +80,8 @@ pub struct Config {
     /// puts it on each sandbox as a label, and the reaper, `list` and
     /// `down all` act only on sandboxes with this id. See `crate::install`.
     pub install_id: String,
+    /// SSH host names of other machines whose kifune events `stats` adds.
+    pub peers: Vec<String>,
 }
 
 /// One `explicit_owners` entry: a repo owner and the GitHub account whose
@@ -106,6 +108,7 @@ impl Default for Config {
             base_snapshot: None,
             api_base: "https://boat.dev/api/v1".to_string(),
             install_id: String::new(),
+            peers: Vec::new(),
         }
     }
 }
@@ -127,6 +130,12 @@ pub fn validate(c: &Config) -> Result<()> {
     check_one_of("t3_access", &c.t3_access, &T3_ACCESS_MODES)?;
     check_owners(&c.allowed_owners)?;
     check_explicit_owners(&c.explicit_owners, &c.allowed_owners)?;
+    if let Some(bad) = c.peers.iter().find(|p| !is_valid_peer(p)) {
+        return Err(field_error(
+            "peers",
+            &format!("{bad:?} must match [A-Za-z0-9_][A-Za-z0-9_.-]*"),
+        ));
+    }
     if !c.github_user.is_empty() && !guard::is_valid_name(&c.github_user) {
         return Err(field_error(
             "github_user",
@@ -166,6 +175,21 @@ pub fn set_flags(items: Vec<String>) {
 fn flag_items() -> &'static OnceLock<Vec<String>> {
     static FLAGS: OnceLock<Vec<String>> = OnceLock::new();
     &FLAGS
+}
+
+/// The key names that the `--config-set` flags of this process set.
+pub fn config_set_keys() -> Vec<String> {
+    set_keys(flag_items().get().map_or(&[][..], Vec::as_slice))
+}
+
+/// The key names of `--config-set key=value` items. An item with no `=`
+/// sets no key.
+pub fn set_keys(items: &[String]) -> Vec<String> {
+    items
+        .iter()
+        .filter_map(|i| i.split_once('='))
+        .map(|(k, _)| k.trim().to_string())
+        .collect()
 }
 
 /// Marks this process as a plan-only run. `dirs` then reports the legacy
@@ -502,6 +526,18 @@ fn check_one_of(field: &str, value: &str, allowed: &[&str]) -> Result<()> {
         field,
         &format!("{value:?} is not one of {}", allowed.join(", ")),
     ))
+}
+
+/// True for an SSH host name or alias: letters, digits, `_`, `.` and
+/// `-`, at most 253 characters, and no `-` or `.` first, so SSH never reads
+/// it as an option.
+pub fn is_valid_peer(name: &str) -> bool {
+    let mut chars = name.chars();
+    chars
+        .next()
+        .is_some_and(|c| c.is_ascii_alphanumeric() || c == '_')
+        && name.len() <= 253
+        && chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-'))
 }
 
 fn check_owners(owners: &[String]) -> Result<()> {

@@ -6,8 +6,10 @@ use std::collections::BTreeMap;
 
 use super::math::Bucket;
 use super::plan::PlanSection;
-use super::render_parts::{bar, clip, dur, dur_ms, offset, pct, shade, sparkline, usd};
+pub use super::render_parts::charset;
+use super::render_parts::{bar, clip, dur, dur_ms, heading, offset, pct, shade, sparkline, usd};
 use super::render_plan;
+use super::render_sections;
 use super::{Record, Report};
 use crate::events::DownReason;
 
@@ -32,33 +34,15 @@ pub enum Style {
     Sectioned,
 }
 
-/// Picks the charset from the environment. `TERM=dumb` and a Unix locale
-/// without UTF-8 give ASCII. Windows 10 and later consoles draw the block
-/// characters, and Rust writes to them as UTF-16, so Windows gets Unicode.
-pub fn charset(env: &dyn Fn(&str) -> Option<String>, windows: bool) -> Charset {
-    if env("TERM").as_deref() == Some("dumb") {
-        return Charset::Ascii;
-    }
-    if windows {
-        return Charset::Unicode;
-    }
-    let locale = ["LC_ALL", "LC_CTYPE", "LANG"]
-        .iter()
-        .find_map(|k| env(k).filter(|v| !v.is_empty()))
-        .unwrap_or_default()
-        .to_ascii_lowercase();
-    if locale.contains("utf-8") || locale.contains("utf8") {
-        Charset::Unicode
-    } else {
-        Charset::Ascii
-    }
-}
-
 /// Renders `r`. An empty report gives the one-line empty state, and then
 /// the plan, because the plan counts the use of every machine.
 pub fn render(r: &Report, style: Style, cs: Charset) -> String {
+    // A peer line still shows with no runs, so a stale peer is never
+    // hidden.
     let mut lines = if r.is_empty() {
-        vec![EMPTY.to_string()]
+        std::iter::once(EMPTY.to_string())
+            .chain(render_sections::dense_lines(r, cs))
+            .collect()
     } else {
         match style {
             Style::Dense => dense(r, cs),
@@ -100,10 +84,11 @@ fn scope(r: &Report) -> String {
         (None, true, Some(d)) => format!("since {d}, the oldest event kept"),
         _ => "all time".to_string(),
     };
-    let repo = r
-        .repo
-        .as_deref()
-        .map_or(String::new(), |x| format!(", {x}"));
+    let repo = [r.repo.as_deref(), r.machine.as_deref()]
+        .into_iter()
+        .flatten()
+        .map(|x| format!(", {x}"))
+        .collect::<String>();
     format!("kifune stats: {since}{repo} ({})", offset(r.tz_offset_min))
 }
 
@@ -325,17 +310,8 @@ fn dense(r: &Report, cs: Charset) -> Vec<String> {
     out.push(relief_line(r));
     out.push(unit_line(r));
     out.extend(repo_rows(r, cs).into_iter().take(3));
+    out.extend(render_sections::dense_lines(r, cs));
     out
-}
-
-fn heading(title: &str, cs: Charset) -> String {
-    let rule = match cs {
-        Charset::Unicode => "─",
-        Charset::Ascii => "-",
-    };
-    let lead = rule.repeat(2);
-    let tail = rule.repeat(WIDTH - title.chars().count() - 4);
-    format!("{lead} {title} {tail}")
 }
 
 fn histogram_rows(r: &Report, cs: Charset) -> Vec<String> {
@@ -401,5 +377,6 @@ fn sectioned(r: &Report, cs: Charset) -> Vec<String> {
     out.push(heading("Teardown", cs));
     out.extend(reason_rows(r, cs));
     out.push(format!("  {}", idle_line(r)));
+    out.extend(render_sections::lines(r, cs));
     out
 }

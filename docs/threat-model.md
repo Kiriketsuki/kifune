@@ -275,6 +275,34 @@ running.
 - Residual risk: a CLI argument shows in `ps` and in the shell history.
   Agents should prefer the MCP `job` input.
 
+### R11. Stats events that a peer reads
+
+- `kifune stats` runs `ssh <peer> kifune stats --export` for each name in
+  `peers`. The export prints the local event log: repo names, sandbox ids,
+  costs, times and machine load. A peer is one of the user's own machines
+  on the tailnet, and SSH carries the lines.
+- The export drops the reason of each `explicit` line, so the text of a
+  user request never leaves the machine.
+- SSH runs with `BatchMode=yes`, so it never asks for a password, and with
+  a 10 s limit. kifune checks each peer name against
+  `[A-Za-z0-9_][A-Za-z0-9_.-]*`, so a name cannot pass an SSH option.
+- kifune keeps at most 64 MiB of peer output. It parses the output as
+  event lines, skips any other line, strips control characters from every
+  peer string, and drops an event more than one day in the future. It
+  never runs or prints the raw output.
+- The export starts with the private owners of the peer, so a repo that
+  is private on the peer stays private here. A config that does not load
+  fails closed on both sides: every owner outside `allowed_owners` is
+  private.
+- The cache `peers/<peer>.jsonl` sits in the data dir with the same
+  access as `events.jsonl`. `kifune uninstall` deletes it.
+- Each explicit-owner repo shows as `private work` in `--json` and, unless
+  `--show-private` is set, in the terminal. A stats card that reads
+  `--json` cannot name such a repo.
+- `--json` prints only a fixed code for each peer note. The terminal
+  prints a fixed phrase for the code with the report name of the peer.
+  No note quotes the SSH error, which can name the full host.
+
 ## Out of scope
 
 - A compromised local machine. An attacker with the user's local account can

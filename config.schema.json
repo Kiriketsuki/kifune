@@ -99,6 +99,15 @@
       "type": "string",
       "pattern": "^([0-9a-f]{16})?$",
       "default": ""
+    },
+    "peers": {
+      "description": "SSH host names of other machines on the tailnet. kifune stats runs kifune stats --export on each one over SSH and adds its events.",
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.-]{0,252}$"
+      },
+      "default": []
     }
   }
 }
