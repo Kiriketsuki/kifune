@@ -12,6 +12,7 @@ pub mod github;
 pub mod guard;
 pub mod mcp;
 pub mod reaper;
+pub mod secrets;
 pub mod shell;
 pub mod state;
 pub mod t3;

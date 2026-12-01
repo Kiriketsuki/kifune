@@ -11,6 +11,15 @@ serde = { version = "=1.0.229", features = ["derive"] }
 serde_json = "=1.0.154"
 ureq = "=3.5.2"
 
+# OS credential stores for src/secrets.rs. Linux has none: see that module.
+[target.'cfg(windows)'.dependencies]
+keyring-core = "=1.1.0"
+windows-native-keyring-store = { version = "=1.1.0", default-features = false }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+keyring-core = "=1.1.0"
+apple-native-keyring-store = { version = "=1.0.3", features = ["keychain"] }
+
 [profile.release]
 opt-level = "z"
 lto = true
