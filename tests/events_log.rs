@@ -5,7 +5,7 @@ mod bootstrap_support;
 
 use bootstrap_support::*;
 use kifune::bootstrap::{self, DownReason, Why};
-use kifune::events::{self, Body, Down, Event, Up};
+use kifune::events::{self, Body, CostSource, Down, Event, Up};
 use kifune::state::{self, Entry};
 use serde_json::json;
 
@@ -71,6 +71,7 @@ fn down_writes_delegate_then_down_with_cost_and_lifetime() {
     let d = &downs(&tmp)[0];
     assert_eq!(d.reason, DownReason::User);
     assert_eq!(d.cost_micros, Some(4200));
+    assert_eq!(d.cost_source, CostSource::List);
     assert_eq!(d.repo.as_deref(), Some("octo-user/sample-repo"));
     let life = d.lifetime_secs.unwrap();
     assert!((100..110).contains(&life), "{life}");
@@ -181,4 +182,44 @@ fn refused_up_logs_a_run_with_no_sandbox() {
     assert_eq!(u[0].failed_step.as_deref(), Some("guard"));
     assert_eq!(u[0].sandbox_id, None);
     assert!(downs(&rig.tmp).is_empty());
+}
+
+#[test]
+fn usage_wins_over_the_list_cost() {
+    let ev = events();
+    let (boat, t3, tmp) = (FakeBoat::new(&ev), FakeT3::new(&ev), TempStore::new());
+    *boat.listed_cost.lock().unwrap() = Some(json!({"dollars": 0.0042}));
+    *boat.usage.lock().unwrap() = Some(json!({"dollars": 0.0123, "seconds": 1230}));
+    track(&tmp, SANDBOX_ID, None);
+    bootstrap::down(&boat, &t3, &tmp.store, SANDBOX_ID, &WHY).unwrap();
+    let d = &downs(&tmp)[0];
+    assert_eq!(
+        (d.cost_micros, d.cost_source),
+        (Some(12_300), CostSource::Usage)
+    );
+}
+
+#[test]
+fn no_cost_anywhere_logs_source_none() {
+    let ev = events();
+    let (boat, t3, tmp) = (FakeBoat::new(&ev), FakeT3::new(&ev), TempStore::new());
+    track(&tmp, SANDBOX_ID, None);
+    bootstrap::down(&boat, &t3, &tmp.store, SANDBOX_ID, &WHY).unwrap();
+    let d = &downs(&tmp)[0];
+    assert_eq!((d.cost_micros, d.cost_source), (None, CostSource::None));
+}
+
+#[test]
+fn a_gone_sandbox_has_an_unknown_cost() {
+    let ev = events();
+    let (boat, t3, tmp) = (FakeBoat::new(&ev), FakeT3::new(&ev), TempStore::new());
+    *boat.usage.lock().unwrap() = Some(json!({"dollars": 0.5}));
+    track(&tmp, SANDBOX_ID, None);
+    let why = Why {
+        reason: DownReason::Gone,
+        ..WHY
+    };
+    bootstrap::down(&boat, &t3, &tmp.store, SANDBOX_ID, &why).unwrap();
+    let d = &downs(&tmp)[0];
+    assert_eq!((d.cost_micros, d.cost_source), (None, CostSource::None));
 }

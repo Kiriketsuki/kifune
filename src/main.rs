@@ -19,6 +19,9 @@ Commands:
   down <id|all>            Unlink and delete one sandbox, or all of them
   list [--json]            Show the managed sandboxes
   reap                     Delete idle, expired and orphan sandboxes
+  stats [--json] [--since <YYYY-MM-DD>] [--repo <owner/name>]
+        [--style dense|sectioned] [--ascii]
+                           Show stats from this machine's kifune history
   init [flags]             Set up boat, GitHub, T3 and the MCP entries
                            (see kifune init --help)
   doctor [--json]          Check the local setup
@@ -68,6 +71,7 @@ enum Command {
         json: bool,
     },
     Reap,
+    Stats(commands::stats::Options),
     Doctor {
         json: bool,
     },
@@ -148,6 +152,7 @@ fn dispatch(cmd: Command) -> Result<i32> {
         Command::Down { target } => commands::down::run(&target),
         Command::List { json } => commands::list::run(json),
         Command::Reap => commands::reap::run(),
+        Command::Stats(opts) => commands::stats::run(&opts),
         Command::Doctor { json } => commands::doctor::run(json),
         Command::Init(opts) => commands::init::run(&opts),
         Command::InitHelp => {
@@ -244,6 +249,7 @@ fn parse_command(name: &str, parser: &mut lexopt::Parser) -> Result<Command> {
         "exec" => parse_exec(parser)?,
         "list" => parse_list(parser)?,
         "reap" => Command::Reap,
+        "stats" => parse_stats(parser)?,
         "doctor" => match parse_list(parser)? {
             Command::List { json } => Command::Doctor { json },
             other => return Err(Error::Usage(format!("doctor: unexpected {other:?}"))),
@@ -355,6 +361,33 @@ fn parse_list(parser: &mut lexopt::Parser) -> Result<Command> {
         }
     }
     Ok(Command::List { json })
+}
+
+/// Reads the `stats` flags, each at most once.
+fn parse_stats(parser: &mut lexopt::Parser) -> Result<Command> {
+    use lexopt::prelude::*;
+
+    let mut o = commands::stats::Options::default();
+    let mut seen: Vec<String> = Vec::new();
+    while let Some(arg) = parser.next()? {
+        let name = match &arg {
+            Long(n) => n.to_string(),
+            _ => return Err(arg.unexpected().into()),
+        };
+        if seen.contains(&name) {
+            return Err(Error::Usage(format!("stats takes --{name} once")));
+        }
+        match name.as_str() {
+            "json" => o.json = true,
+            "ascii" => o.ascii = true,
+            "since" => o.since = Some(parser.value()?.string()?),
+            "repo" => o.repo = Some(parser.value()?.string()?),
+            "style" => o.style = commands::stats::parse_style(&parser.value()?.string()?)?,
+            _ => return Err(arg.unexpected().into()),
+        }
+        seen.push(name);
+    }
+    Ok(Command::Stats(o))
 }
 
 /// Reads an optional `--check`.

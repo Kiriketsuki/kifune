@@ -21,6 +21,9 @@ const MAX_LIST_PAGES: usize = 50;
 /// The largest exec timeout that boat accepts.
 const MAX_EXEC_TIMEOUT: u32 = 600;
 
+/// The longest wait for the stats cost read before a delete.
+const USAGE_TIMEOUT: Duration = Duration::from_secs(5);
+
 const USER_AGENT: &str = concat!("kifune/", env!("CARGO_PKG_VERSION"));
 
 type Sleeper = Box<dyn Fn(Duration) + Send + Sync>;
@@ -81,6 +84,7 @@ impl HttpBoat {
             url: format!("{}{path}", self.api_base),
             headers,
             body: body.map(str::to_string),
+            timeout: None,
         }
     }
 
@@ -112,6 +116,21 @@ impl HttpBoat {
             waited += wait;
             attempt += 1;
         }
+    }
+
+    /// Sends one GET with a short timeout and no retry. Only the stats
+    /// cost read uses it, so a slow boat delays a delete by at most
+    /// `USAGE_TIMEOUT`.
+    fn get_once(&self, path: &str) -> Result<HttpResponse> {
+        let req = HttpRequest {
+            timeout: Some(USAGE_TIMEOUT),
+            ..self.request("GET", path, None, &[])
+        };
+        let resp = self.transport.send(req)?;
+        if (200..300).contains(&resp.status) {
+            return Ok(resp);
+        }
+        Err(classify(&resp).1)
     }
 
     fn sandbox_path(id: &str, tail: &str) -> Result<String> {
@@ -217,6 +236,16 @@ impl BoatApi for HttpBoat {
     fn listed_with_cost(&self, id: &str) -> Result<Option<Sandbox>> {
         let all = self.list_labelled(KIFUNE_LIST_LABEL)?;
         Ok(all.into_iter().find(|s| s.id == id))
+    }
+
+    /// Reads the lifetime usage. The probe of 2026-12-01 showed that
+    /// `/sandboxes/{id}/usage` counts from `createdAt`, unlike the list
+    /// cost, which counts from UTC midnight.
+    fn usage(&self, id: &str) -> Result<Option<Value>> {
+        let path = Self::sandbox_path(id, "/usage")?;
+        let resp = self.get_once(&path)?;
+        let value: Value = parse_body(&resp, "usage")?;
+        Ok(Some(value))
     }
 
     fn delete(&self, id: &str) -> Result<()> {

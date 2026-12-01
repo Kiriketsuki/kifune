@@ -94,6 +94,13 @@ pub trait BoatApi: Send + Sync {
     fn listed_with_cost(&self, _id: &str) -> Result<Option<Sandbox>> {
         Ok(None)
     }
+
+    /// Returns the boat usage object of sandbox `id`, with the dollars
+    /// since creation. Only the stats log reads it. The default makes no
+    /// call.
+    fn usage(&self, _id: &str) -> Result<Option<serde_json::Value>> {
+        Ok(None)
+    }
 }
 
 /// Sandbox states in which the sandbox accepts commands.

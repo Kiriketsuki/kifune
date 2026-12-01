@@ -93,6 +93,8 @@ pub struct FakeBoat {
     pub listed_cost: Mutex<Option<serde_json::Value>>,
     /// Makes `listed_with_cost` fail.
     pub fail_cost: Mutex<bool>,
+    /// The value that `usage` returns. `None` means no usage.
+    pub usage: Mutex<Option<serde_json::Value>>,
 }
 
 impl FakeBoat {
@@ -120,6 +122,7 @@ impl FakeBoat {
             labelled: Mutex::new(Vec::new()),
             listed_cost: Mutex::new(None),
             fail_cost: Mutex::new(false),
+            usage: Mutex::new(None),
         }
     }
 
@@ -205,6 +208,10 @@ impl BoatApi for FakeBoat {
 
     fn delete(&self, id: &str) -> Result<()> {
         self.record("delete", Call::Delete(id.into()))
+    }
+
+    fn usage(&self, _id: &str) -> Result<Option<serde_json::Value>> {
+        Ok(self.usage.lock().unwrap().clone())
     }
 
     fn listed_with_cost(&self, id: &str) -> Result<Option<Sandbox>> {

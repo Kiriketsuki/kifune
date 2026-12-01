@@ -72,6 +72,20 @@ impl DownReason {
     }
 }
 
+/// Where the cost of a `down` line came from.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(rename_all = "snake_case")]
+pub enum CostSource {
+    /// `GET /sandboxes/{id}/usage`: the dollars since creation.
+    Usage,
+    /// The `include=cost` field of the sandbox list. boat counts it from
+    /// UTC midnight, so a sandbox that lived across midnight reads low.
+    List,
+    /// boat gave no cost.
+    #[default]
+    None,
+}
+
 /// The time one `up` step took. A step that ran twice, such as `serve`,
 /// holds the sum of both runs.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
@@ -111,9 +125,11 @@ pub struct Down {
     /// `None` for a sandbox that neither state nor boat could name.
     pub repo: Option<String>,
     pub reason: DownReason,
-    /// The boat `include=cost` value read just before the delete, in
-    /// micro-USD. `None` when boat gave no cost.
+    /// The boat cost read just before the delete, in micro-USD. `None`
+    /// when boat gave no cost.
     pub cost_micros: Option<u64>,
+    #[serde(default)]
+    pub cost_source: CostSource,
     pub lifetime_secs: Option<u64>,
     /// The seconds since the last thread activity, or since creation for a
     /// sandbox with no activity.
@@ -241,6 +257,7 @@ mod tests {
                 repo: Some("octo-user/sample-repo".into()),
                 reason: DownReason::Idle,
                 cost_micros: Some(420),
+                cost_source: CostSource::Usage,
                 lifetime_secs: Some(42),
                 idle_secs: Some(700),
             }),

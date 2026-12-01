@@ -3,7 +3,7 @@
 
 use crate::boat::{BoatApi, Sandbox};
 use crate::error::{Error, Result, redact};
-use crate::events::{self, Body, Delegate, Down, DownReason, Event};
+use crate::events::{self, Body, CostSource, Delegate, Down, DownReason, Event};
 use crate::reaper;
 use crate::state::{self, Entry, Store};
 use crate::t3::T3Cli;
@@ -20,6 +20,7 @@ pub struct Why<'a> {
 struct Before {
     entry: Option<Entry>,
     listed: Option<Sandbox>,
+    cost: Option<(u64, CostSource)>,
 }
 
 /// Unlinks `env_id` when it is known, deletes the sandbox, and removes the
@@ -39,7 +40,7 @@ pub fn teardown(
     env_id: Option<&str>,
     why: &Why,
 ) -> Result<()> {
-    let before = read_before(boat, store, sandbox_id);
+    let before = read_before(boat, store, sandbox_id, why.reason);
     let unlinked = env_id.map_or(Ok(()), |id| t3.unlink(id));
     let deleted = boat.delete(sandbox_id);
     if deleted.is_ok() {
@@ -69,9 +70,9 @@ pub fn tracked_env_id(store: &Store, sandbox_id: &str) -> Result<Option<String>>
         .and_then(|e| e.environment_id))
 }
 
-/// Reads the state entry and the boat listing with its cost. A failed read
+/// Reads the state entry, the boat listing and the cost. A failed read
 /// goes to stderr and gives `None`, because stats must never block a delete.
-fn read_before(boat: &dyn BoatApi, store: &Store, sandbox_id: &str) -> Before {
+fn read_before(boat: &dyn BoatApi, store: &Store, sandbox_id: &str, reason: DownReason) -> Before {
     let entry = match store.load() {
         Ok(st) => st
             .sandboxes
@@ -89,7 +90,36 @@ fn read_before(boat: &dyn BoatApi, store: &Store, sandbox_id: &str) -> Before {
             None
         }
     };
-    Before { entry, listed }
+    // boat no longer lists a `gone` sandbox, so any cost read for it is a
+    // guess. Stats show its cost as unknown.
+    let cost = match reason {
+        DownReason::Gone => None,
+        _ => read_cost(boat, sandbox_id, listed.as_ref()),
+    };
+    Before {
+        entry,
+        listed,
+        cost,
+    }
+}
+
+/// Reads the lifetime cost from `/usage`, else the list cost.
+fn read_cost(
+    boat: &dyn BoatApi,
+    sandbox_id: &str,
+    listed: Option<&Sandbox>,
+) -> Option<(u64, CostSource)> {
+    let usage = match boat.usage(sandbox_id) {
+        Ok(v) => v.as_ref().and_then(events::cost_micros),
+        Err(e) => {
+            stats_warn("cannot read the usage", &e);
+            None
+        }
+    };
+    let list = || listed?.cost.as_ref().and_then(events::cost_micros);
+    usage
+        .map(|c| (c, CostSource::Usage))
+        .or_else(|| list().map(|c| (c, CostSource::List)))
 }
 
 fn stats_warn(what: &str, e: &Error) {
@@ -114,11 +144,8 @@ fn record_down(store: &Store, sandbox_id: &str, before: &Before, why: &Why) {
         sandbox_id: sandbox_id.to_string(),
         repo,
         reason: why.reason,
-        cost_micros: before
-            .listed
-            .as_ref()
-            .and_then(|s| s.cost.as_ref())
-            .and_then(events::cost_micros),
+        cost_micros: before.cost.map(|c| c.0),
+        cost_source: before.cost.map_or(CostSource::None, |c| c.1),
         lifetime_secs: created.map(|c| now.saturating_sub(c)),
         idle_secs: last_active.map(|t| now.saturating_sub(t)),
     };

@@ -9,5 +9,6 @@ pub mod init;
 pub mod list;
 pub mod reap;
 pub mod self_update;
+pub mod stats;
 pub mod uninstall;
 pub mod up;
