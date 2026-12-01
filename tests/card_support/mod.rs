@@ -11,7 +11,7 @@ use kifune::boat::{Limits, Me};
 use kifune::commands::stats::import;
 use kifune::commands::stats::merge;
 use kifune::commands::stats::peers::PeerRead;
-use kifune::commands::stats::publish::{GhOut, GhRunner};
+use kifune::commands::stats::publish::{CANNOT_RUN, GhOut, GhRunner};
 use kifune::commands::stats::settings::StatsConfig;
 use kifune::events::{self, Event};
 use kifune::stats::peers::{PeerState, PeerStatus};
@@ -40,6 +40,8 @@ pub struct FakeGh {
     pub gists: Vec<(String, String)>,
     /// The id that a create returns.
     pub new_id: String,
+    /// True makes every call fail as a `gh` that does not start.
+    pub spawn_fails: bool,
     pub calls: RefCell<Vec<Call>>,
     pub bodies: RefCell<Vec<String>>,
 }
@@ -82,7 +84,15 @@ fn fail(stderr: &str) -> Option<GhOut> {
 }
 
 impl GhRunner for FakeGh {
-    fn run(&self, args: &[String], token: Option<&str>) -> Result<Option<GhOut>> {
+    fn run(
+        &self,
+        args: &[String],
+        token: Option<&str>,
+        input: Option<&[u8]>,
+    ) -> Result<Option<GhOut>> {
+        if self.spawn_fails {
+            return Err(kifune::Error::Config(CANNOT_RUN.into()));
+        }
         self.calls.borrow_mut().push(Call {
             args: args.to_vec(),
             token: token.map(str::to_string),
@@ -100,7 +110,8 @@ impl GhRunner for FakeGh {
             return Ok(fail("HTTP 401: Bad credentials"));
         }
         if let Some(i) = a.iter().position(|x| *x == "--input") {
-            let body = std::fs::read_to_string(a[i + 1]).unwrap();
+            assert_eq!(a[i + 1], "-", "the body goes on stdin");
+            let body = String::from_utf8(input.expect("a body on stdin").to_vec()).unwrap();
             self.bodies.borrow_mut().push(body);
             let id = a
                 .iter()

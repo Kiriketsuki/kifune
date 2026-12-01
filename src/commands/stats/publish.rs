@@ -8,7 +8,7 @@
 //! before any write. The first publish needs `--yes`. Later publishes
 //! update the same gist, so the embed URL stays the same.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
@@ -16,7 +16,7 @@ use serde_json::json;
 
 use crate::error::{Error, Result};
 use crate::github::{GH_TIMEOUT, timeout_error, validate_owner};
-use crate::t3::{hide_window, run_captured_tree};
+use crate::t3::{hide_window, run_captured_tree, run_captured_tree_input};
 
 /// The file name of the card in the gist. The raw URL ends with it.
 pub const FILE_NAME: &str = "kifune-stats.svg";
@@ -35,10 +35,19 @@ pub struct GhOut {
     pub stderr: String,
 }
 
-/// Runs `gh`. `token`, when set, goes to the child in `GH_TOKEN`.
-/// `Ok(None)` is a timeout.
+/// The message for a `gh` that does not start.
+pub const CANNOT_RUN: &str = "cannot run gh. Install the GitHub CLI";
+
+/// Runs `gh`. `token`, when set, goes to the child in `GH_TOKEN`. `input`,
+/// when set, goes to the child on stdin. `Ok(None)` is a timeout, and
+/// `Err` means that `gh` did not start.
 pub trait GhRunner {
-    fn run(&self, args: &[String], token: Option<&str>) -> Result<Option<GhOut>>;
+    fn run(
+        &self,
+        args: &[String],
+        token: Option<&str>,
+        input: Option<&[u8]>,
+    ) -> Result<Option<GhOut>>;
 }
 
 /// Runs the real `gh` with a limit of `GH_TIMEOUT` per call.
@@ -58,7 +67,12 @@ impl Default for GhProcess {
 }
 
 impl GhRunner for GhProcess {
-    fn run(&self, args: &[String], token: Option<&str>) -> Result<Option<GhOut>> {
+    fn run(
+        &self,
+        args: &[String],
+        token: Option<&str>,
+        input: Option<&[u8]>,
+    ) -> Result<Option<GhOut>> {
         let mut cmd = Command::new(&self.exe);
         cmd.args(args)
             .env("GH_PROMPT_DISABLED", "1")
@@ -72,8 +86,11 @@ impl GhRunner for GhProcess {
             cmd.env("GH_TOKEN", t);
         }
         hide_window(&mut cmd);
-        let out = run_captured_tree(cmd, self.timeout)
-            .map_err(|_| Error::Config("cannot run gh. Install the GitHub CLI".into()))?;
+        let out = match input {
+            Some(bytes) => run_captured_tree_input(cmd, self.timeout, bytes.to_vec()),
+            None => run_captured_tree(cmd, self.timeout),
+        }
+        .map_err(|_| Error::Config(CANNOT_RUN.into()))?;
         Ok(out.map(|o| GhOut {
             ok: o.status.success(),
             stdout: o.stdout,
@@ -90,8 +107,6 @@ pub struct Request<'a> {
     pub gist_id: Option<&'a str>,
     /// The `--yes` flag. The first publish needs it.
     pub yes: bool,
-    /// A dir for the request body file. The body is too large for argv.
-    pub tmp_dir: &'a Path,
 }
 
 /// What a publish did.
@@ -170,10 +185,11 @@ fn read_token(gh: &dyn GhRunner, user: &str) -> Result<String> {
             "gh has no token for {user} on {HOST}. Fix: gh auth login --hostname {HOST}, and sign in as {user}"
         ))
     };
-    let out = match gh.run(&a, None) {
+    let out = match gh.run(&a, None, None) {
         Ok(Some(out)) => out,
         Ok(None) => return Err(timeout_error(user, GH_TIMEOUT.as_secs())),
-        Err(_) => return Err(no_token()),
+        // A gh that does not start says so, not that it has no token.
+        Err(_) => return Err(Error::Config(CANNOT_RUN.into())),
     };
     let token = out.stdout.trim();
     if !out.ok || token.is_empty() {
@@ -184,10 +200,16 @@ fn read_token(gh: &dyn GhRunner, user: &str) -> Result<String> {
 
 /// Runs one `gh api` call with the token. A failure names the call and the
 /// HTTP status, never the token and never the raw gh error.
-fn api(gh: &dyn GhRunner, token: &str, rest: &[&str], what: &str) -> Result<String> {
+fn api(
+    gh: &dyn GhRunner,
+    token: &str,
+    rest: &[&str],
+    input: Option<&[u8]>,
+    what: &str,
+) -> Result<String> {
     let mut a = args(&["api", "--hostname", HOST]);
     a.extend(args(rest));
-    match gh.run(&a, Some(token)) {
+    match gh.run(&a, Some(token), input) {
         Ok(Some(out)) if out.ok => Ok(out.stdout.trim().to_string()),
         Ok(Some(out)) => Err(Error::Config(format!(
             "gh could not {what} ({})",
@@ -197,7 +219,7 @@ fn api(gh: &dyn GhRunner, token: &str, rest: &[&str], what: &str) -> Result<Stri
             "gh did not {what} within {} s",
             GH_TIMEOUT.as_secs()
         ))),
-        Err(_) => Err(Error::Config(format!("gh could not {what}"))),
+        Err(_) => Err(Error::Config(CANNOT_RUN.into())),
     }
 }
 
@@ -212,7 +234,13 @@ fn http_status(stderr: &str) -> String {
 
 /// Refuses when the token belongs to another account.
 fn check_login(gh: &dyn GhRunner, token: &str, user: &str) -> Result<()> {
-    let login = api(gh, token, &["user", "--jq", ".login"], "read the account")?;
+    let login = api(
+        gh,
+        token,
+        &["user", "--jq", ".login"],
+        None,
+        "read the account",
+    )?;
     if !login.eq_ignore_ascii_case(user) {
         return Err(Error::Config(format!(
             "the gh token for {user} signs in as another account. kifune publishes only to {user}. Fix: gh auth login --hostname {HOST}, and sign in as {user}"
@@ -225,7 +253,7 @@ fn check_login(gh: &dyn GhRunner, token: &str, user: &str) -> Result<()> {
 fn check_owner(gh: &dyn GhRunner, token: &str, id: &str, user: &str) -> Result<()> {
     let route = format!("gists/{id}");
     let what = format!("read gist {id}");
-    let owner = api(gh, token, &[&route, "--jq", ".owner.login"], &what).map_err(|e| match e {
+    let owner = api(gh, token, &[&route, "--jq", ".owner.login"], None, &what).map_err(|e| match e {
         Error::Config(m) => Error::Config(format!(
             "{m}. If the gist is gone, remove stats_gist_id from the config, and kifune makes a new one"
         )),
@@ -239,8 +267,9 @@ fn check_owner(gh: &dyn GhRunner, token: &str, id: &str, user: &str) -> Result<(
     Ok(())
 }
 
-/// Writes the body file and runs the create or update call. It returns
-/// the gist id that GitHub sends back.
+/// Runs the create or update call with the body on stdin, so the body
+/// never sits in a temp file and never reaches argv. It returns the gist
+/// id that GitHub sends back.
 fn write(gh: &dyn GhRunner, token: &str, r: &Request, method: &[&str]) -> Result<String> {
     let create = r.gist_id.is_none();
     let mut body = json!({
@@ -250,21 +279,15 @@ fn write(gh: &dyn GhRunner, token: &str, r: &Request, method: &[&str]) -> Result
     if create {
         body["public"] = json!(false);
     }
-    let path = r
-        .tmp_dir
-        .join(format!("kifune-gist-{}.json", std::process::id()));
-    std::fs::write(&path, serde_json::to_vec(&body)?)?;
-    let path_text = path.to_string_lossy().into_owned();
+    let bytes = serde_json::to_vec(&body)?;
     let mut rest: Vec<&str> = method.to_vec();
-    rest.extend(["--input", &path_text, "--jq", ".id"]);
+    rest.extend(["--input", "-", "--jq", ".id"]);
     let what = if create {
         "make the gist"
     } else {
         "update the gist"
     };
-    let result = api(gh, token, &rest, what);
-    // The body holds only the card. A stray file is harmless.
-    let _ = std::fs::remove_file(&path);
+    let result = api(gh, token, &rest, Some(&bytes), what);
     result.map_err(|e| match e {
         Error::Config(m) => Error::Config(format!(
             "{}. The token needs the gist scope: gh auth refresh --hostname {HOST} --scopes gist",

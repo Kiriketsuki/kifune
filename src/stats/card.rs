@@ -88,7 +88,9 @@ impl CardData {
             .filter(|m| (-840..=840).contains(m))
             .unwrap_or(0);
         CardData {
-            generated_at: num(v, Field::GeneratedAt).unwrap_or(0),
+            generated_at: num(v, Field::GeneratedAt)
+                .unwrap_or(0)
+                .min(MAX_GENERATED_AT),
             tz_offset_min: i32::try_from(tz).unwrap_or(0),
             runs: num(v, Field::Runs).unwrap_or(0),
             saved_secs: num(v, Field::SavedSecs).unwrap_or(0),
@@ -107,7 +109,9 @@ impl CardData {
 
     /// The local date of `generated_at`, as `YYYY-MM-DD`.
     pub fn date(&self) -> String {
-        calendar::date_text(calendar::local_day(self.generated_at, self.tz_offset_min))
+        let at = self.generated_at.min(MAX_GENERATED_AT);
+        let tz = self.tz_offset_min.clamp(-840, 840);
+        calendar::date_text(calendar::local_day(at, tz))
     }
 
     /// The six tiles, in card order.
@@ -141,6 +145,11 @@ impl CardData {
         out.join("\n") + "\n"
     }
 }
+
+/// The last second of 9999-12-31 at UTC+14, the largest offset. The card
+/// clamps `generated_at` to it, so the local date stays four digits in
+/// every zone and the day math cannot overflow.
+pub const MAX_GENERATED_AT: u64 = 253_402_300_799 - 14 * 3_600;
 
 /// The longest link time that the card shows, 99 days, so it fits.
 const MAX_LINK_MS: u64 = 99 * 86_400_000;

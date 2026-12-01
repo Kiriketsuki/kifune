@@ -67,14 +67,7 @@ pub fn write_card(path: &str, data: &CardData) -> Result<()> {
 pub fn publish_card(data: &CardData, yes: bool) -> Result<()> {
     let cfg = config::load_no_write()?;
     let dir = config::config_dir()?;
-    let url = publish_with(
-        &GhProcess::default(),
-        data,
-        &cfg,
-        yes,
-        &dir,
-        &std::env::temp_dir(),
-    )?;
+    let url = publish_with(&GhProcess::default(), data, &cfg, yes, &dir)?;
     println!("{url}");
     Ok(())
 }
@@ -87,7 +80,6 @@ pub fn publish_with(
     cfg: &config::Config,
     yes: bool,
     config_dir: &Path,
-    tmp_dir: &Path,
 ) -> Result<String> {
     if cfg.github_user.is_empty() {
         return Err(Error::Config(
@@ -104,7 +96,6 @@ pub fn publish_with(
         user,
         gist_id,
         yes,
-        tmp_dir,
     };
     let done = publish::publish(gh, &req)?;
     if done.created

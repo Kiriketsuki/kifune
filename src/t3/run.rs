@@ -1,7 +1,7 @@
 //! The child process runner that `ProcessT3`, `GhCli` and the CLI clients
 //! share, plus the secret scrubber for its error text.
 
-use std::io::Read;
+use std::io::{Read, Write};
 use std::process::{Child, Command, ExitStatus};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
@@ -47,7 +47,7 @@ pub struct RunOutput {
 /// threads drain both pipes while it waits, so a large output cannot block
 /// the child.
 pub fn run_captured(cmd: Command, timeout: Duration) -> std::io::Result<Option<RunOutput>> {
-    run(cmd, timeout, false, None).map(|o| o.map(|(out, _)| out))
+    run(cmd, timeout, false, None, None).map(|o| o.map(|(out, _)| out))
 }
 
 /// Runs `cmd` like `run_captured`, but a timeout kills the whole process
@@ -60,7 +60,21 @@ pub fn run_captured_tree(
     timeout: Duration,
 ) -> std::io::Result<Option<RunOutput>> {
     tree::own_group(&mut cmd);
-    run(cmd, timeout, true, None).map(|o| o.map(|(out, _)| out))
+    run(cmd, timeout, true, None, None).map(|o| o.map(|(out, _)| out))
+}
+
+/// Runs `cmd` like `run_captured_tree`, and writes `input` to its stdin.
+/// A thread writes the input and then closes the pipe, so a large input
+/// cannot block the wait. kifune uses it to pass data that must not go
+/// through a temp file or argv.
+pub fn run_captured_tree_input(
+    mut cmd: Command,
+    timeout: Duration,
+    input: Vec<u8>,
+) -> std::io::Result<Option<RunOutput>> {
+    tree::own_group(&mut cmd);
+    cmd.stdin(std::process::Stdio::piped());
+    run(cmd, timeout, true, None, Some(input)).map(|o| o.map(|(out, _)| out))
 }
 
 /// Runs `cmd` like `run_captured_tree`, but keeps at most `cap` bytes of
@@ -73,7 +87,7 @@ pub fn run_captured_tree_capped(
     cap: usize,
 ) -> std::io::Result<Option<(RunOutput, bool)>> {
     tree::own_group(&mut cmd);
-    run(cmd, timeout, true, Some(cap))
+    run(cmd, timeout, true, Some(cap), None)
 }
 
 fn run(
@@ -81,8 +95,16 @@ fn run(
     timeout: Duration,
     whole_tree: bool,
     cap: Option<usize>,
+    input: Option<Vec<u8>>,
 ) -> std::io::Result<Option<(RunOutput, bool)>> {
     let mut child = cmd.spawn()?;
+    if let (Some(bytes), Some(mut pipe)) = (input, child.stdin.take()) {
+        // A child that exits before it reads all input breaks the pipe.
+        // The exit status reports that case, so the write error is moot.
+        std::thread::spawn(move || {
+            let _ = pipe.write_all(&bytes);
+        });
+    }
     let stdout = drain(child.stdout.take(), cap);
     let stderr = drain(child.stderr.take(), cap);
     let Some(status) = wait_until(&mut child, timeout)? else {
@@ -226,5 +248,38 @@ mod tests {
         assert_eq!((buf.as_slice(), over), (&b"abc"[..], false));
         let (buf, over) = read_capped(&b"abcd"[..], 3);
         assert_eq!((buf.as_slice(), over), (&b"abc"[..], true));
+    }
+}
+
+#[cfg(test)]
+mod input_tests {
+    use super::*;
+
+    /// A command that copies the lines of stdin that hold `kifune`.
+    fn echo() -> Command {
+        if cfg!(windows) {
+            let mut c = Command::new("findstr");
+            c.arg("kifune");
+            c
+        } else {
+            let mut c = Command::new("grep");
+            c.arg("kifune");
+            c
+        }
+    }
+
+    #[test]
+    fn input_reaches_the_child_on_stdin() {
+        let mut cmd = echo();
+        cmd.stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped());
+        let body = b"kifune body on stdin
+"
+        .to_vec();
+        let out = run_captured_tree_input(cmd, Duration::from_secs(10), body)
+            .unwrap()
+            .expect("the child exits");
+        assert!(out.status.success());
+        assert_eq!(out.stdout.trim(), "kifune body on stdin");
     }
 }
