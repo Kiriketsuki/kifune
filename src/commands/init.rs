@@ -45,6 +45,8 @@ pub struct Options {
 pub trait Prompter {
     fn yes_no(&mut self, question: &str, default: bool) -> Result<bool>;
     fn text(&mut self, question: &str) -> Result<String>;
+    /// Reads one line with no echo, for a secret. Enter ends it.
+    fn secret(&mut self, question: &str) -> Result<String>;
 }
 
 /// Reads the login of the active `gh` account.

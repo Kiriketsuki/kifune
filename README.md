@@ -48,6 +48,10 @@ kifune doctor   # one line per check, with the fix command for each problem
 
 Then ask your agent: *"Run `cargo test` on a boat sandbox."*
 
+On a machine without the boat CLI, such as a headless or remote one, run
+plain `kifune init` too. It asks for the boat API key with a hidden prompt.
+Paste the key and press Enter.
+
 kifune works only on repos whose owner is in `allowed_owners`. The default is
 your own GitHub login. An owner in `explicit_owners` works only when you ask
 for it in that request. See [Explicit owners](#explicit-owners).
@@ -164,7 +168,8 @@ Two tools are optional:
 - The boat CLI `boat`. `kifune init` uses it to create the boat environment
   and an API key when you give no key. `kifune doctor` uses it to read the
   key expiry. `kifune uninstall` uses it to revoke the key. Without it,
-  pass the key with `KIFUNE_BOAT_API_KEY` or `--boat-api-key-stdin`.
+  plain `kifune init` asks for the key with a hidden prompt. A script
+  passes the key with `KIFUNE_BOAT_API_KEY` or `--boat-api-key-stdin`.
 - The GitHub CLI `gh`. kifune needs it only to clone a private repo, or when
   `gh_signin` is true. A public repo needs no `gh` and no GitHub login.
 
@@ -178,8 +183,12 @@ lists. A scoped key works only for its own environment.
 `kifune init` asks a few questions and does the setup:
 
 - boat key: with `KIFUNE_BOAT_API_KEY` or `--boat-api-key-stdin`, it checks
-  that key with one boat API call and stores it. Without a key, it uses the
-  boat CLI. It signs you in with `boat login` if needed. It creates or
+  that key with one boat API call and stores it. `--boat-api-key-stdin`
+  reads the first line of stdin. On a terminal, it first prints
+  `Paste the boat API key and press Enter:`, and Enter ends the key.
+  Without a key and without the boat CLI, it asks for the key with a hidden
+  prompt. An empty or refused key stops init with exit code 1. Without a
+  key, it uses the boat CLI. It signs you in with `boat login` if needed. It creates or
   reuses a boat environment named `kifune`. That environment has GitHub off,
   agent logins on, secrets off, boat credentials off, and inbound set to
   boat-only. Then it creates an API key with the `ci` preset, limited to

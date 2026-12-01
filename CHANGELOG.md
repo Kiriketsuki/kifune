@@ -40,6 +40,14 @@ All notable changes to kifune are listed here. The format follows
   as a `legacy config` WARN line with `fix: kifune init` (#10).
 - A command that writes, such as `init`, now removes the legacy `~/.kifune`
   folder when it is empty after the move (#10).
+- `init --boat-api-key-stdin` no longer waits with no prompt on a terminal.
+  It prints `Paste the boat API key and press Enter:` and reads one line
+  with no echo. From a pipe, it reads the first line (#12).
+- Plain `kifune init` on a machine without the boat CLI asks for the key
+  with a hidden prompt, instead of failing. An empty or refused key exits
+  with code 1 and one line (#12).
+- The MCP server instructions say that gh on the sandbox is signed in only
+  when `gh_signin` is true. Before, they said so for every allowed owner.
 
 ## [0.1.0] - 2026-12-01
 

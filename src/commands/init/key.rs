@@ -66,7 +66,8 @@ pub fn boat_key(
 ) -> Flow<()> {
     const STEP: &str = "boat key";
     if let Some(key) = d.env_key.clone() {
-        return store_given_key(opts, d, api_base, &key);
+        let source = d.env_key_source;
+        return store_given_key(opts, d, api_base, &key, source);
     }
     let stored = match pending {
         Some(k) => Some(k),
@@ -93,14 +94,43 @@ pub fn boat_key(
             }
         }
     }
+    if d.boat_cli.is_none() && !opts.non_interactive && !opts.print_plan {
+        return prompt_key(opts, d, api_base);
+    }
     mint(opts, d, environment, stored.as_deref())
 }
 
-/// Verifies and stores the key from `KIFUNE_BOAT_API_KEY` or stdin. A bad
-/// key stops the run. It never falls back to the boat CLI.
-fn store_given_key(opts: &Options, d: &mut Deps, api_base: &str, key: &str) -> Flow<()> {
+/// The hidden prompt that plain `kifune init` shows when the boat CLI is
+/// absent.
+pub const KEY_PROMPT: &str = "Paste the boat API key and press Enter: ";
+
+/// Where a key from the prompt came from, in the step lines.
+const PROMPT_SOURCE: &str = "the prompt";
+
+/// Asks for the boat key with no echo, then verifies and stores it. A
+/// machine with no boat CLI, such as a remote one, uses this path.
+fn prompt_key(opts: &Options, d: &mut Deps, api_base: &str) -> Flow<()> {
     const STEP: &str = "boat key";
-    let source = d.env_key_source;
+    let key = d.prompt.secret(KEY_PROMPT).map_err(at(STEP))?;
+    let key = key.trim();
+    if key.is_empty() {
+        return Err(stop(1, STEP, "the prompt read an empty key"));
+    }
+    store_given_key(opts, d, api_base, key, PROMPT_SOURCE)
+}
+
+/// Verifies and stores a key that the user gave: from
+/// `KIFUNE_BOAT_API_KEY`, stdin or the key prompt. A bad key stops the run
+/// with exit code 1. It never falls back to the boat CLI and never asks
+/// again.
+fn store_given_key(
+    opts: &Options,
+    d: &mut Deps,
+    api_base: &str,
+    key: &str,
+    source: &str,
+) -> Flow<()> {
+    const STEP: &str = "boat key";
     if let Err(e) = (d.verify_key)(api_base, key) {
         let message = if is_refused(&e) {
             format!("boat refused the key from {source}: {e}")

@@ -126,13 +126,16 @@ fn legacy_handshake_then_tool_list() {
         text.contains("boat_up") && text.contains("delegate_task"),
         "{text}"
     );
+    // The test config keeps the default gh_signin false, so the text must
+    // not claim a sign-in.
     assert!(
         text.contains(
-            "For the owners above, gh and git on the sandbox are signed in as octo-user. \
-             Agents there can commit, push, and open PRs."
+            "For the owners above, gh stays signed out on the sandbox (gh_signin is false), \
+             so agents there cannot push or open PRs."
         ),
         "{text}"
     );
+    assert!(!text.contains("signed in as"), "{text}");
     assert!(
         text.contains(
             "work only when the user asks for them in the current request: example-org. \
@@ -143,6 +146,24 @@ fn legacy_handshake_then_tool_list() {
     assert!(!text.contains("  "), "no padded spaces: {text}");
     check_tool_list(&out[1]["result"]["tools"]);
     assert!(calls(&log).is_empty());
+}
+
+/// The gh sentence of the instructions follows gh_signin.
+#[test]
+fn instructions_name_the_gh_sign_in_only_when_it_is_on() {
+    let on = Config {
+        gh_signin: true,
+        ..test_config()
+    };
+    let text = kifune::mcp::protocol::gh_note(&on);
+    assert_eq!(
+        text,
+        "For the owners above, gh and git on the sandbox are signed in as octo-user. \
+         Agents there can commit, push, and open PRs."
+    );
+    let off = kifune::mcp::protocol::gh_note(&test_config());
+    assert!(off.contains("gh stays signed out"), "{off}");
+    assert!(!off.contains("signed in as"), "{off}");
 }
 
 fn check_tool_list(tools: &Value) {
