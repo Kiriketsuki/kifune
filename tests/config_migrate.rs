@@ -253,3 +253,32 @@ fn a_bad_install_id_names_the_key() {
     let err = config::layers::merge(&file, &none, &none).unwrap_err();
     assert!(err.to_string().contains("install_id"), "{err}");
 }
+
+#[test]
+fn plan_lists_the_moves_and_changes_no_file() {
+    let rig = Rig::new("plan");
+    rig.legacy(CONFIG_FILE, V1_CONFIG);
+    rig.legacy(STATE_FILE, STATE);
+    let lines = migrate::plan_legacy(&rig.dirs);
+    assert_eq!(lines.len(), 2, "{lines:?}");
+    assert!(lines[0].starts_with("kifune: would move state from ~/.kifune to "));
+    assert!(lines[1].starts_with("kifune: would move config from ~/.kifune to "));
+    let legacy = rig.dirs.legacy.clone().unwrap();
+    assert!(legacy.join(CONFIG_FILE).is_file());
+    assert!(legacy.join(STATE_FILE).is_file());
+    assert!(!rig.dirs.config.join(CONFIG_FILE).exists());
+    assert!(!rig.dirs.data.join(STATE_FILE).exists());
+    // The real run then moves exactly what the plan listed.
+    let moved = migrate::migrate_legacy(&rig.dirs).unwrap();
+    let planned: Vec<String> = lines
+        .iter()
+        .map(|l| l.replace("would move", "moved"))
+        .collect();
+    assert_eq!(moved, planned);
+}
+
+#[test]
+fn plan_is_empty_when_nothing_would_move() {
+    let rig = Rig::new("plan-empty");
+    assert!(migrate::plan_legacy(&rig.dirs).is_empty());
+}

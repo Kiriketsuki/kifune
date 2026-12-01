@@ -2,7 +2,7 @@
 //! and a version 1 config file to version 2.
 
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
@@ -15,35 +15,80 @@ use crate::state::STATE_FILE;
 /// The config key of the install id.
 pub const INSTALL_ID: &str = "install_id";
 
-/// Moves `config.json` and `state.json` from the legacy dir to the new
-/// dirs, and returns one stderr line per moved file.
+/// One file that the legacy migration moves.
+struct Move {
+    what: &'static str,
+    from: PathBuf,
+    to: PathBuf,
+    dest: PathBuf,
+}
+
+/// Lists the files that the legacy migration moves, in move order.
 ///
-/// It runs only when `KIFUNE_HOME` is unset, the legacy dir exists, and the
-/// new config dir has no `config.json`. It never overwrites a file in the
-/// new dirs, and it moves `config.json` last, so a failed run repeats on the
-/// next start. It leaves `api-key` in the legacy dir for `kifune init`.
-pub fn migrate_legacy(dirs: &Dirs) -> Result<Vec<String>> {
+/// It lists nothing when `KIFUNE_HOME` is set, the legacy dir is missing,
+/// or the new config dir already has `config.json`. It skips a file that
+/// is missing in the legacy dir or already present in the new dirs.
+/// `config.json` comes last, so a failed run repeats on the next start.
+fn pending_moves(dirs: &Dirs) -> Vec<Move> {
     let Some(legacy) = dirs.legacy.as_ref().filter(|_| !dirs.overridden) else {
-        return Ok(Vec::new());
+        return Vec::new();
     };
     let new_config = dirs.config.join(CONFIG_FILE);
     if !legacy.is_dir() || new_config.exists() {
-        return Ok(Vec::new());
+        return Vec::new();
     }
+    let candidates = [
+        Move {
+            what: "state",
+            from: legacy.join(STATE_FILE),
+            to: dirs.data.join(STATE_FILE),
+            dest: dirs.data.clone(),
+        },
+        Move {
+            what: "config",
+            from: legacy.join(CONFIG_FILE),
+            to: new_config,
+            dest: dirs.config.clone(),
+        },
+    ];
+    candidates
+        .into_iter()
+        .filter(|m| m.from.is_file() && !m.to.exists())
+        .collect()
+}
+
+/// Moves `config.json` and `state.json` from the legacy dir to the new
+/// dirs, and returns one stderr line per moved file.
+///
+/// It never overwrites a file in the new dirs. It leaves `api-key` in the
+/// legacy dir for `kifune init`. See `pending_moves` for when it runs.
+pub fn migrate_legacy(dirs: &Dirs) -> Result<Vec<String>> {
     let mut lines = Vec::new();
-    if move_if_free(&legacy.join(STATE_FILE), &dirs.data.join(STATE_FILE))? {
-        lines.push(format!(
-            "kifune: moved state from ~/.kifune to {}",
-            dirs.data.display()
-        ));
-    }
-    if move_if_free(&legacy.join(CONFIG_FILE), &new_config)? {
-        lines.push(format!(
-            "kifune: moved config from ~/.kifune to {}",
-            dirs.config.display()
-        ));
+    for m in pending_moves(dirs) {
+        if move_if_free(&m.from, &m.to)? {
+            lines.push(format!(
+                "kifune: moved {} from ~/.kifune to {}",
+                m.what,
+                m.dest.display()
+            ));
+        }
     }
     Ok(lines)
+}
+
+/// Returns the lines that `migrate_legacy` would print, and changes no
+/// file. A plan-only run, such as `init --print-plan`, uses it.
+pub fn plan_legacy(dirs: &Dirs) -> Vec<String> {
+    pending_moves(dirs)
+        .into_iter()
+        .map(|m| {
+            format!(
+                "kifune: would move {} from ~/.kifune to {}",
+                m.what,
+                m.dest.display()
+            )
+        })
+        .collect()
 }
 
 /// Moves `from` to `to` when `from` exists and `to` does not. A rename
