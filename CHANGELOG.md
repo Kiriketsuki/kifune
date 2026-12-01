@@ -6,6 +6,20 @@ All notable changes to kifune are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-02
+
+### Upgrade notes
+
+- kifune 0.2.1 and older refuse a config file that holds `peers` or
+  `stats_gist_id`, because they reject unknown keys. Update every machine
+  that shares the config, and restart each MCP client, before you add
+  `peers` or run `kifune stats --publish`.
+- `kifune stats --json` now folds each `explicit_owners` repo into
+  `private work`. The existing `cost_by_repo`, `habits.top_repos` and
+  `records.*.repo` fields no longer name these repos. `--show-private`
+  does not change the JSON. Update any script that reads a private repo
+  name from these fields.
+
 ### Added
 
 - `kifune stats --card <path.svg>` writes a stats card as one SVG and an
@@ -22,7 +36,6 @@ All notable changes to kifune are listed here. The format follows
   the same gist. The first publish needs `--yes`. A config with
   `stats_gist_id` does not load in an older kifune, because an unknown key
   is an error (#30).
-
 - When `create` fails, the `up` line records the boat error code and a
   short message. kifune runs `redact` on the message and cuts it to 200
   characters. It never stores a raw response body (#25).
