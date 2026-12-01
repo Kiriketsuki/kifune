@@ -275,7 +275,8 @@ kifune down all
 | `kifune down <id\|all> [--outcome pass\|fail\|cancel]` | Unlink and delete one sandbox, or all of them. `--outcome` records how the work ended |
 | `kifune list [--json]` | Show the managed sandboxes with state, age, idle time and cost |
 | `kifune reap` | Run one reaper pass |
-| `kifune stats [--json] [--since <date>] [--repo <repo>] [--offline]` | Show stats from this machine's kifune history and the live boat plan. See [Stats](#stats) |
+| `kifune stats [--json] [--since 7d\|30d\|all\|<date>] [--repo <repo>] [--machine <host>] [--offline] [--show-private]` | Show stats from the kifune history of this machine and its peers, and the live boat plan. See [Stats](#stats) |
+| `kifune stats --export` | Print this machine's events as JSON lines, for a peer to read |
 | `kifune exec <id> -- <cmd...>` | Run a command on a sandbox |
 | `kifune mcp` | Serve MCP over stdio, with the reaper every 60 s |
 | `kifune self-update [--check]` | Replace the binary with the newest release, or only check for one |
@@ -335,6 +336,7 @@ values as you type.
 | `base_snapshot` | `null` | A boat snapshot name to start each sandbox from |
 | `api_base` | `"https://boat.dev/api/v1"` | An `https://` URL. Plain `http://` only for a loopback host |
 | `install_id` | none, set by `init` | 16 lowercase hex characters. See [Install id](#install-id) |
+| `peers` | `[]` | SSH host names of your other machines, such as `["kiwork"]`. `kifune stats` adds their events. See [Stats](#stats) |
 
 An unknown key is an error, so a typo fails at once.
 
@@ -522,7 +524,8 @@ each sandbox.
 counts, link and job times, records, a weekday-by-hour punch card,
 streaks, teardown reasons and unit costs. It reads `events.jsonl`, an
 append-only log next to `state.json`. Every `up`, `down`, reaper delete
-and rollback writes one line. The log stays on this machine.
+and rollback writes one line. The log leaves the machine only when a peer
+reads it with `kifune stats --export`.
 
 This sample comes from three real `kifune up` and `kifune down` cycles on
 `octocat/Hello-World` on 2026-12-01. One cycle ran a delegated job:
@@ -562,7 +565,19 @@ kifune stats: all time (UTC+08:00)
 
 - `--style dense` prints a shorter one-screen layout.
 - `--json` prints the same numbers with a stable schema.
-- `--since <YYYY-MM-DD>` and `--repo <owner/name>` filter the log.
+- `--since 7d`, `--since 30d`, `--since all` or `--since <YYYY-MM-DD>`,
+  `--repo <owner/name>` and `--machine <host>` filter the log.
+- The `Worth it`, `Money` and `Health` sections show the job time that
+  left each machine with its load and governor slots, the cost by repo,
+  machine, job kind and week, the idle cost, the failure rate and the p50
+  of each `up` step, the link time by week, and the outcomes.
+- With `peers = ["kiwork"]` in the config, `kifune stats` runs
+  `kifune stats --export` on each peer over SSH (`BatchMode=yes`, a 5 s
+  connect timeout, 10 s in all) and caches the result in the data dir. A
+  peer that is off shows as stale with the age of its cache. A peer with
+  an older kifune gives one note line. `--offline` uses the caches.
+- An `explicit_owners` repo shows only as `private work`. `--show-private`
+  names it in the terminal. `--json` always shows `private work`.
 - `--ascii` replaces the block characters. kifune also falls back to ASCII
   with `TERM=dumb` or a non-UTF-8 Unix locale.
 - The `Plan` section reads the boat plan live with the stored key: the

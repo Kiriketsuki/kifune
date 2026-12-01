@@ -16,7 +16,9 @@ kifune appends one JSON line per event to `events.jsonl`. The file sits
 next to `state.json` in the data dir. It follows the same rules as the
 state file: same directory, same lock, no rotation. `kifune uninstall`
 deletes it with the rest of the data dir. kifune sends nothing from the
-log over the network. Repo and branch names stay on this machine.
+log to boat or to any service. A peer in `peers` reads it over SSH with
+`kifune stats --export`, which drops each explicit reason. See
+[Peers](#peers).
 
 Every line carries these fields:
 
@@ -280,6 +282,77 @@ key of the account.
 | `can_start`, `blocked_reason`, `block`, `warning` | The block that boat reports. `block.kind` is `billing` (a set `blockedReason`, `fix: boat billing`), `start_window` (a refused start with a full start window, `fix: wait`. `window` is `unknown` when boat says a window is full but not which one) or `other` (`canStart: false` for another reason, `fix: boat billing`) | `canStart`, `blockedReason`, `startBlockedReason`, `startWindowFull`, `starts.*.remaining` |
 | `kifune_secs`, `kifune_share_pct` | The lifetime of the sandboxes that this machine deleted in this period, and its share of `used_secs` | `down` lines |
 
+### Worth it
+
+The rows are per machine. A machine is the short host name of the install
+that wrote the line: this machine, or a peer. See [Peers](#peers).
+
+| Stat | Meaning | Events | Empty state |
+|---|---|---|---|
+| jobs, job time moved | The deleted sandboxes with a job time, and their summed job time. That work left the machine | `delegate`, `down` | `- (no runs)` |
+| load p50 | The nearest-rank p50 of `load_1m_x100` over the linked runs. A machine with no load data shows `-` | `up` | `-` |
+| slots | The linked runs per governor level, such as `3 of 5 busy x4`, busiest first, at most 3 levels. `full` counts the runs that left while every slot was busy | `up` | `no governor data` |
+| cost per laptop-hour | The cost of the sandboxes with a cost and a job, over their job hours. It is an estimate: the same work can take a different time on the laptop | `down`, `delegate` | `-` |
+
+### Money
+
+| Stat | Meaning | Events | Empty state |
+|---|---|---|---|
+| by repo, by machine, by job kind | The summed known cost and the deleted sandboxes per group, most cost first, at most 5 rows. A sandbox whose `up` line has no job kind counts as `unset` | `down`, `up` | `- (no deleted sandboxes)` |
+| by week | The cost and the deleted sandboxes per local week, Monday first. The trend starts at the week of the oldest delete, at most 8 weeks back, and ends this week | `down` | no rows |
+| idle cost | Each sandbox adds `cost * min(idle, lifetime) / lifetime`, rounded half up. `idle` is the time after the last thread activity. It is an estimate | `down` | `$0.0000` |
+
+### Health
+
+| Stat | Meaning | Events | Empty state |
+|---|---|---|---|
+| step runs, failed | Per `up` step, the runs that reached it and the runs that failed in it. The rate is `failed / runs`. Guard refusals are not runs | `up` | `- (no runs)` |
+| step p50 | The nearest-rank p50 of the step time in the runs that passed the step | `up` | `-` |
+| link time by week | The linked runs and their p50 link time per local week, with the same window as the cost trend | `up` | no rows |
+| outcomes | The deleted sandboxes per `outcome`. `not reported` counts the ones with none, such as each reaper delete | `down` | all 0 |
+
+### Private work
+
+A repo whose owner is in `explicit_owners`, or that an `explicit` line
+names, is private work. The report folds each private repo into one group
+named `private work` in every per-repo field: the top repos, the records,
+`cost_by_repo` and `money.by_repo`. The `--repo` filter still matches the
+real name, and the scope line then shows `private work`.
+
+- `--json` always folds, so the stats card never reads a private repo.
+  `private_folded` is `true`.
+- `--show-private` names the private repos in the terminal only.
+
+## Peers
+
+`peers = ["kiwork"]` in the config names other machines on the tailnet.
+For each peer, `kifune stats` runs this, all peers at once:
+
+```sh
+ssh -o BatchMode=yes -o ConnectTimeout=5 kiwork kifune stats --export
+```
+
+- The whole call stops after 10 s. A peer name must match
+  `[A-Za-z0-9_][A-Za-z0-9_.-]*`, so SSH never reads it as an option.
+- `--export` prints the local log, both files, as JSON lines. It reads no
+  peer and no cache, so two peers never loop. Each `explicit` line keeps
+  its repo and account, and its `reason` becomes `""`. An older reader
+  still parses the line.
+- A good read replaces `peers/<host>.jsonl` in the data dir through a
+  temp file and a rename. `kifune uninstall` deletes it with the data dir.
+- A failed read uses that cache, and the `Machines` section marks the peer
+  `stale` with the age of the cache and one note. With no cache the peer
+  shows `no data`. No peer read fails the command.
+- A peer that runs a kifune before v0.3.0 exits 2 on `--export`. The note
+  says to run `kifune self-update` there. Exit 127 says kifune is not on
+  the SSH `PATH` of the peer. Exit 255 quotes the first SSH error line.
+- `--offline` makes no SSH call and uses the caches.
+- The local log claims its install ids first. A peer line from an install
+  id that this machine or an earlier peer owns is dropped, so a peer that
+  points back at this machine counts nothing twice.
+- The `Plan` section still reads the local log only, because
+  `kifune_secs` counts what this machine deleted.
+
 ## Cut stats
 
 | Candidate | Why it was cut |
@@ -312,7 +385,12 @@ kifune can add the stat when the agent CLIs publish a usage export.
 - The report uses Unicode block characters. It falls back to ASCII with
   `--ascii`, with `TERM=dumb`, or on Unix with a locale without UTF-8.
 - `--since <YYYY-MM-DD>` keeps the lines on or after that local day.
-  `--repo <owner/name>` keeps one repo.
+  `--since 7d` and `--since 30d` keep the last 7 or 30 local days, today
+  included. `--since all` keeps every line. `--repo <owner/name>` keeps
+  one repo. `--machine <host>` keeps one machine, by its short host name.
+- The sectioned layout adds `Worth it`, `Money` and `Health`, and
+  `Machines` when the config names a peer. The dense layout adds only the
+  peer lines.
 - With no runs and no deletes, `kifune stats` prints one line and exits 0.
   A live plan follows that line.
 - The plan goes after the scope line. The sectioned layout gives it the
@@ -341,4 +419,10 @@ field raises `schema`. A new field does not.
 | `laptop_relief_secs_estimate` | number |
 | `unit` | `cost_per_sandbox_micros` (sandboxes with a known cost), `cost_per_job_minute_micros` (sandboxes with a job only): each a number or null |
 | `cost_by_repo` | object of repo to micro-USD |
+| `machine` | string or null: the `--machine` filter |
+| `worth_it` | `machines` (array of `machine`, `jobs`, `job_secs`, `linked_runs`, `load_1m_p50_x100`, `governor` (array of `busy`, `slots`, `runs`), `left_full_governor`, `cost_per_laptop_hour_micros`), `job_secs`, `cost_per_laptop_hour_micros` |
+| `money` | `by_repo`, `by_machine`, `by_job_kind` (arrays of `name`, `cost_micros`, `sandboxes`), `weekly` (array of `week`, `cost_micros`, `sandboxes`), `idle_cost_micros`, `idle_secs` |
+| `health` | `steps` (array of `step`, `runs`, `failed`, `p50_ms`), `link_weekly` (array of `week`, `linked`, `p50_ms`), `outcomes` (`pass`, `fail`, `cancel`, `unset`) |
+| `private_folded` | true when each private repo shows as `private work`. Always true for `--json` |
+| `peers` | array of `name`, `state` (`live`, `stale` or `missing`), `age_secs`, `events`, `note` |
 | `plan` | absent, or an object tagged by `status`. `live` carries the fields of [The plan](#the-plan). `unavailable` and `skipped` carry `reason` |
