@@ -380,7 +380,7 @@ mod tests {
     #[test]
     fn attached_and_jwt_values_are_masked() {
         assert_eq!(c("curl -uuser:pw https://x"), "curl -u*** https://x");
-        assert_eq!(c("curl -HX-Key:abc https://x"), "curl -H*** https://x");
+        assert_eq!(c("curl -HX-Api:abc https://x"), "curl -H*** https://x");
         assert_eq!(c("cargo test -pkifune"), "cargo test -pkifune");
         let jwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0In0.c2lnbmF0dXJlMTIz";
         assert_eq!(c(&format!("call {jwt}")), "call ***");
