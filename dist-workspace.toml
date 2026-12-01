@@ -30,3 +30,5 @@ unix-archive = ".tar.gz"
 # step. `dist generate` overwrites release.yml and drops these edits. After a
 # regenerate or a cargo-dist bump, put the "kifune edit (#45)" steps back.
 allow-dirty = ["ci"]
+# Dry run only. Do not merge. This makes a PR run build-local-artifacts.
+pr-run-mode = "upload"
