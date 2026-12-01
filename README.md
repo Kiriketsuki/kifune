@@ -1,11 +1,89 @@
-# kifune
+<picture>
+  <source srcset="assets/brand/banner.svg" type="image/svg+xml">
+  <img src="assets/brand/banner.gif" width="100%" alt="A pixel-art wooden boat links to a sandbox cloud, runs one job, and the cloud dissolves.">
+</picture>
 
-kifune lets T3 Code agents run heavy work, such as test suites and builds, on
-short-lived boat.dev sandboxes.
+<h1 align="center"><img src="assets/brand/mark.svg" width="48" height="48" alt=""> kifune</h1>
 
-Not affiliated with or endorsed by T3 Code or boat.
+<p align="center">
+  <b>Send one heavy job from a T3 Code agent to a throwaway boat.dev sandbox.</b><br>
+  The sandbox links in about 20 s and deletes itself when the work stops.
+</p>
 
-## What it does
+<p align="center">
+  <a href="https://github.com/Kiriketsuki/kifune/releases/latest"><img src="https://img.shields.io/github/v/release/Kiriketsuki/kifune" alt="Latest release"></a>
+  <a href="https://github.com/Kiriketsuki/kifune/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/Kiriketsuki/kifune/ci.yml?branch=main&label=CI" alt="CI status"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT license"></a>
+  <img src="https://img.shields.io/badge/platforms-Windows%20%7C%20Linux%20%7C%20macOS-555" alt="Windows, Linux and macOS">
+</p>
+
+<p align="center">
+  <a href="#install">Install</a> · <a href="#quickstart">Quickstart</a> · <a href="#how-it-works">How it works</a> · <a href="docs/threat-model.md">Threat model</a>
+</p>
+
+## Install
+
+You need the [T3 Code](https://t3.codes) desktop app with Linked environments
+on, and a [boat.dev](https://boat.dev) account on a paid plan or a trial. See
+[Requirements](#requirements).
+
+Linux and macOS:
+
+```sh
+curl --proto '=https' --tlsv1.2 -LsSf https://github.com/Kiriketsuki/kifune/releases/latest/download/kifune-installer.sh | sh
+```
+
+Windows (PowerShell):
+
+```powershell
+powershell -ExecutionPolicy Bypass -c "irm https://github.com/Kiriketsuki/kifune/releases/latest/download/kifune-installer.ps1 | iex"
+```
+
+## Quickstart
+
+```sh
+kifune init     # set up the boat key, GitHub, T3 and the MCP entries
+kifune doctor   # one line per check, with the fix command for each problem
+```
+
+Then ask your agent: *"Run `cargo test` on a boat sandbox."*
+
+kifune works only on repos whose owner is in `allowed_owners`. The default is
+your own GitHub login.
+
+## See it run
+
+<p align="center">
+  <img src="assets/demo/demo.svg" width="800" alt="Terminal demo: kifune up starts a boat.dev sandbox for octocat/Hello-World in 20.8 s, kifune exec lists the README on it, kifune down deletes it, and kifune list shows no sandboxes.">
+</p>
+<p align="center"><sub>A real run of kifune v0.1.0 on 2026-12-01. Waits over 2 s are trimmed to 2 s. The real <code>kifune up</code> took 20.8 s.</sub></p>
+
+Measured on 2026-12-01: six `kifune up` runs linked a sandbox in 15.9 to
+24.4 s. One full agent run, with `cargo test` on the sandbox, took 66 s and
+cost $0.0006. See [Measured behaviour](#measured-behaviour).
+
+## How it works
+
+```mermaid
+sequenceDiagram
+    participant A as Agent in T3 Code
+    participant K as kifune
+    participant B as boat.dev sandbox
+    participant T as Local T3 app
+    A->>K: boat_up {repo, ref}
+    K->>B: create sandbox, install T3, start the server
+    K->>T: pair and link the sandbox
+    K->>B: clone the repo, add a T3 project
+    K-->>A: {environmentId, projectId}
+    A->>T: delegate_task {target: environmentId, projectId}
+    T->>B: the thread runs on the sandbox
+    B-->>A: the result
+    loop every 60 s
+        K->>B: the reaper reads thread activity
+    end
+    K->>T: unlink after 10 idle minutes
+    K->>B: delete the sandbox
+```
 
 An agent in T3 Code calls the kifune MCP tool `boat_up`. kifune then does this:
 
@@ -28,6 +106,49 @@ name of the failed step.
 
 The sandbox clones from GitHub, not from your disk. Push your changes first.
 
+## Features
+
+<table>
+  <tr>
+    <td width="48"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/icons/build/dark/sandbox.svg"><img src="assets/icons/build/light/sandbox.svg" width="32" height="32" alt=""></picture></td>
+    <td><b>One sandbox per job.</b> <code>boat_up</code> creates a new boat.dev sandbox with the same T3 version as yours.</td>
+  </tr>
+  <tr>
+    <td><picture><source media="(prefers-color-scheme: dark)" srcset="assets/icons/build/dark/link.svg"><img src="assets/icons/build/light/link.svg" width="32" height="32" alt=""></picture></td>
+    <td><b>Linked to T3.</b> The sandbox shows up as a linked environment, so <code>delegate_task</code> runs a thread there.</td>
+  </tr>
+  <tr>
+    <td><picture><source media="(prefers-color-scheme: dark)" srcset="assets/icons/build/dark/idle-timer.svg"><img src="assets/icons/build/light/idle-timer.svg" width="32" height="32" alt=""></picture></td>
+    <td><b>Deletes itself.</b> The reaper deletes a sandbox after 10 idle minutes. boat stops it at the TTL even when no reaper runs.</td>
+  </tr>
+  <tr>
+    <td><picture><source media="(prefers-color-scheme: dark)" srcset="assets/icons/build/dark/allowlist.svg"><img src="assets/icons/build/light/allowlist.svg" width="32" height="32" alt=""></picture></td>
+    <td><b>Owner allowlist.</b> kifune refuses a repo whose owner is not in <code>allowed_owners</code>. The default is your GitHub login.</td>
+  </tr>
+  <tr>
+    <td><picture><source media="(prefers-color-scheme: dark)" srcset="assets/icons/build/dark/install.svg"><img src="assets/icons/build/light/install.svg" width="32" height="32" alt=""></picture></td>
+    <td><b>One-line install.</b> Release builds for Windows, Linux and macOS. <code>kifune self-update</code> checks the SHA-256 of each new release.</td>
+  </tr>
+  <tr>
+    <td><picture><source media="(prefers-color-scheme: dark)" srcset="assets/icons/build/dark/doctor.svg"><img src="assets/icons/build/light/doctor.svg" width="32" height="32" alt=""></picture></td>
+    <td><b>A doctor that names the fix.</b> <code>kifune doctor</code> prints one line per check. Each failure ends with the exact command that fixes it.</td>
+  </tr>
+</table>
+
+## Compared with t3boat
+
+Two other projects connect T3 Code to boat.dev. Each row uses only what that
+project's README states on 2026-12-01.
+
+| Project | What it is | Machine life | Install |
+|---|---|---|---|
+| kifune | A Rust CLI and MCP server for agents | One sandbox per job. Deleted after 10 idle minutes or at the TTL | Prebuilt binary for Windows, Linux and macOS |
+| [paukraft/t3boat](https://github.com/paukraft/t3boat) | A menu bar app for "Auto-sleeping T3 Code remote machines" | Long-lived machines that sleep when idle and wake on a message | "No prebuilt download yet." Build from source with Rust and Bun |
+| [trevize-dev/t3boat](https://github.com/trevize-dev/t3boat) | A Node MCP server and CLI. Its README says "This is a proof of concept." | Deleted after `idleMinutes` (default 10) or at a TTL (default 120 min). Create takes "1–4 min" | `npx t3code-boat` (Node 22.16 or later) |
+
+Pick paukraft/t3boat for a machine that you keep and reuse. Pick kifune or
+trevize-dev/t3boat for a throwaway sandbox per job.
+
 ## Requirements
 
 You need two things:
@@ -43,78 +164,15 @@ Two tools are optional:
   and an API key when you give no key. `kifune doctor` uses it to read the
   key expiry. `kifune uninstall` uses it to revoke the key. Without it,
   pass the key with `KIFUNE_BOAT_API_KEY` or `--boat-api-key-stdin`.
-
-With your own key, `kifune init` does not create or configure the boat
-environment. The environment that the `environment` key names (default
-`kifune`) must exist, with the settings that the Quickstart lists. A scoped
-key works only for its own environment.
 - The GitHub CLI `gh`. kifune needs it only to clone a private repo, or when
   `gh_signin` is true. A public repo needs no `gh` and no GitHub login.
 
-## Install
+With your own key, `kifune init` does not create or configure the boat
+environment. The environment that the `environment` key names (default
+`kifune`) must exist, with the settings that [Setup in detail](#setup-in-detail)
+lists. A scoped key works only for its own environment.
 
-Linux and macOS:
-
-```sh
-curl --proto '=https' --tlsv1.2 -LsSf https://github.com/Kiriketsuki/kifune/releases/latest/download/kifune-installer.sh | sh
-```
-
-Windows (PowerShell):
-
-```powershell
-powershell -ExecutionPolicy Bypass -c "irm https://github.com/Kiriketsuki/kifune/releases/latest/download/kifune-installer.ps1 | iex"
-```
-
-Release builds exist for `x86_64-pc-windows-msvc`, `x86_64-unknown-linux-gnu`
-and `aarch64-apple-darwin`.
-
-Update an installed copy with `kifune self-update`. It downloads the newest
-release for your platform, checks its SHA-256, and replaces the binary. On
-Windows it renames the running binary to `kifune.old.exe` first, and deletes
-that file on the next start. `kifune self-update --check` only reports
-whether a newer release exists, and changes nothing.
-
-`KIFUNE_UPDATE_BASE` replaces the GitHub API URL of this repo that
-`self-update` reads releases from. The default is
-`https://api.github.com/repos/Kiriketsuki/kifune`. Tests set it to a local
-server.
-
-### Build from source
-
-kifune is one Rust binary crate. It needs stable Rust (edition 2024) and a C
-compiler, because the `ring` crate compiles a small amount of C and assembly.
-It needs no cmake and no nasm.
-
-Linux and macOS: install `gcc` or `clang`, then run:
-
-```sh
-cargo build --release
-```
-
-The binary is at `target/release/kifune`.
-
-Windows: MSVC is not required. Use the GNU host toolchain
-(`x86_64-pc-windows-gnu`) and a MinGW `gcc` on `PATH`:
-
-```sh
-cargo build --release -j 2
-```
-
-The binary is at `target/release/kifune.exe`.
-
-Checks:
-
-```sh
-cargo fmt --check
-cargo clippy --all-targets -- -D warnings
-cargo test
-```
-
-## Quickstart
-
-1. Run `kifune init`.
-2. Run `kifune doctor`.
-3. Ask your agent to run the work on a boat sandbox.
+## Setup in detail
 
 `kifune init` asks a few questions and does the setup:
 
@@ -489,6 +547,55 @@ two reaper passes still counts as use.
 sandbox needs `--provider claudeAgent --model <slug>`, because a new project
 has no default model.
 
+## Update and build from source
+
+Release builds exist for `x86_64-pc-windows-msvc`, `x86_64-unknown-linux-gnu`
+and `aarch64-apple-darwin`.
+
+Update an installed copy with `kifune self-update`. It downloads the newest
+release for your platform, checks its SHA-256, and replaces the binary. On
+Windows it renames the running binary to `kifune.old.exe` first, and deletes
+that file on the next start. `kifune self-update --check` only reports
+whether a newer release exists, and changes nothing.
+
+`KIFUNE_UPDATE_BASE` replaces the GitHub API URL of this repo that
+`self-update` reads releases from. The default is
+`https://api.github.com/repos/Kiriketsuki/kifune`. Tests set it to a local
+server.
+
+### Build from source
+
+kifune is one Rust binary crate. It needs stable Rust (edition 2024) and a C
+compiler, because the `ring` crate compiles a small amount of C and assembly.
+It needs no cmake and no nasm.
+
+Linux and macOS: install `gcc` or `clang`, then run:
+
+```sh
+cargo build --release
+```
+
+The binary is at `target/release/kifune`.
+
+Windows: MSVC is not required. Use the GNU host toolchain
+(`x86_64-pc-windows-gnu`) and a MinGW `gcc` on `PATH`:
+
+```sh
+cargo build --release -j 2
+```
+
+The binary is at `target/release/kifune.exe`.
+
+Checks:
+
+```sh
+cargo fmt --check
+cargo clippy --all-targets -- -D warnings
+cargo test
+```
+
 ## License
 
 MIT. See [LICENSE](LICENSE).
+
+Not affiliated with or endorsed by T3 Code or boat.
