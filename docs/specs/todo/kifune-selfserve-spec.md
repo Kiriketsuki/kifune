@@ -38,7 +38,7 @@ Production code:
 - `src/config.rs:50-51`: defaults `allowed_owners: ["Kiriketsuki"]` and `github_user: "Kiriketsuki"`.
 
 Test data and docs (not behaviour, but must be neutral before the repo goes public):
-- `src/**` test modules use `Kiriketsuki/kifune` as sample input (`config.rs`, `doctor.rs`, `bootstrap/remote.rs`, `github.rs`, `list.rs`, `guard.rs`, `main.rs`, `state.rs`). `doctor.rs:258,275` names the employer account `octo-work`.
+- `src/**` test modules use `Kiriketsuki/kifune` as sample input (`config.rs`, `doctor.rs`, `bootstrap/remote.rs`, `github.rs`, `list.rs`, `guard.rs`, `main.rs`, `state.rs`). `doctor.rs:258,275` names a second, work GitHub account.
 - `tests/*.rs`: about 90 sample uses (guard 42, bootstrap_up 34, t3_parse 7, others 1 to 2).
 - `tests/fixtures/boat/get-ready.json`, `exec-clone-token.json`: account name, account id and creator name from a real boat reply.
 - `tests/t3_parse.rs` and docs: `C:\Users\<user>` paths from a real `t3.cmd`.
@@ -62,7 +62,7 @@ Test data and docs (not behaviour, but must be neutral before the repo goes publ
 ## Scope
 
 ### Must-Have
-- **No built-in identity**: `rg -i "kiriketsuki|example|example|00000000" src/` finds nothing. `up`, `down`, `exec`, `list` and `mcp` refuse to run without a config written by `init`, and the message names `kifune init`.
+- **No built-in identity**: a case-insensitive search of `src/` for the maintainer handle, user names and boat environment id finds nothing. `up`, `down`, `exec`, `list` and `mcp` refuse to run without a config written by `init`, and the message names `kifune init`.
 - **`kifune init`**: interactive by default, `--non-interactive` for scripts.
   - boat: use the API key from `KIFUNE_BOAT_API_KEY` or `--boat-api-key-stdin` when given. Otherwise drive the boat CLI: `boat login` (browser) if not signed in, `boat env new/set` to create or reuse an environment named `kifune` with GitHub off, agent logins on, secrets off, boat credentials off, inbound boat-only, then `boat api-key create kifune-<host> --preset ci --ttl 90d --env <id> --json`.
   - GitHub: `github_user` from `--github-user`, else `gh api user --jq .login`. `allowed_owners` from `--allow-owner` (repeatable), else `[github_user]`.
@@ -196,14 +196,14 @@ Feature: kifune self-serve release
 | T9  | dist setup and release workflow, CI adds macOS | High | T2 | done |
 | T10 | `scripts/cleanroom.sh`: fresh boat sandbox, install from an installer URL or a local binary, init non-interactive, doctor, up, down, timing. Pre-flight with a local Linux binary | High | T7, T8 | pending |
 | T11 | Open-source audit of files and reachable history. Propose the history plan to the user | High | T1, T5 | pending |
-| T12 | Release: tag, public flip (after T10 pre-flight and T11 pass), clean-room 3 of 3 against the public installer, reinstall on Windows and devbox, uninstall check | High | T9, T10, T11 | pending |
+| T12 | Release: tag, public flip (after T10 pre-flight and T11 pass), clean-room 3 of 3 against the public installer, reinstall on the maintainer Windows and Linux machines, uninstall check | High | T9, T10, T11 | pending |
 
 ---
 
 ## Exit Criteria
 
 - [ ] The clean-room run passes 3 out of 3, with the time to first success recorded
-- [ ] `rg -i "kiriketsuki|example|00000000" src/` finds nothing
+- [ ] A case-insensitive search of `src/` for the maintainer handle, user names and boat environment id finds nothing
 - [ ] CI is green on ubuntu-latest, windows-latest and macos-latest
 - [ ] A second `init` leaves the config file byte-for-byte the same
 - [ ] After `uninstall`, `claude mcp get kifune` fails and the key is gone from `boat api-key list`
