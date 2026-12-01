@@ -14,6 +14,14 @@ All notable changes to kifune are listed here. The format follows
 - `events.jsonl` in the data dir logs each `up`, delegated job and delete,
   with the boat cost read just before the delete (#9).
 
+### Fixed (event log)
+
+- A failed roll-over of `events.jsonl` no longer stops the log. kifune
+  warns and appends to the current file (#17).
+- `kifune stats` reads the log again when a roll-over happens during the
+  read, and the header names the oldest kept day once the log has rolled
+  over (#17).
+
 ### Upgrade notes
 
 - An older kifune that still runs, such as an MCP server started before the

@@ -68,10 +68,11 @@ pub fn render(r: &Report, style: Style, cs: Charset) -> String {
 }
 
 fn scope(r: &Report) -> String {
-    let since = r
-        .since
-        .as_deref()
-        .map_or("all time".to_string(), |d| format!("since {d}"));
+    let since = match (r.since.as_deref(), r.log_rotated, r.log_since.as_deref()) {
+        (Some(d), _, _) => format!("since {d}"),
+        (None, true, Some(d)) => format!("since {d}, the oldest event kept"),
+        _ => "all time".to_string(),
+    };
     let repo = r
         .repo
         .as_deref()
