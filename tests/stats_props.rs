@@ -78,6 +78,8 @@ fn up() -> impl Strategy<Value = Event> {
                 free_ram_mib: None,
                 governor_busy: None,
                 governor_slots: None,
+                error_code: None,
+                error_message: None,
             });
             // Half the up lines carry the v0.3 job and machine fields, so
             // the stats run on logs that mix old and new lines.

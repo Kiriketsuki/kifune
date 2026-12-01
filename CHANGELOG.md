@@ -8,6 +8,9 @@ All notable changes to kifune are listed here. The format follows
 
 ### Added
 
+- When `create` fails, the `up` line records the boat error code and a
+  short message. kifune runs `redact` on the message and cuts it to 200
+  characters. It never stores a raw response body (#25).
 - `kifune stats` shows a live `Plan` section from boat `GET /limits` and
   `GET /me`: the account, the VM hours left, the burn rate, a run-out
   forecast, the starts, the wallet and the kifune share. `--json` gives a
