@@ -163,22 +163,24 @@ jobs:
         shell: pwsh
         # The installer calls `exit 1` on failure, so a child pwsh runs it.
         # Under `iex`, that exit ends this step and skips the retries.
+        # Invoke-WebRequest retries only status codes 304 and 400 to 599, so
+        # only the outer loop retries an HTTP 618. It makes 5 tries (#49).
         run: |
           $ErrorActionPreference = 'Stop'
           $url = 'https://github.com/axodotdev/cargo-dist/releases/download/v0.34.0/cargo-dist-installer.ps1'
           $installer = Join-Path $env:RUNNER_TEMP 'cargo-dist-installer.ps1'
-          for ($try = 1; $try -le 3; $try++) {
+          for ($try = 1; $try -le 5; $try++) {
             try {
               Invoke-WebRequest -Uri $url -OutFile $installer -MaximumRetryCount 5 -RetryIntervalSec 10
-              pwsh -NoProfile -NonInteractive -File $installer
+              pwsh -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $installer
               if ($LASTEXITCODE -eq 0) { exit 0 }
-              Write-Warning "dist install try $try of 3 failed: installer exit code $LASTEXITCODE"
+              Write-Warning "dist install try $try of 5 failed: installer exit code $LASTEXITCODE"
             } catch {
-              Write-Warning "dist install try $try of 3 failed: $_"
+              Write-Warning "dist install try $try of 5 failed: $_"
             }
-            if ($try -lt 3) { Start-Sleep -Seconds (30 * $try) }
+            if ($try -lt 5) { Start-Sleep -Seconds (30 * $try) }
           }
-          Write-Error 'dist install failed after 3 tries'
+          Write-Error 'dist install failed after 5 tries'
           exit 1
       # Get the dist-manifest
       - name: Fetch local artifacts

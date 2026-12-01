@@ -45,3 +45,27 @@ jobs:
       # token and no secret.
       - run: cargo install cargo-audit --locked
       - run: cargo audit
+
+  release-edits:
+    name: release.yml keeps the dist install edits
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+      # `dist generate` rewrites release.yml and drops the retry steps with no
+      # warning. This check fails when the "kifune edit (#45)" steps are gone,
+      # or when the build job runs the generated install line again (#49).
+      - name: Check the release.yml dist install edits
+        shell: bash
+        run: |
+          set -euo pipefail
+          f=.github/workflows/release.yml
+          n=$(grep -c 'kifune edit (#45)' "$f" || true)
+          if [ "$n" -lt 2 ]; then
+            echo "::error file=$f::release.yml lacks the 'kifune edit (#45)' install steps. Put them back. See dist-workspace.toml."
+            exit 1
+          fi
+          if grep -qE '^\s*run: \$\{\{ matrix\.install_dist\.run \}\}' "$f"; then
+            echo "::error file=$f::build-local-artifacts runs matrix.install_dist.run again. Put the 'kifune edit (#45)' install steps back."
+            exit 1
+          fi
+          echo "release.yml keeps $n 'kifune edit (#45)' markers"
