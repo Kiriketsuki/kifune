@@ -172,3 +172,21 @@ fn every_line_fits_80_columns() {
         }
     }
 }
+
+#[test]
+fn a_rolled_log_names_its_oldest_day_instead_of_all_time() {
+    let r = report(&Filter::default());
+    assert_eq!(r.log_since.as_deref(), Some("2026-11-02"));
+    let plain = render::render(&r, Style::Sectioned, Charset::Ascii);
+    assert!(plain.starts_with("kifune stats: all time"), "{plain}");
+    let rolled = Report {
+        log_rotated: true,
+        ..r
+    };
+    let text = render::render(&rolled, Style::Sectioned, Charset::Ascii);
+    let head = text.lines().next().unwrap();
+    assert_eq!(
+        head,
+        "kifune stats: since 2026-11-02, the oldest event kept (UTC+08:00)"
+    );
+}

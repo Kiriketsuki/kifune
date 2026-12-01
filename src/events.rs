@@ -20,7 +20,8 @@ mod log;
 
 pub use local::utc_offset_minutes;
 pub use log::{
-    EVENTS_FILE, OLD_EVENTS_FILE, ROTATE_AT, append, old_path, parse, path, read, read_dir, record,
+    EVENTS_FILE, LogRead, OLD_EVENTS_FILE, ROTATE_AT, append, old_path, parse, path, read,
+    read_dir, record,
 };
 
 /// The schema version of each line.

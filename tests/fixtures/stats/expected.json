@@ -4,6 +4,8 @@
   "tz_offset_min": 480,
   "since": null,
   "repo": null,
+  "log_rotated": false,
+  "log_since": "2026-11-02",
   "totals": {
     "runs": 68,
     "refused": 2,

@@ -44,12 +44,45 @@ the earliest line wins.
 kifune stamps `at` inside the lock, so the line order matches the time
 order. A write after a torn line first ends that line, so the new line
 stays whole. The reader reads the file line by line and skips a line
-that is not UTF-8. The log rolls over to `events.jsonl.1` at 10 MB, and
-kifune keeps one rolled file. `kifune stats` reads both.
+that is not UTF-8.
+
+### Roll-over and history
+
+The log rolls over to `events.jsonl.1` at 10 MB, and kifune keeps one
+rolled file. A line is about 500 bytes, so the two files hold about 40,000
+events. `kifune stats` reads both.
+
+- **A failed roll-over never stops the log.** On Windows an antivirus scan
+  or the indexer can hold the file open, and the rename fails. kifune then
+  prints a warning and appends to the current file. The next append tries
+  the roll-over again.
+- **`stats` takes no lock.** It reads `.1`, then the current file, and
+  then checks that `.1` did not change. A roll-over in between changes the
+  size or the time of `.1`, so `stats` reads both files again, up to three
+  times.
+- **A second roll-over drops the oldest events.** Totals, records and
+  streaks then cover only the events still in the two files. When `.1`
+  exists, the report header says `since <date>, the oldest event kept`
+  in place of `all time`. `--json` gives `log_rotated` and `log_since`.
+
+### Lost lines
 
 A failed log write is tried three times, then prints a warning. It never
 stops a delete or an `up`. A crash between the delete and the write loses
 that one line.
+
+kifune does not write a pending `down` marker before the delete. The
+marker would close the crash window above, but it costs more than it saves:
+
+- The marker is a `state.json` write on the delete path. The state lock
+  can make that write wait up to 10 s, and no stats work may delay a
+  delete that costs money.
+- A sandbox that state does not track has no entry to carry the marker.
+  It would need a new list in the state schema.
+- An older kifune that runs during an update rewrites `state.json` and
+  drops fields it does not know, so the marker can vanish anyway.
+- The window it closes is short: one local file append right after the
+  delete. The retries already cover a failed append.
 
 ### Reasons
 
@@ -212,6 +245,8 @@ field raises `schema`. A new field does not.
 | `generated_at` | unix seconds |
 | `tz_offset_min` | number |
 | `since`, `repo` | string or null: the filters |
+| `log_rotated` | true when the log has rolled over, so the report may not cover all time |
+| `log_since` | string or null: the local date of the oldest event in the log |
 | `totals` | `runs`, `refused`, `linked`, `failed`, `failures_by_step` (object of step to count), `sandboxes_deleted`, `sandbox_seconds`, `cost_micros`, `sandboxes_with_cost`, `cost_sources` (object of `usage`, `list`, `none` to count) |
 | `link_ms`, `job_secs` | null, or `count`, `p50`, `p95`, `max` |
 | `link_histogram` | array of `lo_secs`, `hi_secs` (null for the open bucket), `count` |

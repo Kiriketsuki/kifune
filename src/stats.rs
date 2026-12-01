@@ -122,6 +122,12 @@ pub struct Report {
     pub tz_offset_min: i32,
     pub since: Option<String>,
     pub repo: Option<String>,
+    /// True when the log has rolled over. The report then covers only the
+    /// events from `log_since` on, not all time.
+    pub log_rotated: bool,
+    /// The local date of the oldest event in the log, or null for an empty
+    /// log.
+    pub log_since: Option<String>,
     pub totals: Totals,
     pub link_ms: Option<Dist>,
     pub link_histogram: Vec<Bucket>,
@@ -164,6 +170,11 @@ pub fn compute(events: &[Event], filter: &Filter, clock: Clock) -> Report {
         generated_at: clock.now,
         tz_offset_min: clock.tz_offset_min,
         since: filter.since.map(calendar::date_text),
+        log_rotated: false,
+        log_since: events
+            .iter()
+            .min_by_key(|e| e.at)
+            .map(|e| calendar::date_text(calendar::local_day(e.at, e.tz_offset_min))),
         repo: filter.repo.clone(),
         totals: totals(&runs, refused.len() as u64, &tds),
         link_ms: math::dist(&links),

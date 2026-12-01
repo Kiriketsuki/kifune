@@ -69,13 +69,17 @@ pub fn parse_style(text: &str) -> Result<Style> {
 pub fn run(o: &Options) -> Result<i32> {
     let filter = filter(o)?;
     let dir = config::data_dir()?;
-    let log = events::read_dir(&dir)?;
+    let read = events::read_dir(&dir)?;
+    let log = read.events;
     let now = reaper::now_secs();
     let clock = Clock {
         now,
         tz_offset_min: events::utc_offset_minutes(now),
     };
-    let report = stats::compute(&log, &filter, clock);
+    let report = stats::Report {
+        log_rotated: read.rotated,
+        ..stats::compute(&log, &filter, clock)
+    };
     if o.json {
         println!("{}", serde_json::to_string_pretty(&report)?);
         return Ok(0);

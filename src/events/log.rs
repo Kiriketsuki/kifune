@@ -57,7 +57,15 @@ fn append_with_limit(store: &Store, event: &Event, limit: u64) -> Result<()> {
             ..event.clone()
         };
         let line = serde_json::to_string(&stamped)? + "\n";
-        rotate_if_full(&file, &old, limit)?;
+        // On Windows an antivirus scan or the indexer can hold the file
+        // open, and the rename then fails. The line still goes into the
+        // current file, and the next append tries the rotation again.
+        if let Err(e) = rotate_if_full(&file, &old, limit) {
+            eprintln!(
+                "kifune: cannot roll over the stats log, it keeps growing: {}",
+                redact(&e.to_string())
+            );
+        }
         append_line(&file, line.as_bytes())
     })
 }
@@ -123,11 +131,56 @@ fn ends_with_newline(f: &mut File) -> Result<bool> {
     Ok(last[0] == b'\n')
 }
 
+/// How many times `read_dir` tries to read both files with no rotation
+/// in between.
+const READ_TRIES: u32 = 3;
+
+/// The events of both log files, oldest first.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LogRead {
+    pub events: Vec<Event>,
+    /// True when `events.jsonl.1` exists. The log has rolled over at least
+    /// once, so a second roll-over can already have dropped older events.
+    pub rotated: bool,
+}
+
 /// Reads the rotated log, then the current log, from the data dir `dir`.
-pub fn read_dir(dir: &Path) -> Result<Vec<Event>> {
-    let old = read(&dir.join(OLD_EVENTS_FILE))?;
-    let current = read(&dir.join(EVENTS_FILE))?;
-    Ok(old.into_iter().chain(current).collect())
+///
+/// It takes no lock, so `kifune stats` never writes to the data dir. A
+/// rotation between the two reads would move the current file to `.1`
+/// after `.1` was read, and its events would be lost from this read. The
+/// rotation always changes the size or the time of `.1`, so `read_dir`
+/// checks `.1` before and after and reads again when it changed.
+pub fn read_dir(dir: &Path) -> Result<LogRead> {
+    let old = dir.join(OLD_EVENTS_FILE);
+    let mut last = None;
+    for _ in 0..READ_TRIES {
+        let before = file_stamp(&old);
+        let events: Vec<Event> = read(&old)?
+            .into_iter()
+            .chain(read(&dir.join(EVENTS_FILE))?)
+            .collect();
+        let after = file_stamp(&old);
+        let read = LogRead {
+            events,
+            rotated: after.is_some(),
+        };
+        if before == after {
+            return Ok(read);
+        }
+        last = Some(read);
+    }
+    Ok(last.unwrap_or(LogRead {
+        events: Vec::new(),
+        rotated: false,
+    }))
+}
+
+/// The size and the time of a file, or `None` when it does not exist.
+fn file_stamp(file: &Path) -> Option<(u64, Option<std::time::SystemTime>)> {
+    fs::metadata(file)
+        .ok()
+        .map(|m| (m.len(), m.modified().ok()))
 }
 
 /// Reads every line that this kifune understands, one line at a time. A
@@ -225,7 +278,32 @@ mod tests {
         }
         assert!(old_path(&store).exists());
         assert_eq!(read(&path(&store)).unwrap().len(), 1);
-        assert_eq!(read_dir(&dir).unwrap().len(), 2, "one rotated file is kept");
+        let both = read_dir(&dir).unwrap();
+        assert_eq!(both.events.len(), 2, "one rotated file is kept");
+        assert!(both.rotated);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_failed_rotation_still_appends() {
+        let (dir, store) = temp_store("rotfail");
+        append(&store, &down_event()).unwrap();
+        // A non-empty directory in place of `events.jsonl.1` makes the
+        // rename fail on every OS, like a file that another process holds.
+        fs::create_dir_all(old_path(&store)).unwrap();
+        fs::write(old_path(&store).join("held"), "x").unwrap();
+        append_with_limit(&store, &down_event(), 1).unwrap();
+        append_with_limit(&store, &down_event(), 1).unwrap();
+        assert_eq!(read(&path(&store)).unwrap().len(), 3, "no line is lost");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn read_dir_without_a_rotation_is_not_rotated() {
+        let (dir, store) = temp_store("norot");
+        append(&store, &down_event()).unwrap();
+        let got = read_dir(&dir).unwrap();
+        assert_eq!((got.events.len(), got.rotated), (1, false));
         fs::remove_dir_all(&dir).unwrap();
     }
 
