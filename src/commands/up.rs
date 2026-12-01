@@ -13,18 +13,25 @@ use crate::guard;
 use crate::state::Store;
 use crate::t3::ProcessT3;
 
-/// Returns the process exit code on success.
-pub fn run(repo: &str, git_ref: Option<&str>) -> Result<i32> {
+/// Returns the process exit code on success. `explicit` is the reason
+/// for an owner in `explicit_owners`, from `--explicit`.
+pub fn run(repo: &str, git_ref: Option<&str>, explicit: Option<&str>) -> Result<i32> {
     let cfg = config::load()?;
     let parsed = guard::parse(repo)?;
-    guard::check(&parsed, &cfg.allowed_owners)?;
+    guard::authorize(&parsed, &cfg, explicit)?;
     if let Some(r) = git_ref {
         bootstrap::check_git_ref(r)?;
     }
     let boat = HttpBoat::new(cfg.api_base.clone(), config::api_key()?);
     let t3 = ProcessT3::discover()?;
     let store = Store::open(&config::data_dir()?);
-    let outcome = bootstrap::up(&boat, &t3, &GhCli, &cfg, &parsed, git_ref, &store)?;
+    let deps = bootstrap::Deps {
+        boat: &boat,
+        t3: &t3,
+        gh: &GhCli,
+        store: &store,
+    };
+    let outcome = bootstrap::up(&deps, &cfg, &parsed, git_ref, explicit)?;
     println!("{}", serde_json::to_string(&outcome)?);
     Ok(0)
 }

@@ -57,6 +57,7 @@ fn every_key_reads_its_env_variable() {
     let dir = TempDir::new("cfg-env");
     let env = env_of(&[
         ("KIFUNE_ALLOWED_OWNERS", "octo-user, octo-org"),
+        ("KIFUNE_EXPLICIT_OWNERS", "example-org:example-user"),
         ("KIFUNE_GITHUB_USER", "octo-user"),
         ("KIFUNE_GH_SIGNIN", "true"),
         ("KIFUNE_IDLE_MINUTES", "15"),
@@ -71,6 +72,11 @@ fn every_key_reads_its_env_variable() {
     let r = config::resolve_in(dir.path(), &env, &[]).unwrap();
     let c = &r.config;
     assert_eq!(c.allowed_owners, vec!["octo-user", "octo-org"]);
+    let explicit = config::ExplicitOwner {
+        owner: "example-org".into(),
+        github_user: "example-user".into(),
+    };
+    assert_eq!(c.explicit_owners, vec![explicit]);
     assert_eq!(c.github_user, "octo-user");
     assert!(c.gh_signin);
     assert_eq!((c.idle_minutes, c.ttl_minutes), (15, 90));
@@ -230,4 +236,23 @@ fn table_shows_every_key_and_the_setup_state() {
         line.contains("\"small\"") && line.ends_with("flag"),
         "{line}"
     );
+}
+
+/// `merge` runs `validate` on the merged layers, so an owner that a flag or
+/// an env variable puts in both owner lists is an error.
+#[test]
+fn flag_and_env_cannot_put_an_owner_in_both_lists() {
+    let dir = TempDir::new("cfg-explicit-both");
+    let flags = vec![
+        "allowed_owners=octo-user,example-org".to_string(),
+        "explicit_owners=Example-Org:example-user".to_string(),
+    ];
+    let err = config::resolve_in(dir.path(), &env_of(&[]), &flags).unwrap_err();
+    assert!(err.to_string().contains("explicit_owners"), "{err}");
+    let env = env_of(&[
+        ("KIFUNE_ALLOWED_OWNERS", "example-org"),
+        ("KIFUNE_EXPLICIT_OWNERS", "example-org:example-user"),
+    ]);
+    let err = config::resolve_in(dir.path(), &env, &[]).unwrap_err();
+    assert!(err.to_string().contains("explicit_owners"), "{err}");
 }

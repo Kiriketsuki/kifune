@@ -49,7 +49,8 @@ kifune doctor   # one line per check, with the fix command for each problem
 Then ask your agent: *"Run `cargo test` on a boat sandbox."*
 
 kifune works only on repos whose owner is in `allowed_owners`. The default is
-your own GitHub login.
+your own GitHub login. An owner in `explicit_owners` works only when you ask
+for it in that request. See [Explicit owners](#explicit-owners).
 
 ## See it run
 
@@ -255,7 +256,7 @@ kifune down all
 | `kifune init` | Set up boat, GitHub, T3 and the MCP entries |
 | `kifune doctor [--json]` | Check the local setup |
 | `kifune config show` | Print each config key, its value and its layer |
-| `kifune up --repo <repo> [--ref <branch>]` | Start a sandbox and link it to T3 |
+| `kifune up --repo <repo> [--ref <branch>] [--explicit <request>]` | Start a sandbox and link it to T3. `--explicit` is for an owner in `explicit_owners` |
 | `kifune down <id\|all>` | Unlink and delete one sandbox, or all of them |
 | `kifune list [--json]` | Show the managed sandboxes with state, age, idle time and cost |
 | `kifune reap` | Run one reaper pass |
@@ -309,6 +310,7 @@ values as you type.
 | `version` | `2` | `2` |
 | `allowed_owners` | none, set by `init` | A non-empty list of GitHub owners. Each matches `[A-Za-z0-9_.-]+` |
 | `github_user` | none, set by `init` | One GitHub login that matches `[A-Za-z0-9_.-]+` |
+| `explicit_owners` | `[]` | A list of `{"owner", "github_user"}` objects. See [Explicit owners](#explicit-owners). `init` never adds an entry |
 | `gh_signin` | `false` | `true` signs `gh` in on the sandbox as `github_user` |
 | `idle_minutes` | `10` | 1 to 1440 |
 | `ttl_minutes` | `60` | 5 to 10080, and greater than `idle_minutes` |
@@ -388,6 +390,48 @@ active local `gh` account.
   Agents on the sandbox can then commit, push and open PRs. kifune rolls back
   if `gh` signs in as a different account.
 
+### Explicit owners
+
+Some repos belong to an owner that you want to offload only when you ask for
+it, such as an employer org. A permanent entry in `allowed_owners` lets an
+agent offload that owner's code without asking. Put the owner in
+`explicit_owners` instead, with the GitHub account that can clone its repos:
+
+```json
+"explicit_owners": [{"owner": "example-org", "github_user": "example-user"}]
+```
+
+You can also set it for one run with
+`--config-set explicit_owners=example-org:example-user`, or with
+`KIFUNE_EXPLICIT_OWNERS`. A comma separates two entries.
+
+For an owner in this list:
+
+- The guard refuses the repo unless the request carries a reason that is not
+  blank: `kifune up --explicit "<request>"`, or `explicit_reason` in the MCP
+  tool `boat_up`. The reason must quote your own words from the current
+  request. The MCP tool description tells the agent never to infer it.
+- kifune writes one `explicit` line to the event log `events.jsonl` in the
+  data directory, before it creates the sandbox. The line holds the time,
+  the repo, the token account, the install id and the reason. If kifune
+  cannot write the line, `up` stops. See [docs/stats.md](docs/stats.md).
+- kifune clones with the token of the entry's `github_user`, from
+  `gh auth token --user <github_user>`. It never uses the active `gh`
+  account.
+- `gh_signin` is always off, whatever the config says. Agents on the sandbox
+  can then not push to that owner.
+- `kifune doctor` prints one INFO line per entry, and says whether `gh` holds
+  a token for its `github_user`.
+
+An owner cannot be in both `allowed_owners` and `explicit_owners`.
+
+`kifune up` refuses a request with no reason, or one with no visible text, with exit code
+2. The MCP tool result holds the same text without the `kifune: ` prefix.
+
+```text
+kifune: refused: repo owner "example-org" needs an explicit request. Pass the user's own words from this request with kifune up --explicit "<request>" or boat_up explicit_reason
+```
+
 ## Supported T3 versions
 
 kifune supports T3 Code `>=0.1.13, <0.2.0`. Nightly builds of a version in
@@ -420,7 +464,10 @@ human at the sandbox:
   no one sees.
 - boat injects your Claude and Codex logins into the sandbox as real tokens.
   The paid boat credentials proxy avoids this. kifune does not turn it on.
-- `gh` sign-in on the sandbox is off by default.
+- `gh` sign-in on the sandbox is off by default, and always off for an
+  owner in `explicit_owners`.
+- An owner in `explicit_owners` needs an explicit request each time, and
+  kifune logs each use to the event log.
 - The boat API key from `init` works only in one boat environment and expires
   after 90 days. kifune never sends it to the sandbox.
 - The repo guard and one shell quoting helper stop command injection through

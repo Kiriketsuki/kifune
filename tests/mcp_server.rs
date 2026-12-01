@@ -8,7 +8,7 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use fakes::{FakeBoat, FakeT3, Log, TempDir, calls};
-use kifune::config::Config;
+use kifune::config::{Config, ExplicitOwner};
 use kifune::github::GitHubToken;
 use kifune::mcp::{Ctx, Options, serve_with};
 use serde_json::{Value, json};
@@ -20,6 +20,10 @@ fn test_config() -> Config {
         allowed_owners: vec!["octo-user".into()],
         github_user: "octo-user".into(),
         install_id: fakes::INSTALL_ID.into(),
+        explicit_owners: vec![ExplicitOwner {
+            owner: "example-org".into(),
+            github_user: "example-user".into(),
+        }],
         ..Config::default()
     }
 }
@@ -124,11 +128,19 @@ fn legacy_handshake_then_tool_list() {
     );
     assert!(
         text.contains(
-            "On the sandbox, gh and git are signed in as octo-user. \
+            "For the owners above, gh and git on the sandbox are signed in as octo-user. \
              Agents there can commit, push, and open PRs."
         ),
         "{text}"
     );
+    assert!(
+        text.contains(
+            "work only when the user asks for them in the current request: example-org. \
+             For them, pass explicit_reason"
+        ),
+        "{text}"
+    );
+    assert!(!text.contains("  "), "no padded spaces: {text}");
     check_tool_list(&out[1]["result"]["tools"]);
     assert!(calls(&log).is_empty());
 }
@@ -146,6 +158,13 @@ fn check_tool_list(tools: &Value) {
         assert!(t["description"].is_string());
     }
     assert_eq!(tools[0]["inputSchema"]["required"], json!(["repo"]));
+    let reason = &tools[0]["inputSchema"]["properties"]["explicit_reason"];
+    assert_eq!(reason["type"], "string");
+    let doc = reason["description"].as_str().unwrap();
+    assert!(
+        doc.contains("own words") && doc.contains("Never infer"),
+        "{doc}"
+    );
     let timeout = &tools[3]["inputSchema"]["properties"]["timeout_seconds"];
     assert_eq!(timeout["type"], "integer");
     assert_eq!(
@@ -189,6 +208,31 @@ fn refused_repo_is_a_tool_error_with_zero_boat_calls() {
     );
     assert!(text.contains("octo-user"), "{text}");
     assert!(calls(&log).is_empty(), "{:?}", calls(&log));
+}
+
+#[test]
+fn explicit_owner_without_a_reason_is_a_tool_error_with_zero_calls() {
+    let want = format!(
+        "refused: {}",
+        kifune::guard::explicit_refusal("example-org")
+    );
+    let cases = [
+        json!({"repo": "example-org/x"}),
+        json!({"repo": "example-org/x", "explicit_reason": null}),
+        json!({"repo": "example-org/x", "explicit_reason": "   "}),
+    ];
+    for args in cases {
+        let log = Log::default();
+        let out = session(FakeBoat::new(&log), &log, &[call(8, "boat_up", args)]);
+        assert_eq!(out[0]["result"]["isError"], true);
+        assert_eq!(text_of(&out[0]), want);
+        assert!(calls(&log).is_empty(), "{:?}", calls(&log));
+    }
+    let log = Log::default();
+    let bad = json!({"repo": "example-org/x", "explicit_reason": 5});
+    let out = session(FakeBoat::new(&log), &log, &[call(9, "boat_up", bad)]);
+    assert_eq!(text_of(&out[0]), "explicit_reason must be a string");
+    assert!(calls(&log).is_empty());
 }
 
 #[test]

@@ -8,7 +8,8 @@ behaviour, the text describes the release behaviour and says so.
 ## How kifune works, in short
 
 1. An agent on the local machine calls `kifune up` or the MCP tool `boat_up`.
-2. kifune checks the repo owner against `allowed_owners`.
+2. kifune checks the repo owner against `allowed_owners`, and against
+   `explicit_owners` when the request carries an explicit reason.
 3. kifune asks boat for a sandbox in the boat environment `kifune`.
 4. kifune installs T3 Code on the sandbox and starts `t3 serve` on
    `127.0.0.1:3773`.
@@ -209,6 +210,30 @@ environment. That is part of T3 Code.
   GitHub user, or to the `--allow-owner` values. The guard refuses every other
   owner before any boat call. The MCP server instructions name the allowed
   owners, so agents know the limit.
+- `explicit_owners` gate: an owner in this list passes the guard only when
+  the request carries a reason (`kifune up --explicit` or
+  `boat_up explicit_reason`). kifune first removes control characters, format
+  characters, blank fillers and ANSI escapes. The rest must hold at least 8
+  characters and a letter or a digit.
+- The reason is an attestation, not a control. kifune cannot prove that the
+  user asked. An agent that can run a shell or call the MCP tool can pass any
+  string, including a made-up request. The gate stops an agent that follows
+  its instructions. It does not stop an agent that ignores them.
+- Mitigations for that gap:
+  - Audit log: before it creates the sandbox, kifune writes each use as an
+    `explicit` line to the event log `events.jsonl`. The line holds the
+    time, the repo, the token account, the install id and the reason. If the
+    write fails, `up` stops. kifune masks keys and tokens in the reason and
+    removes control characters and escapes first. The user reads these lines
+    to check each use.
+  - Tool description: the `boat_up` description and the MCP server
+    instructions tell the agent to quote the user's own words from the
+    current request, and never to infer or reuse a reason.
+  - No push from the sandbox: for these owners, kifune clones with the token
+    of the entry's `github_user` and keeps `gh_signin` off. Agents on the
+    sandbox cannot push to that owner.
+- Not built yet: a confirmation outside the agent's channel, such as a
+  prompt that only the user can answer. That is a follow-up.
 
 ### R9. Orphan sandboxes and cost
 

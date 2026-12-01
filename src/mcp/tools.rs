@@ -18,6 +18,10 @@ use crate::install;
 use crate::reaper;
 
 const DEFAULT_EXEC_TIMEOUT: u64 = 120;
+
+/// The `explicit_reason` description. The model reads it, so it says what
+/// the value must be and that it must never be made up.
+const EXPLICIT_REASON_DOC: &str = "Only for an owner in explicit_owners. Quote the user's own words from the current request that ask to run this repo on a sandbox. Never infer it, never reuse an earlier request, and never write it yourself. Leave it out when the user did not ask in this request. kifune logs it for the user to audit.";
 const MAX_EXEC_TIMEOUT: u64 = 600;
 
 /// What a tool returns: the text for the model and the error flag.
@@ -31,7 +35,8 @@ pub fn definitions() -> Value {
             "Start a boat.dev sandbox for a GitHub repo, link it to T3 Code, and return {sandboxId, environmentId, projectId, projectPath, url}. Pass environmentId and projectId as the delegate_task target. Push local changes first.",
             json!({
                 "repo": {"type": "string", "description": "owner/name or a github.com URL"},
-                "ref": {"type": "string", "description": "Branch or tag to clone. Default: the default branch"}
+                "ref": {"type": "string", "description": "Branch or tag to clone. Default: the default branch"},
+                "explicit_reason": {"type": "string", "description": EXPLICIT_REASON_DOC}
             }),
             &["repo"]
         ),
@@ -116,25 +121,35 @@ fn str_arg<'a>(args: &'a Map<String, Value>, key: &str) -> Result<&'a str, Strin
 }
 
 /// Runs the guard before anything else, so a refused repo makes no boat
-/// or T3 call. bootstrap checks the ref characters itself.
+/// or T3 call. An explicit owner needs `explicit_reason`. bootstrap checks
+/// the ref characters itself.
 fn boat_up(args: &Map<String, Value>, ctx: &Ctx, opts: &Options) -> Outcome {
     let repo = guard::parse(str_arg(args, "repo")?).map_err(|e| e.to_string())?;
-    guard::check(&repo, &ctx.cfg.allowed_owners).map_err(|e| e.to_string())?;
+    let explicit = explicit_arg(args)?;
+    guard::authorize(&repo, &ctx.cfg, explicit).map_err(|e| e.to_string())?;
     let git_ref = match args.get("ref") {
         None | Some(Value::Null) => None,
         Some(_) => Some(str_arg(args, "ref")?),
     };
-    let out = bootstrap::up(
-        ctx.boat.as_ref(),
-        ctx.t3.as_ref(),
-        opts.gh.as_ref(),
-        &ctx.cfg,
-        &repo,
-        git_ref,
-        &ctx.store,
-    )
-    .map_err(|e| e.to_string())?;
+    let deps = bootstrap::Deps {
+        boat: ctx.boat.as_ref(),
+        t3: ctx.t3.as_ref(),
+        gh: opts.gh.as_ref(),
+        store: &ctx.store,
+    };
+    let out =
+        bootstrap::up(&deps, &ctx.cfg, &repo, git_ref, explicit).map_err(|e| e.to_string())?;
     serde_json::to_string(&out).map_err(|e| e.to_string())
+}
+
+/// Reads `explicit_reason` as given. A blank value passes through, so the
+/// guard refuses it with the explicit owner refusal, not a generic one.
+fn explicit_arg(args: &Map<String, Value>) -> Result<Option<&str>, String> {
+    match args.get("explicit_reason") {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(s)) => Ok(Some(s.as_str())),
+        Some(_) => Err("explicit_reason must be a string".to_string()),
+    }
 }
 
 fn boat_list(ctx: &Ctx) -> Outcome {

@@ -3,7 +3,12 @@
 //! The guard runs before any boat or network call. The owner and the name
 //! later go into a remote shell string, so `parse` accepts only a small safe
 //! character set. That check blocks command injection at the source.
+//!
+//! `authorize` adds the explicit owners. An owner in `explicit_owners`
+//! passes only when the call carries a reason that is not blank. The
+//! caller runs `parse`, then `authorize`, before any network call.
 
+use crate::config::Config;
 use crate::error::{Error, Result};
 
 /// The longest owner or name that the guard accepts. GitHub limits are
@@ -77,6 +82,158 @@ pub fn check(r: &RepoRef, allowed: &[String]) -> Result<()> {
         r.owner,
         allowed.join(", ")
     )))
+}
+
+/// How a repo passed the guard.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Access {
+    /// The owner is in `allowed_owners`.
+    Allowed,
+    /// The owner is in `explicit_owners`, and the call carried `reason`.
+    /// `github_user` is the account of the matching entry.
+    Explicit { github_user: String, reason: String },
+}
+
+impl Access {
+    /// Returns the config that `up` runs with. For an explicit owner, the
+    /// token account is the one of the entry, and `gh_signin` is off
+    /// whatever the config says, so agents on the sandbox cannot push as
+    /// that account. An allowed owner keeps the config as it is.
+    pub fn effective(&self, cfg: &Config) -> Config {
+        match self {
+            Access::Allowed => cfg.clone(),
+            Access::Explicit { github_user, .. } => Config {
+                github_user: github_user.clone(),
+                gh_signin: false,
+                ..cfg.clone()
+            },
+        }
+    }
+
+    /// The reason of an explicit owner, else `None`.
+    pub fn reason(&self) -> Option<&str> {
+        match self {
+            Access::Allowed => None,
+            Access::Explicit { reason, .. } => Some(reason),
+        }
+    }
+}
+
+/// Returns the refusal for an explicit owner with no reason or a blank one.
+pub fn explicit_refusal(owner: &str) -> String {
+    format!(
+        "repo owner {owner:?} needs an explicit request. Pass the user's own words from this request with kifune up --explicit \"<request>\" or boat_up explicit_reason"
+    )
+}
+
+/// The fewest characters that a cleaned explicit reason must hold.
+pub const MIN_REASON_CHARS: usize = 8;
+
+/// Returns the refusal for an explicit reason that is too short after
+/// `clean_reason`, or that holds no letter or digit.
+pub fn weak_reason_refusal(owner: &str) -> String {
+    format!(
+        "the explicit reason for repo owner {owner:?} must quote the user's request: at least {MIN_REASON_CHARS} visible characters, with a letter or a digit"
+    )
+}
+
+/// Removes ANSI escape sequences, control characters, format (Cf)
+/// characters and blank fillers, then trims white space. A reason of only
+/// invisible characters becomes empty, so it cannot pass the guard. The
+/// log then also holds no escape that could change a terminal.
+pub fn clean_reason(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut chars = s.chars();
+    while let Some(c) = chars.next() {
+        if c == '\u{1b}' {
+            skip_escape(&mut chars);
+        } else if !is_invisible(c) {
+            out.push(c);
+        }
+    }
+    out.trim().to_string()
+}
+
+/// Skips the rest of an escape sequence after ESC: a CSI sequence up to
+/// its final byte, an OSC sequence up to BEL or ESC, or one more character.
+fn skip_escape(chars: &mut std::str::Chars<'_>) {
+    let end: fn(char) -> bool = match chars.next() {
+        Some('[') => |c| ('\u{40}'..='\u{7e}').contains(&c),
+        Some(']') => |c| c == '\u{7}' || c == '\u{1b}',
+        _ => return,
+    };
+    for c in chars.by_ref() {
+        if end(c) {
+            return;
+        }
+    }
+}
+
+/// True for a control character, a Unicode format (Cf) character, or a
+/// character that renders as blank space but counts as a letter or symbol.
+fn is_invisible(c: char) -> bool {
+    const CF: &[(u32, u32)] = &[
+        (0x00AD, 0x00AD),
+        (0x0600, 0x0605),
+        (0x061C, 0x061C),
+        (0x06DD, 0x06DD),
+        (0x070F, 0x070F),
+        (0x0890, 0x0891),
+        (0x08E2, 0x08E2),
+        (0x180E, 0x180E),
+        (0x200B, 0x200F),
+        (0x202A, 0x202E),
+        (0x2060, 0x2064),
+        (0x2066, 0x206F),
+        (0xFEFF, 0xFEFF),
+        (0xFFF9, 0xFFFB),
+        (0x110BD, 0x110BD),
+        (0x110CD, 0x110CD),
+        (0x13430, 0x1343F),
+        (0x1BCA0, 0x1BCA3),
+        (0x1D173, 0x1D17A),
+        (0xE0001, 0xE0001),
+        (0xE0020, 0xE007F),
+    ];
+    // Blank fillers: the combining grapheme joiner, the Hangul fillers, the
+    // Khmer inherent vowels and the blank Braille pattern.
+    const BLANK: &[u32] = &[
+        0x034F, 0x115F, 0x1160, 0x17B4, 0x17B5, 0x2800, 0x3164, 0xFFA0,
+    ];
+    let n = u32::from(c);
+    c.is_control() || CF.iter().any(|&(lo, hi)| (lo..=hi).contains(&n)) || BLANK.contains(&n)
+}
+
+/// Checks the owner against both owner lists. An allowed owner passes and
+/// ignores `reason`. An explicit owner passes only with a reason that,
+/// after `clean_reason`, holds at least `MIN_REASON_CHARS` characters and
+/// a letter or a digit. The access keeps the cleaned reason. Any other
+/// owner gets the `check` refusal. The match ignores case. This function
+/// makes no network call.
+pub fn authorize(r: &RepoRef, cfg: &Config, reason: Option<&str>) -> Result<Access> {
+    if check(r, &cfg.allowed_owners).is_ok() {
+        return Ok(Access::Allowed);
+    }
+    let Some(entry) = cfg
+        .explicit_owners
+        .iter()
+        .find(|e| e.owner.eq_ignore_ascii_case(&r.owner))
+    else {
+        return check(r, &cfg.allowed_owners).map(|()| Access::Allowed);
+    };
+    let cleaned = reason.map(clean_reason).unwrap_or_default();
+    if cleaned.is_empty() {
+        return Err(Error::Guard(explicit_refusal(&r.owner)));
+    }
+    let strong =
+        cleaned.chars().count() >= MIN_REASON_CHARS && cleaned.chars().any(char::is_alphanumeric);
+    if !strong {
+        return Err(Error::Guard(weak_reason_refusal(&r.owner)));
+    }
+    Ok(Access::Explicit {
+        github_user: entry.github_user.clone(),
+        reason: cleaned,
+    })
 }
 
 /// Returns the `owner/name` part of `s`, or `None` for a foreign host.

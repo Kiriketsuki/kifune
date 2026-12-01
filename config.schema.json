@@ -23,6 +23,26 @@
         "pattern": "^[A-Za-z0-9_.][A-Za-z0-9_.-]{0,99}$"
       }
     },
+    "explicit_owners": {
+      "description": "Owners that kifune serves only when the request asks for it explicitly: kifune up --explicit or boat_up explicit_reason. kifune clones with the token of the entry's github_user and never signs gh in for them. kifune init never adds an entry.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["owner", "github_user"],
+        "properties": {
+          "owner": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_.][A-Za-z0-9_.-]{0,99}$"
+          },
+          "github_user": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_.][A-Za-z0-9_.-]{0,99}$"
+          }
+        }
+      },
+      "default": []
+    },
     "github_user": {
       "description": "The one GitHub login that kifune reads a token for. kifune init sets it.",
       "type": "string",

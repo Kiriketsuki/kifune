@@ -26,13 +26,14 @@ Every line carries these fields:
 | `install_id` | The install that wrote the line |
 | `at` | Unix seconds when kifune wrote the line |
 | `tz_offset_min` | The local UTC offset at `at`, in minutes. East is positive |
-| `kind` | `up`, `delegate` or `down` |
+| `kind` | `up`, `delegate`, `down` or `explicit` |
 
 | Kind | Written by | Fields |
 |---|---|---|
 | `up` | Every `kifune up` and `boat_up` call, when it ends | `sandbox_id` (null before `create`), `repo`, `git_ref`, `sandbox_type`, `steps` (name and ms per step, with a repeated step summed), `total_ms`, `failed_step` (null on success) |
 | `delegate` | Every teardown of a sandbox where the reaper saw thread activity, just before the `down` line | `sandbox_id`, `repo`, `first_activity`, `last_activity` |
 | `down` | Every successful delete: `kifune down`, `boat_down`, the reaper and the `up` rollback | `sandbox_id`, `repo`, `reason`, `cost_micros`, `cost_source`, `lifetime_secs`, `idle_secs` |
+| `explicit` | Every `up` for an owner in `explicit_owners` that passed the guard, before any network call | `repo`, `github_user` (the account whose token clones the repo), `reason` (the user's request, at most 2000 characters) |
 
 Appends hold `state.lock`, so a CLI line never mixes with a reaper line.
 kifune never rewrites a past line. The reader skips a torn last line, an
@@ -83,6 +84,12 @@ marker would close the crash window above, but it costs more than it saves:
   drops fields it does not know, so the marker can vanish anyway.
 - The window it closes is short: one local file append right after the
   delete. The retries already cover a failed append.
+
+The `explicit` line is the one exception to the rule that a failed write
+never stops an `up`. It is the audit record of an explicit request, so
+`up` writes it once, before any network call, and stops when the write
+fails. The same `up` still writes its `up` line when
+it ends. An older kifune skips the `explicit` kind, like any unknown kind.
 
 ### Reasons
 
@@ -140,6 +147,7 @@ no sandbox, so it is not a run. The report counts refusals on their own.
 | linked | Runs that ended with a linked sandbox | `up` | 0 |
 | failed, by step | Runs that failed, by the step that failed | `up` | `no failures` |
 | refused | Guard refusals. Not runs | `up` | not shown |
+| explicit runs | Runs for an owner in `explicit_owners` (JSON only). The text report never shows a reason | `explicit` | 0 |
 | sandboxes | Sandboxes deleted. Retries count once | `down` | 0 |
 | boat time | The summed lifetime of the deleted sandboxes | `down` | `0s` |
 | cost | The summed cost of the deleted sandboxes with a known cost | `down` | `$0.0000` |
@@ -247,7 +255,7 @@ field raises `schema`. A new field does not.
 | `since`, `repo` | string or null: the filters |
 | `log_rotated` | true when the log has rolled over, so the report may not cover all time |
 | `log_since` | string or null: the local date of the oldest event in the log |
-| `totals` | `runs`, `refused`, `linked`, `failed`, `failures_by_step` (object of step to count), `sandboxes_deleted`, `sandbox_seconds`, `cost_micros`, `sandboxes_with_cost`, `cost_sources` (object of `usage`, `list`, `none` to count) |
+| `totals` | `runs`, `refused`, `explicit_runs`, `linked`, `failed`, `failures_by_step` (object of step to count), `sandboxes_deleted`, `sandbox_seconds`, `cost_micros`, `sandboxes_with_cost`, `cost_sources` (object of `usage`, `list`, `none` to count) |
 | `link_ms`, `job_secs` | null, or `count`, `p50`, `p95`, `max` |
 | `link_histogram` | array of `lo_secs`, `hi_secs` (null for the open bucket), `count` |
 | `records` | `fastest_link_ms`, `longest_job_secs`, `cheapest_run_micros`, `priciest_run_micros`: each null or `value`, `date`, `repo` |

@@ -9,6 +9,7 @@
   "totals": {
     "runs": 68,
     "refused": 2,
+    "explicit_runs": 0,
     "linked": 64,
     "failed": 4,
     "failures_by_step": {
