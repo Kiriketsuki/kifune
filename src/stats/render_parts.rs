@@ -3,7 +3,6 @@
 
 use super::render::Charset;
 
-
 const SPARK_UNICODE: [char; 8] = ['▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'];
 const SPARK_ASCII: [char; 8] = ['_', '.', '-', '~', '=', '+', '*', '#'];
 const SHADE_UNICODE: [char; 5] = ['·', '░', '▒', '▓', '█'];

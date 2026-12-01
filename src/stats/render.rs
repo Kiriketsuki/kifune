@@ -6,10 +6,10 @@ use std::collections::BTreeMap;
 
 use super::math::Bucket;
 use super::plan::PlanSection;
+pub use super::render_parts::charset;
 use super::render_parts::{bar, clip, dur, dur_ms, heading, offset, pct, shade, sparkline, usd};
 use super::render_plan;
 use super::render_sections;
-pub use super::render_parts::charset;
 use super::{Record, Report};
 use crate::events::DownReason;
 
