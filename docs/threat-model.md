@@ -299,6 +299,14 @@ running.
 - Each explicit-owner repo shows as `private work` in `--json` and, unless
   `--show-private` is set, in the terminal. A stats card that reads
   `--json` cannot name such a repo.
+- `kifune stats --publish` puts the stats card in a secret gist. A
+  secret gist is unlisted, not private: anyone with the URL reads it. The
+  card holds numbers only, read from `--json` through one allow-list, so
+  it names no repo, host, account, path, key or reason. kifune reads the
+  token of `github_user` with `--hostname github.com`, passes it to `gh`
+  in `GH_TOKEN`, checks the token login and the gist owner, and writes
+  nothing when either is another account. The active `gh` account never
+  takes part.
 - `--json` prints only a fixed code for each peer note. The terminal
   prints a fixed phrase for the code with the report name of the peer.
   No note quotes the SSH error, which can name the full host.

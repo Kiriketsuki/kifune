@@ -277,6 +277,8 @@ kifune down all
 | `kifune reap` | Run one reaper pass |
 | `kifune stats [--json] [--since 7d\|30d\|all\|<date>] [--repo <repo>] [--machine <host>] [--offline] [--show-private]` | Show stats from the kifune history of this machine and its peers, and the live boat plan. See [Stats](#stats) |
 | `kifune stats --export` | Print this machine's events as JSON lines, for a peer to read |
+| `kifune stats --card <path.svg>` | Write the stats card as SVG, with an HTML page next to it |
+| `kifune stats --publish [--yes]` | Put the stats card in one secret gist of `github_user` and print its raw URL. The first publish needs `--yes` |
 | `kifune exec <id> -- <cmd...>` | Run a command on a sandbox |
 | `kifune mcp` | Serve MCP over stdio, with the reaper every 60 s |
 | `kifune self-update [--check]` | Replace the binary with the newest release, or only check for one |
@@ -337,6 +339,7 @@ values as you type.
 | `api_base` | `"https://boat.dev/api/v1"` | An `https://` URL. Plain `http://` only for a loopback host |
 | `install_id` | none, set by `init` | 16 lowercase hex characters. See [Install id](#install-id) |
 | `peers` | `[]` | SSH host names of your other machines, such as `["kiwork"]`. `kifune stats` adds their events. See [Stats](#stats) |
+| `stats_gist_id` | `null` | The secret gist of the stats card. The first `kifune stats --publish` writes it. See [Stats card](#stats-card) |
 
 An unknown key is an error, so a typo fails at once.
 
@@ -589,6 +592,27 @@ kifune stats: all time (UTC+08:00)
 Costs come from the boat usage endpoint just before each delete. Job times
 need the reaper, which runs inside `kifune mcp`. See
 [docs/stats.md](docs/stats.md) for the definition of each stat.
+
+### Stats card
+
+`kifune stats --card kifune-stats.svg` writes a small card with the runs,
+the hours saved, the cost, the link p50, the streak and the plan hours
+left. It also writes `kifune-stats.html` next to it. The card reads well
+on the GitHub light and dark themes.
+
+`kifune stats --publish --yes` puts the card in one secret gist on your
+`github_user` account and prints the raw URL. Run it again to update the
+card. The URL stays the same. Embed it in a README:
+
+```markdown
+![kifune stats](https://gist.githubusercontent.com/<github_user>/<gist_id>/raw/kifune-stats.svg)
+```
+
+- kifune uses the `gh` token of `github_user`, never the active `gh`
+  account, and checks the login before any write.
+- The card holds numbers only. It never names a repo, a host, an account,
+  a path or a reason.
+- A secret gist is unlisted, not private. Anyone with the URL can read it.
 
 ## Uninstall
 

@@ -20,9 +20,11 @@ use crate::stats::plan::{self, PlanSection};
 use crate::stats::render::{self, Charset, Style};
 use crate::stats::{self, Clock, Filter};
 
+pub mod card;
 pub mod import;
 pub mod merge;
 pub mod peers;
+pub mod publish;
 pub mod settings;
 
 pub use merge::{export, merge};
@@ -43,6 +45,12 @@ pub struct Options {
     pub show_private: bool,
     /// Prints this machine's events as JSON lines, for a peer to read.
     pub export: bool,
+    /// Writes the stats card to this `.svg` path, and an HTML page next to it.
+    pub card: Option<String>,
+    /// Puts the stats card in the secret gist of `github_user`.
+    pub publish: bool,
+    /// Lets `--publish` make the gist the first time.
+    pub yes: bool,
 }
 
 impl Default for Options {
@@ -57,6 +65,9 @@ impl Default for Options {
             machine: None,
             show_private: false,
             export: false,
+            card: None,
+            publish: false,
+            yes: false,
         }
     }
 }
@@ -111,6 +122,7 @@ pub fn parse_style(text: &str) -> Result<Style> {
 
 /// Returns the process exit code on success.
 pub fn run(o: &Options) -> Result<i32> {
+    card::check_flags(o)?;
     let dir = config::data_dir()?;
     let read = events::read_dir(&dir)?;
     // The peers and the private owners need no init. A config that does
@@ -139,7 +151,8 @@ pub fn run(o: &Options) -> Result<i32> {
         o.offline,
         &host,
     );
-    let fold = o.json || !o.show_private;
+    // The card leaves the machine, so it always folds private repos.
+    let fold = o.json || o.card.is_some() || o.publish || !o.show_private;
     let (all, ctx, statuses) = merge(&log, reads, &sc, &host, fold);
     let report = stats::Report {
         log_rotated: read.rotated,
@@ -149,6 +162,16 @@ pub fn run(o: &Options) -> Result<i32> {
         plan: Some(plan_section(o, &log, clock)),
         ..stats::compute_with(&all, &filter, clock, &ctx)
     };
+    if o.card.is_some() || o.publish {
+        let data = stats::card::CardData::from_report(&report);
+        if let Some(path) = &o.card {
+            card::write_card(path, &data)?;
+        }
+        if o.publish {
+            card::publish_card(&data, o.yes)?;
+        }
+        return Ok(0);
+    }
     if o.json {
         println!("{}", serde_json::to_string_pretty(&report)?);
         return Ok(0);
