@@ -1,8 +1,10 @@
 //! Reads the token of the pinned GitHub account from the local `gh` CLI.
 //!
-//! `up` signs `gh` in on the sandbox with this token, so agents there can
-//! clone, push and open PRs as that account. The token is a secret, so no
-//! error, log or `Debug` output in this module holds it.
+//! With `gh_signin` true, `up` signs `gh` in on the sandbox with this token, so
+//! agents there can push and open PRs as that account. With it false, `up` uses
+//! the token only for one private clone, through the exec environment.
+//! The token is a secret, so no error, log or `Debug` output in this module
+//! holds it.
 
 use std::process::{Command, Stdio};
 use std::time::Duration;

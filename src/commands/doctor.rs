@@ -3,8 +3,17 @@
 //! Each check runs on its own, so one FAIL does not hide the others. A check
 //! that needs an earlier input, such as the boat check that needs the key,
 //! fails with the reason when that input is missing. No line prints a key
-//! or a token. One INFO line names the active local `gh` account. It never
-//! changes the exit code, because kifune reads the token of `github_user`.
+//! or a token. INFO lines never change the exit code. One names the active
+//! local `gh` account, because kifune reads the token of `github_user`.
+//!
+//! The gh token rule follows `gh_signin`:
+//! - With no valid config, doctor runs no gh check. The config line fails.
+//! - With `gh_signin` true, `up` needs the token for every repo, so a
+//!   missing token is a FAIL line.
+//! - With `gh_signin` false, `up` needs the token only for a private repo.
+//!   When `allowed_owners` is not empty, doctor reads the token and prints
+//!   the result as an INFO line, never a FAIL. A public repo needs no gh
+//!   login at all.
 
 use crate::boat::{BoatApi, HttpBoat};
 use crate::commands::reap::KIFUNE_LABEL;
@@ -13,6 +22,9 @@ use crate::error::{Error, Result, redact};
 use crate::github::{self, GhCli, GitHubToken};
 use crate::state::Store;
 use crate::t3::{ProcessT3, T3Cli, version};
+
+/// The config line before `kifune init`. T8 adds the `fix:` line.
+const NOT_SET_UP: &str = "kifune is not set up";
 
 /// One check result. `Ok` holds the PASS detail and `Err` the FAIL detail.
 #[derive(Debug, Clone, PartialEq)]
@@ -24,6 +36,8 @@ pub struct Check {
 /// The inputs of the checks. `run` builds the live ones, and tests pass fakes.
 pub struct Inputs<'a> {
     pub config: Result<Config>,
+    /// The config dir that the config line names.
+    pub config_dir: Result<std::path::PathBuf>,
     pub api_key: Result<String>,
     pub boat: &'a dyn Fn(&Config, &str) -> Box<dyn BoatApi>,
     pub t3: Result<Box<dyn T3Cli>>,
@@ -40,22 +54,24 @@ pub fn run() -> Result<i32> {
     };
     let inputs = Inputs {
         config: config::load(),
+        config_dir: config::config_dir(),
         api_key: config::api_key(),
         boat: &make_boat,
         t3: ProcessT3::discover().map(|t| Box::new(t) as Box<dyn T3Cli>),
         gh: &GhCli,
         gh_active: github::active_user(),
-        store: config::home_dir().map(|d| Store::open(&d)),
+        store: config::data_dir().map(|d| Store::open(&d)),
     };
     let checks = checks(&inputs);
     print!("{}{}", render(&checks), info(&inputs));
     Ok(exit_code(&checks))
 }
 
-/// Runs every check in a fixed order.
+/// Runs every check in a fixed order. The gh token check is present only
+/// with `gh_signin` true. See the module doc for the rule.
 pub fn checks(inp: &Inputs) -> Vec<Check> {
-    vec![
-        check("config", inp.config.as_ref().map(|_| "loaded".to_string())),
+    let mut out = vec![
+        check("config", config_check(inp)),
         check(
             "api key",
             inp.api_key.as_ref().map(|_| "present".to_string()),
@@ -64,9 +80,23 @@ pub fn checks(inp: &Inputs) -> Vec<Check> {
         check("t3 cli", inp.t3.as_ref().map(|_| "found".to_string())),
         check("t3 version", version_check(inp)),
         check("linked environments", linked_check(inp)),
-        gh_check(inp),
-        check("state", state_check(inp)),
-    ]
+    ];
+    out.extend(gh_check(inp));
+    out.push(check("state", state_check(inp)));
+    out
+}
+
+/// Passes with the config dir. Before `kifune init` the detail is exactly
+/// `kifune is not set up`.
+fn config_check(inp: &Inputs) -> std::result::Result<String, String> {
+    match &inp.config {
+        Ok(_) => Ok(match &inp.config_dir {
+            Ok(dir) => format!("loaded from {}", dir.display()),
+            Err(_) => "loaded".to_string(),
+        }),
+        Err(e) if config::is_not_set_up(e) => Err(NOT_SET_UP.to_string()),
+        Err(e) => Err(e.to_string()),
+    }
 }
 
 fn check(name: &str, outcome: std::result::Result<String, impl ToString>) -> Check {
@@ -116,20 +146,56 @@ fn linked_check(inp: &Inputs) -> std::result::Result<String, String> {
     }
 }
 
-/// Checks the token of `github_user`, the one account kifune uses.
-fn gh_check(inp: &Inputs) -> Check {
-    let Ok(cfg) = &inp.config else {
-        return check("gh token", Err::<String, _>("needs a valid config"));
-    };
+/// Checks the token of `github_user`, the one account kifune uses. It
+/// runs only with `gh_signin` true.
+fn gh_check(inp: &Inputs) -> Option<Check> {
+    let cfg = inp.config.as_ref().ok().filter(|c| c.gh_signin)?;
     let user = &cfg.github_user;
+    if user.is_empty() {
+        let detail = "gh_signin is true and github_user is empty";
+        return Some(check("gh token", Err::<String, _>(detail)));
+    }
     let outcome = inp.gh.token(user).map(|_| "present".to_string());
-    check(&format!("gh token {user}"), outcome)
+    Some(check(&format!("gh token {user}"), outcome))
 }
 
 /// Renders the INFO lines. They never count as a FAIL.
 pub fn info(inp: &Inputs) -> String {
     let active = inp.gh_active.as_deref().unwrap_or("unknown");
-    format!("INFO gh active account: {active} (information only)\n")
+    let mut out = format!(
+        "INFO gh active account: {active} (information only)
+"
+    );
+    if let Some(line) = gh_info(inp) {
+        out.push_str(&line);
+    }
+    out
+}
+
+/// With `gh_signin` false and at least one allowed owner, reports whether a
+/// private-repo clone can get a token. It never fails doctor.
+fn gh_info(inp: &Inputs) -> Option<String> {
+    let cfg = inp.config.as_ref().ok()?;
+    if cfg.gh_signin || cfg.allowed_owners.is_empty() {
+        return None;
+    }
+    let user = &cfg.github_user;
+    if user.is_empty() {
+        return Some(
+            "INFO gh token: github_user is empty. Public repos need no token. A private repo needs github_user and a gh login
+"
+                .to_string(),
+        );
+    }
+    let line = match inp.gh.token(user) {
+        Ok(_) => format!("INFO gh token {user}: present, used only to clone private repos
+"),
+        Err(_) => format!(
+            "INFO gh token {user}: missing. Public repos need no token. A private repo needs: gh auth login
+"
+        ),
+    };
+    Some(line)
 }
 
 fn state_check(inp: &Inputs) -> std::result::Result<String, String> {
@@ -243,6 +309,7 @@ mod tests {
         };
         let inputs = Inputs {
             config: Ok(cfg),
+            config_dir: Ok(std::path::PathBuf::from("/cfg/kifune")),
             api_key: Ok(concat!("boat", "_doctorsecret1234").into()),
             boat: &make,
             t3: Ok(Box::new(T3(linked, "0.1.13"))),
@@ -265,6 +332,7 @@ mod tests {
         let cfg = Config {
             allowed_owners: vec!["octo-user".into(), "other".into()],
             github_user: "octo-user".into(),
+            gh_signin: true,
             ..Config::default()
         };
         run_cfg(boat_list, linked, cfg, Some("other-user"))
@@ -273,7 +341,10 @@ mod tests {
     #[test]
     fn healthy_setup_passes_and_checks_only_github_user() {
         let out = run_with(Ok(2), true);
-        assert!(out.contains("PASS config: loaded"), "{out}");
+        assert!(
+            out.contains("PASS config: loaded from /cfg/kifune"),
+            "{out}"
+        );
         assert!(
             out.contains("PASS boat: reachable, 2 kifune sandboxes"),
             "{out}"
@@ -294,6 +365,7 @@ mod tests {
     fn missing_github_user_token_fails_and_names_the_user() {
         let cfg = Config {
             github_user: "nobody".into(),
+            gh_signin: true,
             ..Config::default()
         };
         let out = run_cfg(Ok(0), true, cfg, None);
@@ -325,6 +397,7 @@ mod tests {
         let make = |_: &Config, _: &str| -> Box<dyn BoatApi> { Box::new(ListOnly(Ok(0))) };
         let inputs = Inputs {
             config: Err(Error::Config("bad".into())),
+            config_dir: Ok(std::path::PathBuf::from("/cfg/kifune")),
             api_key: Err(Error::Config("no key".into())),
             boat: &make,
             t3: Err(Error::Config("t3 CLI not found".into())),
@@ -335,7 +408,15 @@ mod tests {
         let out = render(&checks(&inputs));
         assert!(out.contains("FAIL boat: needs a valid config"), "{out}");
         assert!(out.contains("FAIL t3 version: needs the t3 CLI"), "{out}");
-        assert!(out.contains("FAIL gh token: needs a valid config"), "{out}");
+        assert!(
+            out.lines().next().unwrap().starts_with("FAIL config: "),
+            "{out}"
+        );
+        assert!(out.lines().next().unwrap().ends_with("bad"), "{out}");
+        assert!(
+            !out.contains("gh token"),
+            "no gh check without a config: {out}"
+        );
         assert!(out.contains("PASS state:"), "{out}");
     }
 
@@ -345,6 +426,7 @@ mod tests {
         let make = |_: &Config, _: &str| -> Box<dyn BoatApi> { Box::new(ListOnly(Ok(0))) };
         let inputs = Inputs {
             config: Ok(Config::default()),
+            config_dir: Ok(std::path::PathBuf::from("/cfg/kifune")),
             api_key: Ok(concat!("boat", "_doctorsecret1234").into()),
             boat: &make,
             t3: Ok(Box::new(T3(true, v))),
@@ -377,5 +459,92 @@ mod tests {
             line == "PASS t3 version: 0.1.14-nightly.20261201.5530",
             "{line}"
         );
+    }
+
+    fn signin_off(owners: &[&str], user: &str) -> Config {
+        Config {
+            allowed_owners: owners.iter().map(|o| o.to_string()).collect(),
+            github_user: user.into(),
+            gh_signin: false,
+            ..Config::default()
+        }
+    }
+
+    #[test]
+    fn signin_off_with_a_missing_token_is_info_only() {
+        let out = run_cfg(Ok(0), true, signin_off(&["octo-user"], "nobody"), None);
+        assert!(!out.contains("FAIL gh"), "{out}");
+        assert!(!out.contains("PASS gh"), "{out}");
+        assert!(
+            out.contains(
+                "INFO gh token nobody: missing. Public repos need no token. A private repo needs: gh auth login"
+            ),
+            "{out}"
+        );
+        assert!(out.ends_with("exit=0"), "{out}");
+    }
+
+    #[test]
+    fn signin_off_with_a_token_reports_it_as_info() {
+        let out = run_cfg(Ok(0), true, signin_off(&["octo-user"], "octo-user"), None);
+        assert!(
+            out.contains("INFO gh token octo-user: present, used only to clone private repos"),
+            "{out}"
+        );
+        assert!(!out.contains("secret"), "{out}");
+        assert!(out.ends_with("exit=0"), "{out}");
+    }
+
+    #[test]
+    fn signin_off_with_no_owners_runs_no_gh_check() {
+        let out = run_cfg(Ok(0), true, signin_off(&[], "nobody"), None);
+        assert!(!out.contains("gh token"), "{out}");
+        assert!(out.ends_with("exit=0"), "{out}");
+    }
+
+    #[test]
+    fn signin_off_with_no_github_user_is_info_only() {
+        let out = run_cfg(Ok(0), true, signin_off(&["octo-user"], ""), None);
+        assert!(
+            out.contains("INFO gh token: github_user is empty."),
+            "{out}"
+        );
+        assert!(out.ends_with("exit=0"), "{out}");
+    }
+
+    #[test]
+    fn signin_on_with_no_github_user_fails() {
+        let cfg = Config {
+            gh_signin: true,
+            ..signin_off(&["octo-user"], "")
+        };
+        let out = run_cfg(Ok(0), true, cfg, None);
+        assert!(
+            out.contains("FAIL gh token: gh_signin is true and github_user is empty"),
+            "{out}"
+        );
+        assert!(out.ends_with("exit=1"), "{out}");
+    }
+
+    #[test]
+    fn not_set_up_config_line_is_exact() {
+        let make = |_: &Config, _: &str| -> Box<dyn BoatApi> { Box::new(ListOnly(Ok(0))) };
+        let inputs = Inputs {
+            config: Err(Error::Guard(config::NOT_SET_UP.into())),
+            config_dir: Ok(std::path::PathBuf::from("/cfg/kifune")),
+            api_key: Err(Error::Config("no key".into())),
+            boat: &make,
+            t3: Ok(Box::new(T3(true, "0.1.13"))),
+            gh: &Gh,
+            gh_active: None,
+            store: Ok(temp_store()),
+        };
+        let out = render(&checks(&inputs));
+        assert_eq!(
+            out.lines().next(),
+            Some("FAIL config: kifune is not set up")
+        );
+        assert!(!out.contains("gh token"), "{out}");
+        assert!(!info(&inputs).contains("gh token"));
     }
 }

@@ -3,93 +3,22 @@
 
 mod bootstrap_support;
 
-use std::cell::RefCell;
-
 use bootstrap_support::*;
-use kifune::bootstrap::{self, Deps, UpOutcome};
+use kifune::Error;
 use kifune::config::Config;
-use kifune::guard;
-use kifune::{Error, Result};
 
-/// The sample owner and GitHub user for every test. The tests set both
-/// fields, so they do not depend on the production defaults.
+/// The v1 flow: `gh_signin` true. `tests/bootstrap_signin_off.rs` covers
+/// the default.
 fn test_config() -> Config {
     Config {
-        allowed_owners: vec!["octo-user".into()],
-        github_user: "octo-user".into(),
-        ..Config::default()
-    }
-}
-
-struct Rig {
-    events: Events,
-    boat: FakeBoat,
-    t3: FakeT3,
-    tmp: TempStore,
-    gh: FakeGitHub,
-    steps: RefCell<Vec<String>>,
-}
-
-impl Rig {
-    fn new() -> Self {
-        let events = events();
-        Rig {
-            boat: FakeBoat::new(&events),
-            t3: FakeT3::new(&events),
-            events,
-            tmp: TempStore::new(),
-            gh: FakeGitHub::default(),
-            steps: RefCell::new(Vec::new()),
-        }
-    }
-
-    fn up(&self, repo: &str, git_ref: Option<&str>) -> Result<UpOutcome> {
-        self.up_with(&test_config(), repo, git_ref)
-    }
-
-    fn up_with(&self, cfg: &Config, repo: &str, git_ref: Option<&str>) -> Result<UpOutcome> {
-        let deps = Deps {
-            boat: &self.boat,
-            t3: &self.t3,
-            gh: &self.gh,
-            store: &self.tmp.store,
-        };
-        let repo = guard::parse(repo)?;
-        let progress = |s: &str| self.steps.borrow_mut().push(s.to_string());
-        bootstrap::up_with_progress(&deps, cfg, &repo, git_ref, &progress)
-    }
-
-    fn events(&self) -> Vec<String> {
-        self.events.lock().unwrap().clone()
-    }
-
-    fn deletes(&self) -> Vec<String> {
-        self.boat
-            .calls()
-            .into_iter()
-            .filter_map(|c| match c {
-                Call::Delete(id) => Some(id),
-                _ => None,
-            })
-            .collect()
-    }
-
-    fn state_ids(&self) -> Vec<String> {
-        let st = self.tmp.store.load().unwrap();
-        st.sandboxes.into_iter().map(|e| e.sandbox_id).collect()
-    }
-}
-
-fn step_error(err: Error) -> (String, String) {
-    match err {
-        Error::Step { step, detail } => (step, detail),
-        other => panic!("want a step error, got {other}"),
+        gh_signin: true,
+        ..signin_off_config()
     }
 }
 
 #[test]
 fn happy_path_runs_every_step_in_order() {
-    let rig = Rig::new();
+    let rig = Rig::new(test_config());
     let out = rig.up("octo-user/sample-repo", None).unwrap();
     let want = [
         "guard",
@@ -117,7 +46,7 @@ fn happy_path_runs_every_step_in_order() {
 
 #[test]
 fn happy_path_sends_the_exact_remote_commands() {
-    let rig = Rig::new();
+    let rig = Rig::new(test_config());
     rig.up("octo-user/sample-repo", Some("feature/1-kifune-v1"))
         .unwrap();
     let cmds = rig.boat.exec_commands();
@@ -158,7 +87,7 @@ fn happy_path_sends_the_exact_remote_commands() {
 
 #[test]
 fn gh_login_runs_after_link_and_before_clone() {
-    let rig = Rig::new();
+    let rig = Rig::new(test_config());
     rig.up("octo-user/sample-repo", None).unwrap();
     let cmds = rig.boat.exec_commands();
     let login = cmds.iter().position(|c| c.contains("gh auth login"));
@@ -173,13 +102,12 @@ fn gh_login_runs_after_link_and_before_clone() {
 
 #[test]
 fn token_read_uses_github_user_not_the_repo_owner() {
-    let rig = Rig::new();
+    let rig = Rig::new(test_config());
     rig.boat
         .on_exec("gh api user", ok("kifune-gh-user octo-user 7\n"));
     let cfg = Config {
         allowed_owners: vec!["Other".into()],
-        github_user: "octo-user".into(),
-        ..Config::default()
+        ..test_config()
     };
     rig.up_with(&cfg, "Other/x", None).unwrap();
     assert_eq!(rig.gh.asked(), ["octo-user"]);
@@ -193,7 +121,7 @@ fn token_read_uses_github_user_not_the_repo_owner() {
 
 #[test]
 fn gh_login_accepts_a_login_in_another_case() {
-    let rig = Rig::new();
+    let rig = Rig::new(test_config());
     rig.boat
         .on_exec("gh api user", ok("kifune-gh-user Octo-User 12345\n"));
     rig.up("octo-user/sample-repo", None).unwrap();
@@ -207,7 +135,7 @@ fn gh_login_accepts_a_login_in_another_case() {
 
 #[test]
 fn gh_login_mismatch_rolls_back_before_clone() {
-    let rig = Rig::new();
+    let rig = Rig::new(test_config());
     rig.boat
         .on_exec("gh api user", ok("kifune-gh-user other-user 99\n"));
     let (step, detail) = step_error(rig.up("octo-user/sample-repo", None).unwrap_err());
@@ -227,7 +155,7 @@ fn gh_login_mismatch_rolls_back_before_clone() {
 
 #[test]
 fn gh_login_without_a_user_line_rolls_back() {
-    let rig = Rig::new();
+    let rig = Rig::new(test_config());
     rig.boat.on_exec("gh api user", ok("nothing useful\n"));
     let (step, detail) = step_error(rig.up("octo-user/sample-repo", None).unwrap_err());
     assert_eq!(step, "gh-login");
@@ -237,7 +165,7 @@ fn gh_login_without_a_user_line_rolls_back() {
 
 #[test]
 fn gh_login_failure_hides_the_token() {
-    let rig = Rig::new();
+    let rig = Rig::new(test_config());
     let echo = format!("error validating token {GH_TOKEN}");
     rig.boat.on_exec("gh auth login", failed(1, &echo, &echo));
     let err = rig.up("octo-user/sample-repo", None).unwrap_err();
@@ -250,7 +178,7 @@ fn gh_login_failure_hides_the_token() {
 
 #[test]
 fn happy_path_create_settings_host_and_link_arguments() {
-    let rig = Rig::new();
+    let rig = Rig::new(test_config());
     rig.up("octo-user/sample-repo", None).unwrap();
     let calls = rig.boat.calls();
     let Call::Create(req) = &calls[0] else {
@@ -298,7 +226,7 @@ fn happy_path_create_settings_host_and_link_arguments() {
 
 #[test]
 fn happy_path_state_holds_the_entry_with_the_environment() {
-    let rig = Rig::new();
+    let rig = Rig::new(test_config());
     rig.up("octo-user/sample-repo", None).unwrap();
     let st = rig.tmp.store.load().unwrap();
     assert_eq!(st.sandboxes.len(), 1);
@@ -312,7 +240,7 @@ fn happy_path_state_holds_the_entry_with_the_environment() {
 
 #[test]
 fn outcome_json_has_the_five_camel_case_fields() {
-    let rig = Rig::new();
+    let rig = Rig::new(test_config());
     let out = rig.up("octo-user/sample-repo", None).unwrap();
     let v: serde_json::Value = serde_json::to_value(&out).unwrap();
     let mut keys: Vec<&str> = v.as_object().unwrap().keys().map(String::as_str).collect();
@@ -331,7 +259,7 @@ fn outcome_json_has_the_five_camel_case_fields() {
 
 #[test]
 fn install_failure_rolls_back_and_names_the_step() {
-    let rig = Rig::new();
+    let rig = Rig::new(test_config());
     rig.boat
         .on_exec("t3.codes/install.sh", failed(1, "", "boom"));
     let (step, detail) = step_error(rig.up("octo-user/sample-repo", None).unwrap_err());
@@ -344,7 +272,7 @@ fn install_failure_rolls_back_and_names_the_step() {
 
 #[test]
 fn install_of_the_wrong_version_fails() {
-    let rig = Rig::new();
+    let rig = Rig::new(test_config());
     rig.boat.on_exec("t3.codes/install.sh", ok("t3 v0.1.12\n"));
     let (step, detail) = step_error(rig.up("octo-user/sample-repo", None).unwrap_err());
     assert_eq!(step, "install-t3");
@@ -354,7 +282,7 @@ fn install_of_the_wrong_version_fails() {
 
 #[test]
 fn link_failure_deletes_without_unlink_and_hides_the_credential() {
-    let mut rig = Rig::new();
+    let mut rig = Rig::new(test_config());
     rig.t3.link_error = Some("not a T3 Code environment".into());
     let (step, detail) = step_error(rig.up("octo-user/sample-repo", None).unwrap_err());
     assert_eq!(step, "link");
@@ -366,7 +294,7 @@ fn link_failure_deletes_without_unlink_and_hides_the_credential() {
 
 #[test]
 fn failure_after_link_unlinks_then_deletes() {
-    let rig = Rig::new();
+    let rig = Rig::new(test_config());
     rig.boat
         .on_exec("project add", failed(1, "", "no such dir"));
     let (step, _) = step_error(rig.up("octo-user/sample-repo", None).unwrap_err());
@@ -381,7 +309,7 @@ fn failure_after_link_unlinks_then_deletes() {
 
 #[test]
 fn rollback_failure_is_appended_and_keeps_the_first_error() {
-    let mut rig = Rig::new();
+    let mut rig = Rig::new(test_config());
     rig.t3.unlink_error = Some("unlink broke".into());
     rig.boat
         .on_exec("project add", failed(1, "", "first cause"));
@@ -396,7 +324,7 @@ fn rollback_failure_is_appended_and_keeps_the_first_error() {
 
 #[test]
 fn boat_error_at_host_rolls_back() {
-    let rig = Rig::new();
+    let rig = Rig::new(test_config());
     rig.boat.fail("host");
     let (step, detail) = step_error(rig.up("octo-user/sample-repo", None).unwrap_err());
     assert_eq!(step, "host");
@@ -411,7 +339,7 @@ fn guard_refusal_makes_zero_boat_calls() {
         "https://github.com/someone-else/x.git",
         "git@github.com:other-user/thing.git",
     ] {
-        let rig = Rig::new();
+        let rig = Rig::new(test_config());
         let err = rig.up(repo, None).unwrap_err();
         assert!(matches!(err, Error::Guard(_)), "{repo}: {err}");
         assert_eq!(err.exit_code(), 2);
@@ -423,7 +351,7 @@ fn guard_refusal_makes_zero_boat_calls() {
 #[test]
 fn hostile_git_ref_makes_zero_boat_calls() {
     for r in ["-x", "a..b", "$(id)", "a;rm -rf ~", "a b", "a\nb", "a'b"] {
-        let rig = Rig::new();
+        let rig = Rig::new(test_config());
         let err = rig.up("octo-user/sample-repo", Some(r)).unwrap_err();
         assert!(matches!(err, Error::Usage(_)), "{r:?}: {err}");
         assert!(rig.boat.calls().is_empty(), "{r:?}");
@@ -432,7 +360,7 @@ fn hostile_git_ref_makes_zero_boat_calls() {
 
 #[test]
 fn linked_environments_off_is_a_config_error_with_no_boat_call() {
-    let mut rig = Rig::new();
+    let mut rig = Rig::new(test_config());
     rig.t3.enabled = false;
     let err = rig.up("octo-user/sample-repo", None).unwrap_err();
     assert!(matches!(err, Error::Config(_)), "{err}");
@@ -445,7 +373,7 @@ fn linked_environments_off_is_a_config_error_with_no_boat_call() {
 
 #[test]
 fn gh_token_travels_only_in_the_exec_env() {
-    let rig = Rig::new();
+    let rig = Rig::new(test_config());
     rig.up("octo-user/sample-repo", Some("main")).unwrap();
     let cmds = rig.boat.exec_commands();
     for cmd in &cmds {
@@ -475,7 +403,7 @@ fn gh_token_travels_only_in_the_exec_env() {
 
 #[test]
 fn gh_token_never_appears_in_a_clone_error() {
-    let rig = Rig::new();
+    let rig = Rig::new(test_config());
     let echo = format!("fatal: https://user:{GH_TOKEN}@github.com/x denied");
     rig.boat.on_exec(
         "git clone",
@@ -490,7 +418,7 @@ fn gh_token_never_appears_in_a_clone_error() {
 
 #[test]
 fn pair_failure_shows_no_stdout() {
-    let rig = Rig::new();
+    let rig = Rig::new(test_config());
     rig.boat.on_exec(
         "auth pairing create",
         failed(1, &pairing_json(), "pair broke"),

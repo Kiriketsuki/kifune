@@ -1,9 +1,10 @@
 //! Fakes for the bootstrap tests: `FakeBoat`, `FakeT3` and `FakeGitHub`.
 //! Both fakes write to one shared event log, so a test can check the order
-//! of calls across boat and T3.
+//! of calls across boat and T3. `Rig` wires the fakes into `up`.
 
 #![allow(dead_code)]
 
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -11,7 +12,10 @@ use std::sync::{Arc, Mutex};
 use std::time::UNIX_EPOCH;
 
 use kifune::boat::{BoatApi, CreateSandbox, ExecRequest, ExecResult, HostedPort, Sandbox};
+use kifune::bootstrap::{self, Deps, UpOutcome};
+use kifune::config::Config;
 use kifune::github::GitHubToken;
+use kifune::guard;
 use kifune::state::Store;
 use kifune::t3::{LinkedEnv, T3Cli};
 use kifune::{Error, Result};
@@ -75,6 +79,8 @@ pub struct FakeBoat {
     pub calls: Mutex<Vec<Call>>,
     pub script: Mutex<Vec<(String, ExecResult)>>,
     pub fail_method: Mutex<Option<String>>,
+    /// Makes an exec whose command holds this text fail with a boat error.
+    pub fail_exec_on: Mutex<Option<String>>,
     pub labelled: Mutex<Vec<String>>,
 }
 
@@ -99,6 +105,7 @@ impl FakeBoat {
             calls: Mutex::new(Vec::new()),
             script: Mutex::new(script),
             fail_method: Mutex::new(None),
+            fail_exec_on: Mutex::new(None),
             labelled: Mutex::new(Vec::new()),
         }
     }
@@ -190,6 +197,14 @@ impl BoatApi for FakeBoat {
             req: req.clone(),
         };
         self.record("exec", call)?;
+        let fail_on = self.fail_exec_on.lock().unwrap().clone();
+        if fail_on.is_some_and(|n| req.command.contains(n.as_str())) {
+            return Err(Error::Boat {
+                status: 502,
+                code: "bad_gateway".into(),
+                message: "fake exec transport failure".into(),
+            });
+        }
         let script = self.script.lock().unwrap();
         let hit = script
             .iter()
@@ -282,10 +297,12 @@ impl T3Cli for FakeT3 {
     }
 }
 
-/// Hands out `GH_TOKEN` for any user and records each user it was asked for.
+/// Hands out `GH_TOKEN` for any user and records each user it was asked
+/// for. With `fail` set, it refuses like `gh` with no login.
 #[derive(Default)]
 pub struct FakeGitHub {
     pub asked: Mutex<Vec<String>>,
+    pub fail: bool,
 }
 
 impl FakeGitHub {
@@ -297,6 +314,11 @@ impl FakeGitHub {
 impl GitHubToken for FakeGitHub {
     fn token(&self, user: &str) -> Result<String> {
         self.asked.lock().unwrap().push(user.to_string());
+        if self.fail {
+            return Err(Error::Config(format!(
+                "gh has no token for {user}: run gh auth login"
+            )));
+        }
         Ok(GH_TOKEN.into())
     }
 }
@@ -337,5 +359,97 @@ pub fn exec_env(call: &Call) -> Option<BTreeMap<String, String>> {
     match call {
         Call::Exec { req, .. } => Some(req.env.clone()),
         _ => None,
+    }
+}
+
+/// The sample owner and GitHub user with every other field at its default,
+/// so `gh_signin` is false. The tests set both fields, so they do not
+/// depend on the production defaults.
+pub fn signin_off_config() -> Config {
+    Config {
+        allowed_owners: vec!["octo-user".into()],
+        github_user: "octo-user".into(),
+        ..Config::default()
+    }
+}
+
+/// The fakes, a temp store, the config, and the progress steps of one `up`.
+pub struct Rig {
+    pub events: Events,
+    pub boat: FakeBoat,
+    pub t3: FakeT3,
+    pub tmp: TempStore,
+    pub gh: FakeGitHub,
+    pub cfg: Config,
+    pub steps: RefCell<Vec<String>>,
+}
+
+impl Rig {
+    pub fn new(cfg: Config) -> Self {
+        let events = events();
+        Rig {
+            boat: FakeBoat::new(&events),
+            t3: FakeT3::new(&events),
+            events,
+            tmp: TempStore::new(),
+            gh: FakeGitHub::default(),
+            cfg,
+            steps: RefCell::new(Vec::new()),
+        }
+    }
+
+    pub fn up(&self, repo: &str, git_ref: Option<&str>) -> Result<UpOutcome> {
+        self.up_with(&self.cfg, repo, git_ref)
+    }
+
+    pub fn up_with(&self, cfg: &Config, repo: &str, git_ref: Option<&str>) -> Result<UpOutcome> {
+        let deps = Deps {
+            boat: &self.boat,
+            t3: &self.t3,
+            gh: &self.gh,
+            store: &self.tmp.store,
+        };
+        let repo = guard::parse(repo)?;
+        let progress = |s: &str| self.steps.borrow_mut().push(s.to_string());
+        bootstrap::up_with_progress(&deps, cfg, &repo, git_ref, &progress)
+    }
+
+    pub fn events(&self) -> Vec<String> {
+        self.events.lock().unwrap().clone()
+    }
+
+    pub fn deletes(&self) -> Vec<String> {
+        self.boat
+            .calls()
+            .into_iter()
+            .filter_map(|c| match c {
+                Call::Delete(id) => Some(id),
+                _ => None,
+            })
+            .collect()
+    }
+
+    pub fn state_ids(&self) -> Vec<String> {
+        let st = self.tmp.store.load().unwrap();
+        st.sandboxes.into_iter().map(|e| e.sandbox_id).collect()
+    }
+
+    /// Every exec request, in call order.
+    pub fn execs(&self) -> Vec<ExecRequest> {
+        self.boat
+            .calls()
+            .into_iter()
+            .filter_map(|c| match c {
+                Call::Exec { req, .. } => Some(req),
+                _ => None,
+            })
+            .collect()
+    }
+}
+
+pub fn step_error(err: Error) -> (String, String) {
+    match err {
+        Error::Step { step, detail } => (step, detail),
+        other => panic!("want a step error, got {other}"),
     }
 }

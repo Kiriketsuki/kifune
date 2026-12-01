@@ -107,18 +107,28 @@ the default answer is no.
   with the user's scopes then stays in the sandbox `gh` config until boat
   deletes the sandbox. Agents and repo code on the sandbox can push, open PRs
   and call the GitHub API as the user.
-- When `gh_signin` is false, `gh` on the sandbox stays signed out. A public
-  repo clones with no token. A private repo clones with the token in the env
-  of one boat exec only. The clone then resets the remote URL, so no token
-  stays in `.git/config`. During that one clone, the token is also part of the
-  `git` process arguments.
+- When `gh_signin` is false, `gh` on the sandbox stays signed out, and kifune
+  sets no git identity. kifune first runs
+  `git -c credential.helper= ls-remote -- https://github.com/<owner>/<repo>.git HEAD`
+  on the sandbox with `GIT_TERMINAL_PROMPT=0`. The empty helper clears every
+  credential helper, so this probe sends no credentials.
+  - If the probe exits 0, the repo is public. kifune clones it with no token
+    and never reads the local token.
+  - If the probe fails or times out, kifune reads the token of `github_user`
+    and clones the repo with the token in the env of that one boat exec
+    (`KIFUNE_GH_TOKEN`). A one-shot credential helper, given as
+    `git -c credential.helper=... clone`, reads the variable. The token is
+    not in the URL or in any process argument list. The `-c` options apply to
+    that one command, so `.git/config` holds no helper and no token.
 - Likelihood: low when off, medium when on.
 - Impact: high when on. The token reaches every repo the account can reach.
+  When off, any process that runs as the sandbox user during the private-repo
+  clone can read the env of that exec, for example through
+  `/proc/<pid>/environ`. That includes the T3 server, which is already linked
+  at clone time.
 - Mitigation: off by default. When on, kifune checks that `gh` on the sandbox
   signs in as `github_user`, and rolls back if it does not. Short sandbox life
   limits the exposure window.
-
-v1 note: v1 always signs `gh` in. The opt-in is task T3 of the self-serve spec.
 
 ### R5. The boat API key
 
@@ -170,7 +180,7 @@ the repo dependencies.
 
 It can reach:
 - The injected agent logins (R3).
-- The GitHub token, if `gh_signin` is true (R4).
+- The GitHub token, while `gh` is signed in on the sandbox (`gh_signin` true), or for the length of one private clone (R4).
 - The repo clone, and anything the sandbox can reach on the internet.
 - The data that the sandbox T3 server sends back to the local T3 app over the
   link. kifune does not filter that traffic.

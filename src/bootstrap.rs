@@ -84,14 +84,18 @@ pub fn up_with_progress(
     }
     progress("t3-version");
     let version = local_version(deps.t3)?;
-    progress("gh-token");
     let mut secrets = Secrets::default();
-    // The token belongs to the pinned account, never to the repo owner.
-    let token = deps
-        .gh
-        .token(&cfg.github_user)
-        .map_err(|e| wrap("gh-token", e, &secrets))?;
-    secrets.add(&token);
+    // With gh sign-in on, every repo needs the token, so `up` reads it
+    // before `create` and a missing login costs no sandbox. With it off,
+    // the `clone` step reads the token only for a private repo.
+    let token = if cfg.gh_signin {
+        progress("gh-token");
+        let t = read_token(deps.gh, cfg, &secrets)?;
+        secrets.add(&t);
+        Some(t)
+    } else {
+        None
+    };
     progress("create");
     let sandbox = deps
         .boat
@@ -107,8 +111,20 @@ pub fn up_with_progress(
         env_id: None,
         progress,
     };
-    run.provision(git_ref, &version, &token)
+    run.provision(git_ref, &version, token.as_deref())
         .map_err(|e| run.rollback(e))
+}
+
+/// Reads the token of `github_user`, never of the repo owner. An empty
+/// `github_user` fails with the config key name, not a gh error.
+fn read_token(gh: &dyn GitHubToken, cfg: &Config, secrets: &Secrets) -> Result<String> {
+    if cfg.github_user.is_empty() {
+        let detail =
+            "github_user is empty. Set it with kifune init or --config-set github_user=<login>";
+        return Err(step::fail("gh-token", detail, secrets));
+    }
+    gh.token(&cfg.github_user)
+        .map_err(|e| wrap("gh-token", e, secrets))
 }
 
 /// Unlinks the T3 environment that state holds for `sandbox_id`, deletes

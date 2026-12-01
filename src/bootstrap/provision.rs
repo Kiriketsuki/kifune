@@ -8,7 +8,7 @@ use super::remote;
 use super::step::{self, Exec, Secrets, Show, fail, wrap};
 use super::teardown::teardown;
 use super::{Deps, UpOutcome};
-use crate::boat::{self, CreateSandbox};
+use crate::boat::{self, CreateSandbox, ExecRequest};
 use crate::config::Config;
 use crate::error::{Error, Result};
 use crate::guard::RepoRef;
@@ -56,11 +56,15 @@ pub struct Run<'a> {
 
 impl Run<'_> {
     /// Runs every step after `create`. The caller rolls back on an error.
+    /// `token` is `Some` only with `gh_signin` true. Then `gh-login` signs
+    /// `gh` in and the clone uses the `gh` credential helper. With `None`,
+    /// `gh` on the sandbox stays signed out, and `clone_signed_out` reads a
+    /// token only for a private repo.
     pub fn provision(
         &mut self,
         git_ref: Option<&str>,
         version: &str,
-        token: &str,
+        token: Option<&str>,
     ) -> Result<UpOutcome> {
         self.save_entry(None, None)
             .map_err(|e| wrap("create", e, &self.secrets))?;
@@ -71,8 +75,13 @@ impl Run<'_> {
         let url = self.host()?;
         let credential = self.pair()?;
         let environment_id = self.link(&url, &credential)?;
-        self.gh_login(token)?;
-        self.clone_repo(git_ref)?;
+        match token {
+            Some(t) => {
+                self.gh_login(t)?;
+                self.clone_repo(git_ref)?;
+            }
+            None => self.clone_signed_out(git_ref)?,
+        }
         let (project_id, project_path) = self.project()?;
         Ok(UpOutcome {
             sandbox_id: self.id.clone(),
@@ -238,6 +247,56 @@ impl Run<'_> {
     fn clone_repo(&self, git_ref: Option<&str>) -> Result<()> {
         let e = Exec::new("clone", remote::clone_cmd(self.repo, git_ref), LONG_EXEC);
         self.exec(e).map(|_| ())
+    }
+
+    /// Clones with `gh` signed out. A public repo clones with no token, and
+    /// `up` never reads one. A private repo reads the token of
+    /// `github_user` and passes it only in the exec env of the clone.
+    fn clone_signed_out(&mut self, git_ref: Option<&str>) -> Result<()> {
+        let probe = self.probe_public()?;
+        if probe.is_none() {
+            return self.clone_repo(git_ref);
+        }
+        (self.progress)("gh-token");
+        let token = super::read_token(self.deps.gh, self.cfg, &self.secrets).map_err(|e| {
+            let inner = match e {
+                Error::Step { detail, .. } => detail,
+                other => other.to_string(),
+            };
+            let why = probe.unwrap_or_default();
+            let detail = format!("{inner}. The repo needs a token: the public probe gave {why}");
+            fail("gh-token", &detail, &self.secrets)
+        })?;
+        // `add` comes before the clone, so a clone error that echoes the
+        // token still passes through the scrub.
+        self.secrets.add(&token);
+        let cmd = remote::clone_with_token_cmd(self.repo, git_ref);
+        let mut e = Exec::new("clone", cmd, LONG_EXEC);
+        e.env.insert(remote::TOKEN_ENV.to_string(), token);
+        self.exec(e).map(|_| ())
+    }
+
+    /// Runs `git ls-remote` with no credentials. Returns `None` when the
+    /// repo is public, else the reason it is not. A transport error fails
+    /// the step. A non-zero exit or a timeout means the repo needs a token.
+    fn probe_public(&self) -> Result<Option<String>> {
+        (self.progress)("probe-repo");
+        let req = ExecRequest {
+            command: remote::probe_public_cmd(self.repo),
+            cwd: None,
+            env: BTreeMap::new(),
+            timeout_seconds: SHORT_EXEC,
+            detached: false,
+        };
+        let out = self
+            .deps
+            .boat
+            .exec(&self.id, &req)
+            .map_err(|e| wrap("probe-repo", e, &self.secrets))?;
+        if !out.timed_out && out.exit_code == Some(0) {
+            return Ok(None);
+        }
+        Ok(Some(step::exec_detail(&out, Show::StderrOnly)))
     }
 
     fn project(&self) -> Result<(String, String)> {

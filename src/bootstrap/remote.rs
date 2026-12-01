@@ -17,8 +17,18 @@ pub const T3_PORT: u16 = 3773;
 pub const SETTINGS_PATH: &str = ".t3/userdata/settings.json";
 pub const SETTINGS_JSON: &str = "{\"linkedEnvironmentsEnabled\": true}\n";
 
-/// The exec env name that carries the GitHub token into the `gh-login` step.
+/// The exec env name that carries the GitHub token. With `gh_signin` true,
+/// the `gh-login` step reads it. With `gh_signin` false, the credential
+/// helper of a private-repo clone reads it.
 pub const TOKEN_ENV: &str = "KIFUNE_GH_TOKEN";
+
+/// The git credential helper of a private-repo clone. `quote` puts it in
+/// single quotes, so the remote shell passes `$KIFUNE_GH_TOKEN` to git
+/// unexpanded. git runs the helper in its own shell, which expands the
+/// variable from the env. `echo` is a shell builtin, so the token never
+/// becomes a process argument.
+pub const TOKEN_HELPER: &str =
+    "!f() { echo username=x-access-token; echo \"password=$KIFUNE_GH_TOKEN\"; }; f";
 
 /// The longest wait for the T3 server, in seconds.
 const SERVE_WAIT_SECONDS: u32 = 90;
@@ -108,19 +118,55 @@ pub fn parse_gh_user(stdout: &str) -> Option<(String, u64)> {
     Some((login.to_string(), id.parse().ok()?))
 }
 
-/// Clones the repo over plain HTTPS. The `gh` credential helper from the
-/// `gh-login` step supplies the token, so no token appears in this string,
-/// in the URL, or in `.git/config`.
+/// Clones the repo over plain HTTPS with no credential option. With
+/// `gh_signin` true, the `gh` credential helper from the `gh-login` step
+/// supplies the token. For a public repo with `gh_signin` false, git needs
+/// no token. No token appears in this string, in the URL, or in
+/// `.git/config`.
 pub fn clone_cmd(repo: &RepoRef, git_ref: Option<&str>) -> String {
+    clone_with("git", repo, git_ref)
+}
+
+/// Clones a private repo with `gh_signin` false. The first `-c` clears
+/// every other credential helper, and the second adds `TOKEN_HELPER`. Both
+/// `-c` options come before `clone`, so they apply to this one command and
+/// git does not write them into `.git/config`. The token stays in the exec
+/// env.
+pub fn clone_with_token_cmd(repo: &RepoRef, git_ref: Option<&str>) -> String {
+    let git = format!(
+        "GIT_TERMINAL_PROMPT=0 git -c credential.helper= -c credential.helper={}",
+        quote(TOKEN_HELPER)
+    );
+    clone_with(&git, repo, git_ref)
+}
+
+fn clone_with(git: &str, repo: &RepoRef, git_ref: Option<&str>) -> String {
     let branch = git_ref.map_or(String::new(), |r| format!("--branch {} ", quote(r)));
-    let url = quote(&format!(
-        "https://github.com/{}/{}.git",
-        repo.owner, repo.name
-    ));
     format!(
-        "mkdir -p ~/work && git clone --depth 50 {branch}-- {url} ~/work/{}",
+        "mkdir -p ~/work && {git} clone --depth 50 {branch}-- {} ~/work/{}",
+        repo_url(repo),
         quote(&repo.name)
     )
+}
+
+/// Asks GitHub for `HEAD` of the repo with no credentials. The command
+/// exits 0 only when anyone can read the repo. `-c credential.helper=`
+/// clears every helper, so a helper on the sandbox cannot answer for a
+/// private repo. `GIT_TERMINAL_PROMPT=0` stops git from asking for a
+/// password, so a private repo fails at once.
+pub fn probe_public_cmd(repo: &RepoRef) -> String {
+    format!(
+        "GIT_TERMINAL_PROMPT=0 git -c credential.helper= ls-remote -- {} HEAD > /dev/null",
+        repo_url(repo)
+    )
+}
+
+/// The quoted HTTPS URL of the repo, with no credentials in it.
+fn repo_url(repo: &RepoRef) -> String {
+    quote(&format!(
+        "https://github.com/{}/{}.git",
+        repo.owner, repo.name
+    ))
 }
 
 pub fn project_cmd(name: &str) -> String {
@@ -174,6 +220,41 @@ mod tests {
         let want = "mkdir -p ~/work && git clone --depth 50 -- \
             'https://github.com/octo-user/sample-repo.git' ~/work/'sample-repo'";
         assert_eq!(got, want);
+    }
+
+    #[test]
+    fn clone_with_token_cmd_exact() {
+        let got = clone_with_token_cmd(&repo("octo-user", "sample-repo"), Some("main"));
+        let want = "mkdir -p ~/work && GIT_TERMINAL_PROMPT=0 git -c credential.helper= \
+            -c credential.helper='!f() { echo username=x-access-token; \
+            echo \"password=$KIFUNE_GH_TOKEN\"; }; f' clone --depth 50 --branch 'main' -- \
+            'https://github.com/octo-user/sample-repo.git' ~/work/'sample-repo'";
+        assert_eq!(got, want);
+    }
+
+    #[test]
+    fn token_helper_reads_the_token_env_inside_single_quotes() {
+        assert!(TOKEN_HELPER.contains(&format!("\"password=${TOKEN_ENV}\"")));
+        assert!(!TOKEN_HELPER.contains('\''));
+        let got = clone_with_token_cmd(&repo("o", "r"), None);
+        let marker = "credential.helper='";
+        let open = got.find(marker).unwrap() + marker.len();
+        let close = got[open..].find('\'').unwrap() + open;
+        let var = got.find("$KIFUNE_GH_TOKEN").unwrap();
+        assert!(open < var && var < close, "{got}");
+        assert!(
+            got.find(" clone ").unwrap() > close,
+            "-c comes before clone"
+        );
+    }
+
+    #[test]
+    fn probe_public_cmd_exact() {
+        assert_eq!(
+            probe_public_cmd(&repo("octo-user", "sample-repo")),
+            "GIT_TERMINAL_PROMPT=0 git -c credential.helper= ls-remote -- \
+             'https://github.com/octo-user/sample-repo.git' HEAD > /dev/null"
+        );
     }
 
     #[test]
