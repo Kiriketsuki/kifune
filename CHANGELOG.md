@@ -8,6 +8,21 @@ All notable changes to kifune are listed here. The format follows
 
 ### Added
 
+- `kifune stats --card <path.svg>` writes a stats card as one SVG and an
+  HTML page next to it. The card shows the runs, the hours saved, the
+  cost, the link p50, the streak and the plan hours left, in the kifune
+  brand. It reads the `--json` report through one allow-list of number
+  fields, so it never names a repo, a host, an account, a path or a
+  reason (#30).
+- `kifune stats --publish` puts the card in one secret gist on the
+  `github_user` account and prints the raw SVG URL to embed. kifune reads
+  the token with `gh auth token --hostname github.com --user
+  <github_user>`, checks its login and the gist owner, and stores the
+  gist id in the new `stats_gist_id` config key. Later publishes update
+  the same gist. The first publish needs `--yes`. A config with
+  `stats_gist_id` does not load in an older kifune, because an unknown key
+  is an error (#30).
+
 - When `create` fails, the `up` line records the boat error code and a
   short message. kifune runs `redact` on the message and cuts it to 200
   characters. It never stores a raw response body (#25).

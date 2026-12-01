@@ -30,11 +30,14 @@ Commands:
   reap                     Delete idle, expired and orphan sandboxes
   stats [--json] [--since 7d|30d|all|<YYYY-MM-DD>] [--repo <owner/name>]
         [--machine <host>] [--style dense|sectioned] [--ascii] [--offline]
-        [--show-private] [--export]
+        [--show-private] [--export] [--card <path.svg>] [--publish [--yes]]
                            Show stats from the kifune history of this
                            machine and its peers, and the boat plan unless
                            --offline. --export prints this machine's
-                           events as JSON lines for a peer
+                           events as JSON lines for a peer. --card writes
+                           the stats card as SVG and HTML. --publish puts
+                           it in one secret gist of github_user. The first
+                           publish needs --yes
   init [flags]             Set up boat, GitHub, T3 and the MCP entries
                            (see kifune init --help)
   doctor [--json]          Check the local setup
@@ -473,6 +476,9 @@ fn parse_stats(parser: &mut lexopt::Parser) -> Result<Command> {
             "machine" => o.machine = Some(parser.value()?.string()?),
             "show-private" => o.show_private = true,
             "export" => o.export = true,
+            "card" => o.card = Some(parser.value()?.string()?),
+            "publish" => o.publish = true,
+            "yes" => o.yes = true,
             "style" => o.style = commands::stats::parse_style(&parser.value()?.string()?)?,
             _ => return Err(arg.unexpected().into()),
         }

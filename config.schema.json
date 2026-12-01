@@ -108,6 +108,12 @@
         "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.-]{0,252}$"
       },
       "default": []
+    },
+    "stats_gist_id": {
+      "description": "The id of the secret gist that kifune stats --publish updates. The first publish writes it, so the embed URL stays the same.",
+      "type": ["string", "null"],
+      "pattern": "^[0-9A-Fa-f]{6,64}$",
+      "default": null
     }
   }
 }

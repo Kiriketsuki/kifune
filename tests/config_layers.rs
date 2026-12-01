@@ -69,6 +69,7 @@ fn every_key_reads_its_env_variable() {
         ("KIFUNE_API_BASE", "http://127.0.0.1:9"),
         ("KIFUNE_INSTALL_ID", "0123456789abcdef"),
         ("KIFUNE_PEERS", "kiwork, other-box.example.ts.net"),
+        ("KIFUNE_STATS_GIST_ID", "0123456789abcdef0123456789abcdef"),
     ]);
     let r = config::resolve_in(dir.path(), &env, &[]).unwrap();
     let c = &r.config;
@@ -88,6 +89,10 @@ fn every_key_reads_its_env_variable() {
     assert_eq!(c.api_base, "http://127.0.0.1:9");
     assert_eq!(c.install_id, "0123456789abcdef");
     assert_eq!(c.peers, vec!["kiwork", "other-box.example.ts.net"]);
+    assert_eq!(
+        c.stats_gist_id.as_deref(),
+        Some("0123456789abcdef0123456789abcdef")
+    );
     assert!(r.sources.values().all(|l| *l == Layer::Env), "{r:?}");
 }
 

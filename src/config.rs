@@ -19,6 +19,7 @@ use crate::install;
 use crate::paths::{self, Dirs, Env, Os};
 use crate::secrets::{self, SecretStore};
 
+pub mod gist;
 pub mod keys;
 pub mod layers;
 pub mod migrate;
@@ -82,6 +83,9 @@ pub struct Config {
     pub install_id: String,
     /// SSH host names of other machines whose kifune events `stats` adds.
     pub peers: Vec<String>,
+    /// The id of the secret gist that `kifune stats --publish` updates.
+    /// The first publish writes it, so the embed URL never changes.
+    pub stats_gist_id: Option<String>,
 }
 
 /// One `explicit_owners` entry: a repo owner and the GitHub account whose
@@ -109,6 +113,7 @@ impl Default for Config {
             api_base: "https://boat.dev/api/v1".to_string(),
             install_id: String::new(),
             peers: Vec::new(),
+            stats_gist_id: None,
         }
     }
 }
@@ -149,6 +154,14 @@ pub fn validate(c: &Config) -> Result<()> {
         return Err(field_error(
             "install_id",
             "must be 16 lowercase hex characters. Remove it and run kifune init",
+        ));
+    }
+    if let Some(id) = &c.stats_gist_id
+        && !gist::is_valid_id(id)
+    {
+        return Err(field_error(
+            "stats_gist_id",
+            &format!("{id:?} must be a gist id: 6 to 64 hex characters"),
         ));
     }
     check_api_base(&c.api_base)

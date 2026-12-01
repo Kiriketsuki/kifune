@@ -31,7 +31,7 @@ pub struct Key {
 
 /// Every settable key, in the order that `config show` and the file use.
 /// `$schema` and `version` are file-only keys and are not in this table.
-pub const KEYS: [Key; 13] = [
+pub const KEYS: [Key; 14] = [
     key("allowed_owners", Kind::StrList),
     key("explicit_owners", Kind::OwnerMap),
     key("github_user", Kind::Str),
@@ -45,6 +45,7 @@ pub const KEYS: [Key; 13] = [
     key("api_base", Kind::Str),
     key("install_id", Kind::Str),
     key("peers", Kind::StrList),
+    key("stats_gist_id", Kind::OptStr),
 ];
 
 const fn key(name: &'static str, kind: Kind) -> Key {

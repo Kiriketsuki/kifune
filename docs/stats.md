@@ -19,7 +19,9 @@ kifune appends one JSON line per event to `events.jsonl`. The file sits
 next to `state.json` in the data dir. It follows the same rules as the
 state file: same directory, same lock, no rotation. `kifune uninstall`
 deletes it with the rest of the data dir. kifune sends nothing from the
-log to boat or to any service. A peer in `peers` reads it over SSH with
+log to boat. The one thing that leaves the machine is the stats card of
+`kifune stats --publish`, which holds totals only. See
+[Stats card](#stats-card). A peer in `peers` reads it over SSH with
 `kifune stats --export`, which drops each explicit reason. See
 [Peers](#peers).
 
@@ -390,6 +392,61 @@ ssh -o BatchMode=yes -o ConnectTimeout=5 kiwork kifune stats --export
   counts nothing twice. `events` counts the lines that the report used.
 - The `Plan` section still reads the local log only, because
   `kifune_secs` counts what this machine deleted.
+
+## Stats card
+
+`kifune stats --card <path.svg>` writes the card as one SVG, and an HTML
+page with the same name and `.html` next to it. `kifune stats --publish`
+puts the SVG in a secret gist. Both flags refuse `--json`, `--export` and
+`--show-private`, and always fold private work.
+
+The card reads the `--json` report through one allow-list in
+`src/stats/card.rs`. Each field is a number. A string in an allowed slot
+reads as absent. The card reads the plan `status` only to compare it with
+`live`.
+
+| Tile | `--json` field |
+|---|---|
+| runs | `totals.runs` |
+| hours saved | `laptop_relief_secs_estimate`, as hours with one decimal |
+| cost | `totals.cost_micros` |
+| link p50 | `link_ms.p50` |
+| streak | `habits.streaks.current` |
+| plan hours left | `plan.remaining_secs` when `plan.status` is `live`, else `-` |
+| as of | `generated_at` and `tz_offset_min`, as a local date |
+
+So the card never holds a repo name, a host name, a boat login or email,
+a GitHub account, a path, a key, a token, an install id or a reason.
+
+The card is a dusk panel in the brand palette with the boat mark and the
+pixel font of `assets/brand`. The panel is opaque with a light border, so
+it reads on a light and a dark page. The SVG is 640 by 256 and has no
+script, link or font file.
+
+### Publish
+
+`kifune stats --publish` runs these steps:
+
+1. Print the card summary, the account and the gist id.
+2. Without a stored `stats_gist_id` and without `--yes`, stop. No `gh`
+   call runs.
+3. Read the token with `gh auth token --hostname github.com --user
+   <github_user>`. The call has the 10 s limit of #21. With no token, stop
+   with the fix line `gh auth login --hostname github.com`.
+4. Run `gh api --hostname github.com user` with the token in `GH_TOKEN`.
+   If the login is not `github_user`, stop.
+5. With a stored id, read the gist and check that `github_user` owns it.
+   Then `PATCH` it. A gist that is gone stops the publish. kifune never
+   makes a second gist in its place. Remove `stats_gist_id` to start over.
+6. With no stored id, `POST` a new gist with `public: false`, and write
+   its id to `stats_gist_id`. If that write fails, kifune prints the id
+   and the line to add by hand.
+7. Print `https://gist.githubusercontent.com/<github_user>/<id>/raw/kifune-stats.svg`.
+   The URL names no revision, so it serves the newest card.
+
+The token goes to `gh` only in `GH_TOKEN`, never in argv. The request body
+goes through a temp file, because the card is too large for a Windows
+command line. A secret gist is unlisted, not private.
 
 ## Cut stats
 
