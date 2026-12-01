@@ -11,6 +11,7 @@ use kifune::state::{self, Entry};
 const WHY: bootstrap::Why = bootstrap::Why {
     reason: bootstrap::DownReason::User,
     install_id: "0123456789abcdef",
+    outcome: None,
 };
 
 fn track(tmp: &TempStore, id: &str, env_id: Option<&str>) {
@@ -108,7 +109,7 @@ fn down_all_covers_state_and_labelled_orphans() {
     track(&tmp, "bx_tracked1", Some(ENV_ID));
     *boat.labelled.lock().unwrap() = vec![mine("bx_tracked1"), mine("bx_orphan02")];
     assert_eq!(
-        down::run_with(&boat, &t3, &tmp.store, INSTALL_ID, "all").unwrap(),
+        down::run_with(&boat, &t3, &tmp.store, INSTALL_ID, "all", None).unwrap(),
         0
     );
     let mut deleted: Vec<String> = boat
@@ -131,7 +132,7 @@ fn down_all_reports_a_failure_with_exit_one() {
     track(&tmp, SANDBOX_ID, None);
     boat.fail("delete");
     assert_eq!(
-        down::run_with(&boat, &t3, &tmp.store, INSTALL_ID, "all").unwrap(),
+        down::run_with(&boat, &t3, &tmp.store, INSTALL_ID, "all", None).unwrap(),
         1
     );
     assert_eq!(ids(&tmp), [SANDBOX_ID]);
@@ -147,7 +148,7 @@ fn down_all_leaves_other_installs_and_legacy_sandboxes() {
         ("bx_legacy01".into(), None),
     ];
     assert_eq!(
-        down::run_with(&boat, &t3, &tmp.store, INSTALL_ID, "all").unwrap(),
+        down::run_with(&boat, &t3, &tmp.store, INSTALL_ID, "all", None).unwrap(),
         0
     );
     let deleted: Vec<String> = boat
@@ -171,7 +172,7 @@ fn down_all_with_no_install_id_deletes_only_tracked() {
         ("bx_blank001".into(), Some(String::new())),
     ];
     assert_eq!(
-        down::run_with(&boat, &t3, &tmp.store, "", "all").unwrap(),
+        down::run_with(&boat, &t3, &tmp.store, "", "all", None).unwrap(),
         0
     );
     let deleted: Vec<String> = boat

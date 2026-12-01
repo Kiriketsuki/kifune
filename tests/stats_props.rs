@@ -3,7 +3,9 @@
 //! The strategy builds logs from a small set of repos and sandbox ids, so
 //! joins, retried downs and missing lines all occur often.
 
-use kifune::events::{Body, CostSource, Delegate, Down, DownReason, Event, StepTime, Up};
+use kifune::events::{
+    Body, CostSource, Delegate, Down, DownReason, Event, JobKind, Outcome, StepTime, Up,
+};
 use kifune::stats::{self, Clock, Filter, Report};
 use proptest::prelude::*;
 
@@ -22,6 +24,12 @@ const REASONS: [DownReason; 7] = [
     DownReason::Rollback,
 ];
 const FAILS: [Option<&str>; 4] = [None, None, Some("clone"), Some("guard")];
+const OUTCOMES: [Option<Outcome>; 4] = [
+    None,
+    Some(Outcome::Pass),
+    Some(Outcome::Fail),
+    Some(Outcome::Cancel),
+];
 
 /// Two years of seconds after 2025-01-01, so streaks and weekdays vary.
 const T0: u64 = 1_735_689_600;
@@ -64,9 +72,38 @@ fn up() -> impl Strategy<Value = Event> {
                 }],
                 total_ms: ms,
                 failed_step: failed,
+                job_kind: None,
+                job_label: None,
+                load_1m_x100: None,
+                free_ram_mib: None,
+                governor_busy: None,
+                governor_slots: None,
             });
+            // Half the up lines carry the v0.3 job and machine fields, so
+            // the stats run on logs that mix old and new lines.
+            let body = if n % 2 == 0 {
+                with_new_fields(body, n)
+            } else {
+                body
+            };
             event(T0 + t, tz, body)
         })
+}
+
+/// Sets the job and machine fields of an up line.
+fn with_new_fields(body: Body, n: u8) -> Body {
+    let Body::Up(u) = body else {
+        return body;
+    };
+    Body::Up(Up {
+        job_kind: Some(JobKind::Test),
+        job_label: Some("cargo test".into()),
+        load_1m_x100: Some(u32::from(n) * 25),
+        free_ram_mib: Some(1024 + u64::from(n)),
+        governor_busy: Some(u32::from(n % 6)),
+        governor_slots: Some(5),
+        ..u
+    })
 }
 
 fn down() -> impl Strategy<Value = Event> {
@@ -92,6 +129,7 @@ fn down() -> impl Strategy<Value = Event> {
                 },
                 lifetime_secs: life,
                 idle_secs: life,
+                outcome: OUTCOMES[usize::from(n % 4)],
             });
             event(T0 + t, tz, body)
         })

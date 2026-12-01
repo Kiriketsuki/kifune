@@ -259,6 +259,22 @@ running.
   - A failed `up` rolls back: it unlinks, then deletes, then forgets the
     state entry.
 
+### R10. Secrets in the job text
+
+- An agent passes the job as free text, through `boat_up job` or
+  `kifune up --job`. The text can hold a token, a password or an env
+  value.
+- kifune never stores the job text and never prints it. It keeps the text
+  in memory only to find `job_kind` and `job_label`.
+- `job_label` comes from a fixed vocabulary of programs and subcommands
+  that kifune owns. kifune never copies a word from the job text, so no
+  secret in the text can reach the event log. See "Job and machine
+  fields" in `docs/stats.md`.
+- A `parse_up` error is a fixed message, so a usage error never quotes
+  the job.
+- Residual risk: a CLI argument shows in `ps` and in the shell history.
+  Agents should prefer the MCP `job` input.
+
 ## Out of scope
 
 - A compromised local machine. An attacker with the user's local account can

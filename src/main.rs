@@ -5,6 +5,7 @@ use std::ffi::OsString;
 
 use kifune::boat::HttpBoat;
 use kifune::error::redact;
+use kifune::events::{OUTCOME_WORDS, Outcome};
 use kifune::mcp::{self, Ctx};
 use kifune::state::Store;
 use kifune::t3::ProcessT3;
@@ -14,11 +15,17 @@ const USAGE: &str = "\
 Usage: kifune <command> [args]
 
 Commands:
-  up --repo <repo> [--ref <branch>] [--explicit <request>]
+  up --repo <repo> [--ref <branch>] [--explicit <request>] [--job <cmd>]
                            Start a sandbox for <repo> and link it to T3.
                            An owner in explicit_owners needs --explicit
-                           with the user's own words from the request
-  down <id|all>            Unlink and delete one sandbox, or all of them
+                           with the user's own words from the request.
+                           --job names the work, such as \"cargo test\",
+                           for stats. kifune keeps only its kind and a
+                           label from a fixed list. Prefer the MCP job
+                           input: an argument shows in ps and history
+  down <id|all> [--outcome pass|fail|cancel]
+                           Unlink and delete one sandbox, or all of them.
+                           --outcome records how the work ended
   list [--json]            Show the managed sandboxes
   reap                     Delete idle, expired and orphan sandboxes
   stats [--json] [--since <YYYY-MM-DD>] [--repo <owner/name>]
@@ -67,9 +74,11 @@ enum Command {
         repo: String,
         git_ref: Option<String>,
         explicit: Option<String>,
+        job: Option<String>,
     },
     Down {
         target: String,
+        outcome: Option<Outcome>,
     },
     List {
         json: bool,
@@ -170,8 +179,14 @@ fn dispatch(cmd: Command) -> Result<i32> {
             repo,
             git_ref,
             explicit,
-        } => commands::up::run(&repo, git_ref.as_deref(), explicit.as_deref()),
-        Command::Down { target } => commands::down::run(&target),
+            job,
+        } => commands::up::run(
+            &repo,
+            git_ref.as_deref(),
+            explicit.as_deref(),
+            job.as_deref(),
+        ),
+        Command::Down { target, outcome } => commands::down::run(&target, outcome),
         Command::List { json } => commands::list::run(json),
         Command::Reap => commands::reap::run(),
         Command::Stats(opts) => commands::stats::run(&opts),
@@ -265,9 +280,7 @@ where
 fn parse_command(name: &str, parser: &mut lexopt::Parser) -> Result<Command> {
     let cmd = match name {
         "up" => parse_up(parser)?,
-        "down" => Command::Down {
-            target: required_value(parser, "down needs <id|all>")?,
-        },
+        "down" => parse_down(parser)?,
         "exec" => parse_exec(parser)?,
         "list" => parse_list(parser)?,
         "reap" => Command::Reap,
@@ -288,35 +301,73 @@ fn parse_command(name: &str, parser: &mut lexopt::Parser) -> Result<Command> {
     Ok(cmd)
 }
 
-/// Reads `--repo <repo>`, an optional `--ref <branch>` and an optional
-/// `--explicit <reason>`, in any order. A repeated flag is a usage error,
-/// so a typo cannot pick the wrong value.
+/// Reads `--repo <repo>`, an optional `--ref <branch>`, an optional
+/// `--explicit <reason>` and an optional `--job <cmd>`, in any order. A
+/// repeated flag is a usage error, so a typo cannot pick the wrong value.
+///
+/// Each error is a fixed message. A job or a reason can hold a secret, so
+/// no error quotes an argument.
 fn parse_up(parser: &mut lexopt::Parser) -> Result<Command> {
     use lexopt::prelude::*;
 
     let mut repo = None;
     let mut git_ref = None;
     let mut explicit = None;
-    while let Some(arg) = parser.next()? {
+    let mut job = None;
+    while let Some(arg) = parser.next().map_err(|_| up_usage())? {
         let slot = match arg {
             Long("repo") => &mut repo,
             Long("ref") => &mut git_ref,
             Long("explicit") => &mut explicit,
-            other => return Err(other.unexpected().into()),
+            Long("job") => &mut job,
+            _ => return Err(up_usage()),
         };
         if slot.is_some() {
             return Err(Error::Usage(
-                "up takes --repo, --ref and --explicit once each".into(),
+                "up takes --repo, --ref, --explicit and --job once each".into(),
             ));
         }
-        *slot = Some(parser.value()?.string()?);
+        let value = parser.value().map_err(|_| up_usage())?;
+        *slot = Some(value.string().map_err(|_| up_usage())?);
     }
     let repo = repo.ok_or_else(|| Error::Usage("up needs --repo <repo>".into()))?;
     Ok(Command::Up {
         repo,
         git_ref,
         explicit,
+        job,
     })
+}
+
+/// The one error of `parse_up` for a bad or missing argument.
+fn up_usage() -> Error {
+    Error::Usage(
+        "up takes --repo <repo>, and optional --ref, --explicit and --job, each with a value"
+            .into(),
+    )
+}
+
+/// Reads `<id|all>` and an optional `--outcome <word>`, in any order.
+fn parse_down(parser: &mut lexopt::Parser) -> Result<Command> {
+    use lexopt::prelude::*;
+
+    let mut target = None;
+    let mut outcome = None;
+    while let Some(arg) = parser.next()? {
+        match arg {
+            Value(v) if target.is_none() => target = Some(v.string()?),
+            Long("outcome") if outcome.is_none() => {
+                let word = parser.value()?.string()?;
+                let parsed = Outcome::from_word(&word).ok_or_else(|| {
+                    Error::Usage(format!("--outcome takes {OUTCOME_WORDS}, not {word:?}"))
+                })?;
+                outcome = Some(parsed);
+            }
+            other => return Err(other.unexpected().into()),
+        }
+    }
+    let target = target.ok_or_else(|| Error::Usage("down needs <id|all>".into()))?;
+    Ok(Command::Down { target, outcome })
 }
 
 /// Reads the `init` flags. A repeated single flag, or both `--gh-signin`
@@ -529,6 +580,7 @@ mod tests {
             repo: "octo-user/sample-repo".into(),
             git_ref: None,
             explicit: None,
+            job: None,
         };
         assert_eq!(
             parse(&["up", "--repo", "octo-user/sample-repo"]).unwrap(),
@@ -546,6 +598,7 @@ mod tests {
             repo: "octo-user/sample-repo".into(),
             git_ref: Some("feature/1-x".into()),
             explicit: None,
+            job: None,
         };
         let a = [
             "up",
@@ -565,6 +618,7 @@ mod tests {
             repo: "example-org/sample-repo".into(),
             git_ref: None,
             explicit: Some("run the tests for example-org/sample-repo".into()),
+            job: None,
         };
         let a = [
             "up",
@@ -606,11 +660,75 @@ mod tests {
         assert_eq!(
             got,
             Command::Down {
-                target: "all".into()
+                target: "all".into(),
+                outcome: None,
             }
         );
         assert!(usage_err(&["down"]));
         assert!(usage_err(&["down", "a", "b"]));
+    }
+
+    #[test]
+    fn down_with_outcome_in_any_order() {
+        let want = Command::Down {
+            target: "bx_example1".into(),
+            outcome: Some(Outcome::Fail),
+        };
+        assert_eq!(
+            parse(&["down", "bx_example1", "--outcome", "fail"]).unwrap(),
+            want
+        );
+        assert_eq!(
+            parse(&["down", "--outcome=fail", "bx_example1"]).unwrap(),
+            want
+        );
+        assert!(usage_err(&["down", "all", "--outcome", "ok"]));
+        assert!(usage_err(&["down", "all", "--outcome"]));
+        assert!(usage_err(&["down", "--outcome", "pass"]));
+        assert!(usage_err(&[
+            "down",
+            "all",
+            "--outcome",
+            "pass",
+            "--outcome",
+            "fail"
+        ]));
+    }
+
+    #[test]
+    fn up_with_job() {
+        let want = Command::Up {
+            repo: "octo-user/sample-repo".into(),
+            git_ref: None,
+            explicit: None,
+            job: Some("cargo test --workspace".into()),
+        };
+        let a = [
+            "up",
+            "--job",
+            "cargo test --workspace",
+            "--repo",
+            "octo-user/sample-repo",
+        ];
+        assert_eq!(parse(&a).unwrap(), want);
+        assert!(usage_err(&[
+            "up", "--repo", "a/b", "--job", "x", "--job", "y"
+        ]));
+    }
+
+    #[test]
+    fn up_errors_never_quote_an_argument() {
+        let cases: [&[&str]; 4] = [
+            &["up", "--repo", "a/b", "hunter2"],
+            &["up", "--repo", "a/b", "--hunter2=x"],
+            &["up", "--repo", "a/b", "--job"],
+            &["up", "--secret=hunter2", "--repo", "a/b"],
+        ];
+        for args in cases {
+            let err = parse(args).unwrap_err();
+            assert!(matches!(err, Error::Usage(_)), "{err}");
+            assert!(!err.to_string().contains("hunter2"), "{err}");
+        }
     }
 
     #[test]

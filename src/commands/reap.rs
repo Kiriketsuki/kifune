@@ -181,6 +181,7 @@ fn tear_down(d: &ReapDeps, id: &str, reason: &str) -> String {
     let why = Why {
         reason: DownReason::from_reaper(reason).unwrap_or(DownReason::Idle),
         install_id: &d.cfg.install_id,
+        outcome: None,
     };
     let line = match bootstrap::down(d.boat, d.t3, d.store, id, &why) {
         Ok(()) => format!("reaped {id} ({reason})"),

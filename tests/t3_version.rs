@@ -170,7 +170,8 @@ fn up_refuses_an_unsupported_t3_version_before_any_boat_call() {
     let steps = RefCell::new(Vec::new());
     let progress = |s: &str| steps.borrow_mut().push(s.to_string());
 
-    let err = bootstrap::up_with_progress(&deps, &cfg, &repo, None, None, &progress).unwrap_err();
+    let err =
+        bootstrap::up_with_progress(&deps, &cfg, &repo, None, None, None, &progress).unwrap_err();
 
     assert_eq!(err.exit_code(), 1);
     let text = err.to_string();
@@ -210,7 +211,8 @@ fn up_accepts_a_supported_nightly() {
         ..Config::default()
     };
     let repo = guard::parse("octo-user/sample-repo").unwrap();
-    let err = bootstrap::up_with_progress(&deps, &cfg, &repo, None, None, &|_| {}).unwrap_err();
+    let err =
+        bootstrap::up_with_progress(&deps, &cfg, &repo, None, None, None, &|_| {}).unwrap_err();
     // The fake link fails on purpose. Every step before it ran, so the
     // version check passed and the install pinned the nightly.
     assert!(err.to_string().starts_with("step link failed:"), "{err}");

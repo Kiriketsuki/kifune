@@ -3,17 +3,19 @@
 
 use crate::boat::{BoatApi, Sandbox};
 use crate::error::{Error, Result, redact};
-use crate::events::{self, Body, CostSource, Delegate, Down, DownReason, Event};
+use crate::events::{self, Body, CostSource, Delegate, Down, DownReason, Event, Outcome};
 use crate::reaper;
 use crate::state::{self, Entry, Store};
 use crate::t3::T3Cli;
 
 /// Why a teardown runs, and which install it runs for. The install id goes
-/// into the stats line.
+/// into the stats line. `outcome` is how the work ended, when the caller
+/// of `down` said so.
 #[derive(Debug, Clone, Copy)]
 pub struct Why<'a> {
     pub reason: DownReason,
     pub install_id: &'a str,
+    pub outcome: Option<Outcome>,
 }
 
 /// What kifune knew about a sandbox just before the delete.
@@ -153,6 +155,7 @@ fn record_down(store: &Store, sandbox_id: &str, before: &Before, why: &Why) {
         cost_source: before.cost.map_or(CostSource::None, |c| c.1),
         lifetime_secs: created.map(|c| now.saturating_sub(c)),
         idle_secs: last_active.map(|t| now.saturating_sub(t)),
+        outcome: why.outcome,
     };
     events::record(store, &Event::now(why.install_id, Body::Down(down)));
 }

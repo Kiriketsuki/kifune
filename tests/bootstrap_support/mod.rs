@@ -451,6 +451,11 @@ impl Rig {
         self.up_explicit(cfg, repo, git_ref, None)
     }
 
+    /// Runs `up` with a job text, as `--job` passes it.
+    pub fn up_job(&self, repo: &str, job: &str) -> Result<UpOutcome> {
+        self.run_up(&self.cfg, repo, None, None, Some(job))
+    }
+
     /// Runs `up` with an explicit reason, as `--explicit` passes it.
     pub fn up_explicit(
         &self,
@@ -458,6 +463,17 @@ impl Rig {
         repo: &str,
         git_ref: Option<&str>,
         explicit: Option<&str>,
+    ) -> Result<UpOutcome> {
+        self.run_up(cfg, repo, git_ref, explicit, None)
+    }
+
+    fn run_up(
+        &self,
+        cfg: &Config,
+        repo: &str,
+        git_ref: Option<&str>,
+        explicit: Option<&str>,
+        job: Option<&str>,
     ) -> Result<UpOutcome> {
         let deps = Deps {
             boat: &self.boat,
@@ -467,7 +483,7 @@ impl Rig {
         };
         let repo = guard::parse(repo)?;
         let progress = |s: &str| self.steps.borrow_mut().push(s.to_string());
-        bootstrap::up_with_progress(&deps, cfg, &repo, git_ref, explicit, &progress)
+        bootstrap::up_with_progress(&deps, cfg, &repo, git_ref, explicit, job, &progress)
     }
 
     pub fn events(&self) -> Vec<String> {

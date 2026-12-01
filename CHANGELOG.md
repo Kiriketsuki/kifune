@@ -14,6 +14,11 @@ All notable changes to kifune are listed here. The format follows
   `plan` object. `--offline` skips the calls (#26).
 - `kifune doctor` fails when boat refuses new sandboxes, and names the boat
   account of the key in an INFO line (#25).
+- `up` and `down` record the job kind, a short job label, the outcome and
+  the local machine load in the stats log. `kifune up --job`,
+  `kifune down --outcome`, and the `job` and `outcome` tool inputs set them.
+  kifune never stores the job text. The label is a program and a
+  subcommand from a fixed list, or `other` (#28).
 
 ### Fixed
 

@@ -103,6 +103,7 @@ impl Run<'_> {
         let why = Why {
             reason: crate::events::DownReason::Rollback,
             install_id: &self.cfg.install_id,
+            outcome: None,
         };
         let env_id = self.env_id.as_deref();
         let Err(rb) = teardown(d.boat, d.t3, d.store, &self.id, env_id, &why) else {

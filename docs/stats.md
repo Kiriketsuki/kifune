@@ -30,10 +30,50 @@ Every line carries these fields:
 
 | Kind | Written by | Fields |
 |---|---|---|
-| `up` | Every `kifune up` and `boat_up` call, when it ends | `sandbox_id` (null before `create`), `repo`, `git_ref`, `sandbox_type`, `steps` (name and ms per step, with a repeated step summed), `total_ms`, `failed_step` (null on success) |
+| `up` | Every `kifune up` and `boat_up` call, when it ends | `sandbox_id` (null before `create`), `repo`, `git_ref`, `sandbox_type`, `steps` (name and ms per step, with a repeated step summed), `total_ms`, `failed_step` (null on success). From v0.3.0, also these optional fields: `job_kind`, `job_label`, `load_1m_x100`, `free_ram_mib`, `governor_busy`, `governor_slots`. See [Job and machine fields](#job-and-machine-fields) |
 | `delegate` | Every teardown of a sandbox where the reaper saw thread activity, just before the `down` line | `sandbox_id`, `repo`, `first_activity`, `last_activity` |
-| `down` | Every successful delete: `kifune down`, `boat_down`, the reaper and the `up` rollback | `sandbox_id`, `repo`, `reason`, `cost_micros`, `cost_source`, `lifetime_secs`, `idle_secs` |
+| `down` | Every successful delete: `kifune down`, `boat_down`, the reaper and the `up` rollback | `sandbox_id`, `repo`, `reason`, `cost_micros`, `cost_source`, `lifetime_secs`, `idle_secs`, and from v0.3.0 an optional `outcome` |
 | `explicit` | Every `up` for an owner in `explicit_owners` that passed the guard, before any network call | `repo`, `github_user` (the account whose token clones the repo), `reason` (the user's request, at most 2000 characters) |
+
+### Job and machine fields
+
+kifune v0.3.0 adds these fields. Each one is left out when it has no
+value, so a v0.2.1 line still reads. An unknown word or a bad value reads
+as empty.
+
+| Field | Line | Meaning |
+|---|---|---|
+| `job_kind` | `up` | `test`, `build`, `lint`, `bench` or `other`, from `--job` or the `job` tool input |
+| `job_label` | `up` | `other`, `<tool>` or `<tool> <subcommand>`, from the fixed vocabulary below, such as `cargo test` |
+| `load_1m_x100` | `up` | The 1 minute load average times 100. Linux and macOS |
+| `free_ram_mib` | `up` | The available RAM in MiB. Linux and Windows |
+| `governor_busy` | `up` | The held slot files in `~/.local/share/agent-governor/slots`. Linux |
+| `governor_slots` | `up` | The slot files in that dir, busy or free. Linux |
+| `outcome` | `down` | `pass`, `fail` or `cancel`, from `--outcome` or the `outcome` tool input |
+
+kifune never stores the job text. It keeps the text in memory only to
+find the kind and the label. The label comes from a fixed vocabulary that
+kifune owns, so kifune never copies a word from the job text:
+
+1. kifune reads the words of the first line, from the left. The first word
+   whose basename, without `.exe`, is in the tool list is the program.
+2. If the next word is in the subcommand list, the label is
+   `<program> <subcommand>`. Otherwise it is the program alone.
+3. With no program from the list, the label is `other`.
+
+Tools: `cargo`, `rustc`, `go`, `npm`, `pnpm`, `yarn`, `bun`, `deno`,
+`node`, `npx`, `python`, `python3`, `pytest`, `uv`, `tox`, `make`,
+`cmake`, `ninja`, `bazel`, `gradle`, `mvn`, `dotnet`, `docker`, `podman`,
+`tsc`, `vitest`, `jest`, `playwright`, `eslint`, `ruff`, `mypy`,
+`clippy-driver`.
+
+Subcommands: `test`, `build`, `check`, `clippy`, `bench`, `run`, `lint`,
+`fmt`, `install`, `ci`, `compose`, `exec`, `nextest`, `doc`.
+
+So `cargo test --workspace` gives `cargo test`, `npm run build` gives
+`npm run`, and `mysql -phunter2 db` gives `other`. The kind comes from
+the program, such as `pytest`, then from the subcommand, such as `bench`,
+and then from the words of the job.
 
 Appends hold `state.lock`, so a CLI line never mixes with a reaper line.
 kifune never rewrites a past line. The reader skips a torn last line, an

@@ -243,14 +243,15 @@ The agent sees four MCP tools: `boat_up`, `boat_list`, `boat_down` and
 `boat_exec`.
 
 ```text
-agent -> boat_up {"repo": "octo-user/sample-repo", "ref": "feature/1-faster-tests"}
+agent -> boat_up {"repo": "octo-user/sample-repo", "ref": "feature/1-faster-tests",
+                   "job": "cargo test"}
       <- {"sandboxId": "bx_...", "environmentId": "...", "projectId": "...",
           "projectPath": "/home/user/work/sample-repo", "url": "https://..."}
 
 agent -> delegate_task {target: {environmentId, projectId}, task: "Run cargo test"}
       <- the test output from the sandbox
 
-agent -> boat_down {"sandbox_id": "bx_..."}    (or leave it to the reaper)
+agent -> boat_down {"sandbox_id": "bx_...", "outcome": "pass"}    (or leave it to the reaper)
 ```
 
 The same steps work from a shell:
@@ -270,8 +271,8 @@ kifune down all
 | `kifune init` | Set up boat, GitHub, T3 and the MCP entries |
 | `kifune doctor [--json]` | Check the local setup |
 | `kifune config show` | Print each config key, its value and its layer |
-| `kifune up --repo <repo> [--ref <branch>] [--explicit <request>]` | Start a sandbox and link it to T3. `--explicit` is for an owner in `explicit_owners` |
-| `kifune down <id\|all>` | Unlink and delete one sandbox, or all of them |
+| `kifune up --repo <repo> [--ref <branch>] [--explicit <request>] [--job <cmd>]` | Start a sandbox and link it to T3. `--explicit` is for an owner in `explicit_owners`. `--job` names the work for stats. kifune keeps only its kind and a label from a fixed list, never the text. Prefer the MCP `job` input, because a CLI argument shows in `ps` and the shell history |
+| `kifune down <id\|all> [--outcome pass\|fail\|cancel]` | Unlink and delete one sandbox, or all of them. `--outcome` records how the work ended |
 | `kifune list [--json]` | Show the managed sandboxes with state, age, idle time and cost |
 | `kifune reap` | Run one reaper pass |
 | `kifune stats [--json] [--since <date>] [--repo <repo>] [--offline]` | Show stats from this machine's kifune history and the live boat plan. See [Stats](#stats) |

@@ -11,7 +11,7 @@ use std::time::{Instant, UNIX_EPOCH};
 use crate::boat::BoatApi;
 use crate::config::Config;
 use crate::error::{Error, Result};
-use crate::events::{self, Body, Event, Up};
+use crate::events::{self, Body, Event, Job, Machine, Up};
 use crate::github::GitHubToken;
 use crate::guard::{self, RepoRef};
 use crate::state::Store;
@@ -56,18 +56,20 @@ pub const NO_INSTALL_ID: &str = "install_id is not set in the config. Run: kifun
 
 /// Runs `up` and prints one progress line per step on stderr. Each line
 /// carries the seconds since the start, so a reader can time each step.
-/// `explicit` is the reason for an owner in `explicit_owners`.
+/// `explicit` is the reason for an owner in `explicit_owners`. `job` is
+/// the work that the caller plans to run, for the stats log only.
 pub fn up(
     deps: &Deps<'_>,
     cfg: &Config,
     repo: &RepoRef,
     git_ref: Option<&str>,
     explicit: Option<&str>,
+    job: Option<&str>,
 ) -> Result<UpOutcome> {
     let start = Instant::now();
     let progress =
         |step: &str| eprintln!("kifune: {step}... ({:.1} s)", start.elapsed().as_secs_f64());
-    let outcome = up_with_progress(deps, cfg, repo, git_ref, explicit, &progress)?;
+    let outcome = up_with_progress(deps, cfg, repo, git_ref, explicit, job, &progress)?;
     eprintln!("kifune: up done ({:.1} s)", start.elapsed().as_secs_f64());
     Ok(outcome)
 }
@@ -76,14 +78,22 @@ pub fn up(
 /// When the run ends, it appends one `up` line to the stats log with the
 /// time of each step, or the step that failed. `explicit` is the reason
 /// for an owner in `explicit_owners`. See `guard::authorize`.
+///
+/// The line also holds the job kind, the fixed-vocabulary job label and the
+/// local machine state at the start. kifune never stores the raw `job`,
+/// and it goes nowhere else: not into an error, a progress line or the
+/// outcome.
 pub fn up_with_progress(
     deps: &Deps<'_>,
     cfg: &Config,
     repo: &RepoRef,
     git_ref: Option<&str>,
     explicit: Option<&str>,
+    job: Option<&str>,
     progress: &dyn Fn(&str),
 ) -> Result<UpOutcome> {
+    let machine = Machine::sample();
+    let job = job.and_then(Job::new);
     let timer = StepTimer::new(progress);
     let mark = |s: &str| timer.mark(s);
     let made = RefCell::new(None);
@@ -103,7 +113,15 @@ pub fn up_with_progress(
         steps: timer.steps(),
         total_ms: timing::millis(timer.total()),
         failed_step,
-    };
+        job_kind: None,
+        job_label: None,
+        load_1m_x100: None,
+        free_ram_mib: None,
+        governor_busy: None,
+        governor_slots: None,
+    }
+    .with_job(job.as_ref())
+    .with_machine(machine);
     events::record(deps.store, &Event::now(&cfg.install_id, Body::Up(up)));
     result
 }

@@ -12,6 +12,7 @@ use serde_json::json;
 const WHY: Why = Why {
     reason: DownReason::User,
     install_id: INSTALL_ID,
+    outcome: None,
 };
 
 fn track(tmp: &TempStore, id: &str, busy: Option<(u64, u64)>) {
@@ -159,6 +160,57 @@ fn up_writes_one_line_with_each_step() {
     sorted.sort_unstable();
     sorted.dedup();
     assert_eq!(sorted.len(), names.len(), "a repeated step is summed once");
+}
+
+#[test]
+fn up_logs_the_job_kind_and_label_but_never_the_text() {
+    let rig = Rig::new(signin_off_config());
+    let token = format!("ghp_{}", "a".repeat(36));
+    let job = format!("API_TOKEN=s3cret cargo test --workspace --token {token}");
+    rig.up_job("octo-user/sample-repo", &job).unwrap();
+    let u = &ups(&rig.tmp)[0];
+    assert_eq!(u.job_kind, Some(events::JobKind::Test));
+    assert_eq!(u.job_label.as_deref(), Some("cargo test"));
+    let raw = std::fs::read_to_string(events::path(&rig.tmp.store)).unwrap();
+    assert!(!raw.contains("s3cret") && !raw.contains("ghp_"), "{raw}");
+    assert!(!raw.contains("--workspace"), "{raw}");
+    assert!(rig.steps.borrow().iter().all(|s| !s.contains("s3cret")));
+}
+
+#[test]
+fn up_without_a_job_leaves_the_job_fields_out() {
+    let rig = Rig::new(signin_off_config());
+    rig.up("octo-user/sample-repo", None).unwrap();
+    let u = &ups(&rig.tmp)[0];
+    assert_eq!((u.job_kind, u.job_label.as_deref()), (None, None));
+    let raw = std::fs::read_to_string(events::path(&rig.tmp.store)).unwrap();
+    assert!(!raw.contains("job_"), "{raw}");
+}
+
+#[test]
+fn up_records_the_machine_state_it_can_read() {
+    let rig = Rig::new(signin_off_config());
+    rig.up("octo-user/sample-repo", None).unwrap();
+    let u = &ups(&rig.tmp)[0];
+    if cfg!(target_os = "linux") {
+        assert!(u.load_1m_x100.is_some() && u.free_ram_mib.is_some());
+    }
+    if cfg!(windows) {
+        assert_eq!((u.load_1m_x100, u.governor_busy), (None, None));
+    }
+}
+
+#[test]
+fn down_logs_the_outcome_that_the_caller_gave() {
+    let ev = events();
+    let (boat, t3, tmp) = (FakeBoat::new(&ev), FakeT3::new(&ev), TempStore::new());
+    track(&tmp, SANDBOX_ID, None);
+    let why = Why {
+        outcome: Some(events::Outcome::Pass),
+        ..WHY
+    };
+    bootstrap::down(&boat, &t3, &tmp.store, SANDBOX_ID, &why).unwrap();
+    assert_eq!(downs(&tmp)[0].outcome, Some(events::Outcome::Pass));
 }
 
 #[test]
