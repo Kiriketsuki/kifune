@@ -74,15 +74,15 @@ fn quota_line(p: &Plan, cs: Charset) -> String {
     if p.unlimited {
         return "vm time unlimited".to_string();
     }
-    let gauge = match (p.remaining_secs, p.quota_secs) {
-        (Some(r), Some(q)) => format!("{:<BAR_WIDTH$}", bar(r, q, BAR_WIDTH, cs)),
-        _ => String::new(),
+    let (Some(left), Some(quota)) = (p.remaining_secs, p.quota_secs) else {
+        return "vm time - (boat sent no plan hours)".to_string();
     };
+    let gauge = format!("{:<BAR_WIDTH$}", bar(left, quota, BAR_WIDTH, cs));
     let end = p.period_end.as_deref().unwrap_or("-");
     format!(
         "vm time {} left of {}  {gauge}  ends {end}",
-        opt(p.remaining_secs, hours),
-        opt(p.quota_secs, hours)
+        hours(left),
+        hours(quota)
     )
 }
 
@@ -127,14 +127,14 @@ fn wallet_line(p: &Plan) -> String {
 }
 
 fn share_line(p: &Plan) -> String {
-    let share = p
-        .kifune_share_pct
-        .map_or(String::new(), |x| format!(", {x}% of"));
-    format!(
-        "kifune {} from this machine{share} {} used this period",
-        dur(p.kifune_secs),
-        opt(p.used_secs, hours)
-    )
+    let kifune = dur(p.kifune_secs);
+    match (p.kifune_share_pct, p.used_secs) {
+        (Some(x), Some(used)) => format!(
+            "kifune {kifune} from this machine, {x}% of {} used this period",
+            hours(used)
+        ),
+        _ => format!("kifune {kifune} from this machine this period"),
+    }
 }
 
 fn warning_line(p: &Plan, cs: Charset) -> Option<String> {

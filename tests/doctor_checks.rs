@@ -653,19 +653,10 @@ fn a_paid_plan_passes_and_names_the_account() {
     }
     .text();
     assert!(
-        out.contains(
-            "PASS boat plan: can start sandboxes, plan box_20
-"
-        ),
+        out.contains("PASS boat plan: can start sandboxes, plan box_20\n"),
         "{out}"
     );
-    assert!(
-        out.contains(
-            "INFO boat account: octo-user
-"
-        ),
-        "{out}"
-    );
+    assert!(out.contains("INFO boat account: octo-user\n"), "{out}");
     assert!(out.ends_with("exit=0"), "{out}");
 }
 
@@ -680,7 +671,11 @@ fn a_billing_block_fails_and_names_the_login() {
     let line = line_of(&out, "boat plan");
     assert_eq!(
         line,
-        "FAIL boat plan: boat refuses new sandboxes: subscription_required, access tier trial          fix: boat billing, or open https://boat.dev/dashboard as boat account octo-user, then kifune doctor"
+        concat!(
+            "FAIL boat plan: boat refuses new sandboxes: subscription_required, access tier trial ",
+            "fix: boat billing, or open https://boat.dev/dashboard as boat account octo-user, ",
+            "then kifune doctor"
+        )
     );
     assert!(out.ends_with("exit=1"), "{out}");
 }
