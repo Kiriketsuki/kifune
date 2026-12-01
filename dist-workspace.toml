@@ -22,4 +22,11 @@ install-updater = false
 unix-archive = ".tar.gz"
 # Dependabot bumps the action versions in release.yml. This lets dist accept
 # that edit instead of failing the plan step.
+#
+# release.yml also holds hand edits on purpose (#45). Each "Install dist" step
+# retries the installer download, because the asset host sometimes answers
+# with HTTP 618. The build-local-artifacts job installs dist with its own bash
+# and pwsh steps, not `matrix.install_dist.run`, so a failed install fails that
+# step. `dist generate` overwrites release.yml and drops these edits. After a
+# regenerate or a cargo-dist bump, put the "kifune edit (#45)" steps back.
 allow-dirty = ["ci"]

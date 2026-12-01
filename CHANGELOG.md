@@ -6,6 +6,13 @@ All notable changes to kifune are listed here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- The release workflow retries the cargo-dist install. Each try runs curl
+  with `--retry 5`, and the step makes 3 tries with a growing wait. The
+  Windows install has its own retry loop. A failed install now fails the
+  `Install dist` step, not a later `dist: command not found` (#45).
+
 ## [0.3.0] - 2026-12-02
 
 ### Upgrade notes
