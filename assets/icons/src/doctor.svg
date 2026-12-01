@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" data-metaphor="clipboard with a pulse line">
+  <rect data-role="body" x="5.5" y="5" width="13" height="16" rx="2"/>
+  <path d="M9.5 5 V4.5 A1 1 0 0 1 10.5 3.5 H13.5 A1 1 0 0 1 14.5 4.5 V5"/>
+  <path data-role="cut" d="M8 14 H9.5 L11 11.5 L13 16.5 L14.5 14 H16"/>
+</svg>

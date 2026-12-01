@@ -1,0 +1,43 @@
+# Style file for the product icon set. Every icon follows these rules.
+# A change to a global rule means a redraw of the whole set.
+
+[product]
+note = "kifune: a small Rust CLI that runs heavy agent work on throwaway cloud sandboxes. Developer audience, calm and precise tone, README feature icons."
+
+[canvas]
+size = 24          # viewBox edge, in canvas units
+padding = 2        # clear border. Ink stays inside the live area.
+grid = 0.5         # anchor points snap to this step
+
+[stroke]
+width = 1.5
+cap = "round"      # butt | round | square
+join = "round"     # miter | round | bevel
+corner_radius = 2  # default rx for <rect>. A drawing rule for paths.
+min_gap = 1.5      # clear space between strokes that do not meet
+
+[style]
+kind = "duotone"   # outline | duotone | solid
+tone_opacity = 0.25 # fill strength of body shapes in duotone
+detail = "medium"  # low | medium | high. Caps the subpath count per icon.
+
+[output]
+sizes = [24, 32, 48]
+source_dir = "src"
+parts_dir = "parts"
+build_dir = "build"
+
+[metaphors]
+avoid = []
+
+[lint]
+ink_tolerance = 0.25 # allowed drift from the set median ink share
+
+# Hover motion. It applies only to groups that carry data-motion.
+[motion]
+duration = 360       # ms for one move. data-motion-duration overrides it per group.
+easing = "ease-out"  # CSS easing name or cubic-bezier(x1, y1, x2, y2)
+max_ms = 800         # lint error when a group ends later than this
+min_px = 1.0         # lint warning when the move is smaller at the smallest size
+trigger = "icon-trigger" # class of the button or link whose hover moves the icon
+delivery = "off"     # inline <style> | stylesheet (motion.css) | off
