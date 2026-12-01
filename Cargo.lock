@@ -189,7 +189,7 @@ dependencies = [
 
 [[package]]
 name = "kifune"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "apple-native-keyring-store",
  "flate2",
