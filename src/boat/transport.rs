@@ -20,6 +20,9 @@ pub(crate) struct HttpRequest {
     pub url: String,
     pub headers: Vec<(String, String)>,
     pub body: Option<String>,
+    /// A shorter whole-call timeout for this request. `None` keeps the
+    /// agent timeout of 660 s.
+    pub timeout: Option<Duration>,
 }
 
 impl HttpRequest {
@@ -85,9 +88,10 @@ impl Transport for UreqTransport {
             builder = builder.header(name, value);
         }
         // A GET or DELETE sends no body at all, not an empty one.
+        let timeout = req.timeout;
         let sent = match req.body {
-            Some(body) => builder.body(body).map(|r| self.agent.run(r)),
-            None => builder.body(()).map(|r| self.agent.run(r)),
+            Some(body) => builder.body(body).map(|r| self.run(r, timeout)),
+            None => builder.body(()).map(|r| self.run(r, timeout)),
         };
         let mut resp = sent
             .map_err(|e| transport_error(&e))?
@@ -108,6 +112,27 @@ impl Transport for UreqTransport {
             headers,
             body,
         })
+    }
+}
+
+impl UreqTransport {
+    /// Runs one request. A request timeout replaces the agent timeout.
+    fn run<S: ureq::AsSendBody>(
+        &self,
+        req: ureq::http::Request<S>,
+        timeout: Option<Duration>,
+    ) -> std::result::Result<ureq::http::Response<ureq::Body>, ureq::Error> {
+        match timeout {
+            Some(t) => {
+                let req = self
+                    .agent
+                    .configure_request(req)
+                    .timeout_global(Some(t))
+                    .build();
+                self.agent.run(req)
+            }
+            None => self.agent.run(req),
+        }
     }
 }
 
@@ -165,6 +190,7 @@ mod tests {
             url,
             headers: vec![("Authorization".into(), "Bearer test-only".into())],
             body: None,
+            timeout: None,
         };
         let resp = UreqTransport::new().send(req).unwrap();
         assert_eq!(resp.status, 429);
@@ -187,6 +213,7 @@ mod tests {
             url: format!("http://127.0.0.1:{port}/x"),
             headers: Vec::new(),
             body: None,
+            timeout: Some(Duration::from_secs(5)),
         };
         let err = UreqTransport::new().send(req).err().unwrap();
         assert!(matches!(err, Error::Http(_)));

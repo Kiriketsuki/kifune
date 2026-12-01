@@ -87,6 +87,16 @@ pub struct FakeBoat {
     /// The `kifune=1` sandboxes that `list_labelled` returns: the id and
     /// the `kifune-install` label, if any.
     pub labelled: Mutex<Vec<(String, Option<String>)>>,
+    /// The cost value that `listed_with_cost` reports. `None` means boat
+    /// does not list the sandbox. The call never enters `events`, so the
+    /// call-order tests stay as they are.
+    pub listed_cost: Mutex<Option<serde_json::Value>>,
+    /// Makes `listed_with_cost` fail.
+    pub fail_cost: Mutex<bool>,
+    /// The value that `usage` returns. `None` means no usage.
+    pub usage: Mutex<Option<serde_json::Value>>,
+    /// How many times teardown read the list cost.
+    pub list_cost_reads: AtomicUsize,
 }
 
 impl FakeBoat {
@@ -112,6 +122,10 @@ impl FakeBoat {
             fail_method: Mutex::new(None),
             fail_exec_on: Mutex::new(None),
             labelled: Mutex::new(Vec::new()),
+            listed_cost: Mutex::new(None),
+            fail_cost: Mutex::new(false),
+            usage: Mutex::new(None),
+            list_cost_reads: AtomicUsize::new(0),
         }
     }
 
@@ -197,6 +211,28 @@ impl BoatApi for FakeBoat {
 
     fn delete(&self, id: &str) -> Result<()> {
         self.record("delete", Call::Delete(id.into()))
+    }
+
+    fn usage(&self, _id: &str) -> Result<Option<serde_json::Value>> {
+        Ok(self.usage.lock().unwrap().clone())
+    }
+
+    fn listed_with_cost(&self, id: &str) -> Result<Option<Sandbox>> {
+        self.list_cost_reads.fetch_add(1, Ordering::SeqCst);
+        if *self.fail_cost.lock().unwrap() {
+            return Err(Error::Http("fake cost failure".into()));
+        }
+        let cost = self.listed_cost.lock().unwrap().clone();
+        Ok(cost.map(|c| Sandbox {
+            id: id.into(),
+            cost: Some(c),
+            created_at: Some("2026-12-01T00:00:00Z".into()),
+            labels: BTreeMap::from([(
+                "kifune.repo".to_string(),
+                "octo-user.label-repo".to_string(),
+            )]),
+            ..sandbox("idle")
+        }))
     }
 
     fn exec(&self, id: &str, req: &ExecRequest) -> Result<ExecResult> {

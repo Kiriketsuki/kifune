@@ -1,0 +1,25 @@
+kifune stats: all time (UTC+08:00)
+runs 68 (64 linked, 4 failed: clone 2, serve 2)  refused 2
+sandboxes 70  boat time 13h21m  cost $0.47
+link  p50 37.7s  p95 47.6s  max 47.7s  30s ██ 50s
+job   p50 6m00s  p95 12m00s  max 12m00s
+fastest link   30.0s     2026-11-02 octo-user/sample-repo
+longest job    12m00s    2026-11-09 octo-org/tool-repo
+cheapest run   $0.0003   2026-11-04 octo-org/tool-repo
+priciest run   $0.0085   2026-11-05 octo-user/sample-repo
+      0     6     12    18
+  Mon ·········█·█··█·█····▓··
+  Tue ·········▒·▓··▓·▓····▓··
+  Wed ·········▒·▒··▒·▒····▒··
+  Thu ·········▓·▓··▓·▓····█··
+  Fri ·········▓·▓··▓·▒····▓··
+  Sat ·········▓·▓··▓·▓····▓··
+  Sun ·········▓·▓··▓·▓····▓··
+streak 5d (longest 9d)  active days 14  busiest 2026-11-05 (6 runs)
+ended by  you 46%  idle reaper 36%  ttl 10%  other 9%
+median idle before a reap  10m37s
+laptop relief  ~6h06m of job time ran on boat (estimate)
+unit  $0.0068 per sandbox  $0.0011 per job-minute (sandboxes with a job only)
+octo-user/sample-repo                24 runs     $0.18 ████████████████████
+octo-user/other-repo                 23 runs     $0.17 ███████████████████▎
+octo-org/tool-repo                   21 runs     $0.12 █████████████████▌

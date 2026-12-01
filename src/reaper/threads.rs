@@ -53,6 +53,9 @@ pub struct Probe {
     pub threads: usize,
     /// The latest thread activity time in unix seconds, if any thread has one.
     pub latest_activity: Option<u64>,
+    /// The earliest activity time of any thread, such as the oldest
+    /// `createdAt`. The stats log uses it as the start of the job.
+    pub earliest_activity: Option<u64>,
 }
 
 /// Reads `t3 thread list --json` output.
@@ -77,6 +80,7 @@ pub fn parse_probe(stdout: &str) -> Result<Probe> {
     let busy = statuses.iter().any(|s| BUSY_STATUSES.contains(&s.as_str()))
         || threads.iter().any(has_background_tasks);
     let latest_activity = threads.iter().filter_map(activity_time).max();
+    let earliest_activity = threads.iter().filter_map(first_activity_time).min();
     if !busy && latest_activity.is_none() {
         return Err(Error::T3("no idle thread has an activity time".into()));
     }
@@ -84,6 +88,7 @@ pub fn parse_probe(stdout: &str) -> Result<Probe> {
         busy,
         threads: threads.len(),
         latest_activity,
+        earliest_activity,
     })
 }
 
@@ -151,6 +156,15 @@ fn has_background_tasks(thread: &Value) -> bool {
         .get(BACKGROUND_KEY)
         .and_then(Value::as_array)
         .is_some_and(|tasks| !tasks.is_empty())
+}
+
+/// Returns the earliest parseable activity time of one thread.
+fn first_activity_time(thread: &Value) -> Option<u64> {
+    ACTIVITY_KEYS
+        .iter()
+        .filter_map(|k| thread.get(*k)?.as_str())
+        .filter_map(parse_rfc3339)
+        .min()
 }
 
 /// Returns the latest parseable activity time of one thread.

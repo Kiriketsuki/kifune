@@ -6,6 +6,23 @@ All notable changes to kifune are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `kifune stats` shows run counts, link and job times, records, a punch
+  card, streaks, teardown reasons and unit costs. `--json` gives a stable
+  schema (#9).
+- `events.jsonl` in the data dir logs each `up`, delegated job and delete,
+  with the boat cost read just before the delete (#9).
+
+### Upgrade notes
+
+- An older kifune that still runs, such as an MCP server started before the
+  update, rewrites `state.json` without the new `first_busy_at` field. The
+  stats then lose the job start of the sandboxes that live during the
+  update. Restart each MCP client after the update.
+- `kifune uninstall` from an older release does not know `events.jsonl`
+  or `events.jsonl.1`, and leaves them in the data dir. Delete them by hand.
+
 ### Fixed
 
 - `init --print-plan` no longer moves a legacy `~/.kifune` folder. It prints

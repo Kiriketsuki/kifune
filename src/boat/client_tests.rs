@@ -181,3 +181,59 @@ fn bad_id_is_refused_before_any_request() {
     }
     assert_eq!(fake.count(), 0);
 }
+
+#[test]
+fn usage_sends_one_short_get_and_reads_dollars() {
+    let body = r#"{"ok":true,"type":"sandbox.usage","seconds":108,"dollars":0.00108}"#;
+    let (fake, boat) = Fake::with(vec![reply(200, body)]);
+    let usage = boat.usage(ID).unwrap().unwrap();
+    assert_eq!(usage["dollars"], 0.00108);
+    fake.req(0, |r| {
+        assert_eq!(r.method, "GET");
+        assert_eq!(r.url, format!("{BASE}/sandboxes/{ID}/usage"));
+        assert_eq!(r.timeout, Some(super::client::USAGE_TIMEOUT));
+    });
+}
+
+#[test]
+fn usage_never_retries() {
+    let (fake, boat) = Fake::with(vec![
+        reply(503, r#"{"error":{"code":"busy","message":"x"}}"#),
+        reply(200, "{}"),
+    ]);
+    assert!(boat.usage(ID).is_err());
+    assert_eq!(fake.count(), 1, "a stats read must not delay the delete");
+    assert!(fake.sleeps().is_empty());
+}
+
+#[test]
+fn listed_with_cost_reads_one_page_once_with_a_short_timeout() {
+    let page = format!(
+        r#"{{"sandboxes":[{{"id":"{ID}","state":"idle","cost":{{"dollars":0.5}}}}],"pageInfo":{{"hasNextPage":true,"endCursor":"c2"}}}}"#
+    );
+    let (fake, boat) = Fake::with(vec![reply(200, &page), reply(200, "{}")]);
+    let found = boat.listed_with_cost(ID).unwrap().unwrap();
+    assert_eq!(found.cost, Some(serde_json::json!({"dollars": 0.5})));
+    assert_eq!(fake.count(), 1, "one page, even with a next page");
+    fake.req(0, |r| {
+        assert!(r.url.contains("include=cost"), "{}", r.url);
+        assert_eq!(r.timeout, Some(super::client::LIST_COST_TIMEOUT));
+    });
+}
+
+#[test]
+fn listed_with_cost_never_retries() {
+    let (fake, boat) = Fake::with(vec![
+        reply(503, r#"{"error":{"code":"busy","message":"x"}}"#),
+        reply(200, "{}"),
+    ]);
+    assert!(boat.listed_with_cost(ID).is_err());
+    assert_eq!(fake.count(), 1);
+    assert!(fake.sleeps().is_empty());
+}
+
+#[test]
+fn the_two_cost_reads_fit_the_delete_budget() {
+    let total = super::client::USAGE_TIMEOUT + super::client::LIST_COST_TIMEOUT;
+    assert!(total <= std::time::Duration::from_secs(5), "{total:?}");
+}

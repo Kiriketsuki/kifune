@@ -215,6 +215,7 @@ pub fn entry(id: &str, created_at: u64, last_busy_at: Option<u64>, ever_busy: bo
         created_at,
         last_busy_at,
         ever_busy,
+        first_busy_at: None,
     }
 }
 

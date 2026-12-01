@@ -14,7 +14,7 @@
 use std::collections::BTreeMap;
 
 use crate::boat::{BoatApi, HttpBoat, Sandbox};
-use crate::bootstrap;
+use crate::bootstrap::{self, DownReason, Why};
 use crate::config::{self, Config};
 use crate::error::{Result, redact};
 use crate::install;
@@ -79,7 +79,7 @@ pub fn reap_once(d: &ReapDeps) -> Result<Vec<String>> {
         d.cfg.idle_minutes,
         d.cfg.ttl_minutes,
     );
-    let mut done = mark_activity(d, &actions)?;
+    let mut done = mark_activity(d, &actions, &probes)?;
     for (id, action) in &actions {
         let reason = match action {
             Action::Reap { reason } => reason.clone(),
@@ -116,8 +116,14 @@ fn probe_all(
 
 /// Saves `last_busy_at` for every busy or newly active sandbox in one
 /// short locked update. A busy sandbox was busy at `now`. An active one
-/// was last active at the time the probe read from its threads.
-fn mark_activity(d: &ReapDeps, actions: &[(String, Action)]) -> Result<Vec<String>> {
+/// was last active at the time the probe read from its threads. The
+/// earliest thread time of the probe also moves `first_busy_at` back, so
+/// the stats log can time the whole job.
+fn mark_activity(
+    d: &ReapDeps,
+    actions: &[(String, Action)],
+    probes: &BTreeMap<String, Probe>,
+) -> Result<Vec<String>> {
     let marks: Vec<(&String, u64, &str)> = actions
         .iter()
         .filter_map(|(id, a)| match a {
@@ -130,9 +136,13 @@ fn mark_activity(d: &ReapDeps, actions: &[(String, Action)]) -> Result<Vec<Strin
         return Ok(Vec::new());
     }
     d.store.update(|s| {
-        marks
-            .iter()
-            .fold(s, |acc, (id, at, _)| state::mark_busy(&acc, id, *at))
+        marks.iter().fold(s, |acc, (id, at, _)| {
+            let marked = state::mark_busy(&acc, id, *at);
+            match probes.get(*id).and_then(|p| p.earliest_activity) {
+                Some(first) => state::mark_busy(&marked, id, first.min(*at)),
+                None => marked,
+            }
+        })
     })?;
     Ok(marks
         .iter()
@@ -168,7 +178,11 @@ fn is_young(sandboxes: &[Sandbox], id: &str, now: u64) -> bool {
 }
 
 fn tear_down(d: &ReapDeps, id: &str, reason: &str) -> String {
-    let line = match bootstrap::down(d.boat, d.t3, d.store, id) {
+    let why = Why {
+        reason: DownReason::from_reaper(reason).unwrap_or(DownReason::Idle),
+        install_id: &d.cfg.install_id,
+    };
+    let line = match bootstrap::down(d.boat, d.t3, d.store, id, &why) {
         Ok(()) => format!("reaped {id} ({reason})"),
         Err(e) => format!("{FAILED_PREFIX} {id} ({reason}): {e}"),
     };

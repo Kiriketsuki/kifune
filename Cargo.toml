@@ -23,6 +23,16 @@ ureq = "=3.5.2"
 flate2 = "=1.1.11"
 ring = { version = "=0.17.14", default-features = false }
 
+[dev-dependencies]
+# Property tests for the pure stats functions in src/stats. The default
+# features add fork and timeout support, which the tests do not need.
+proptest = { version = "=1.12.0", default-features = false, features = ["std"] }
+
+# localtime_r for the local UTC offset in src/events/local.rs. ureq and
+# getrandom already build this crate, so it adds no new code to the tree.
+[target.'cfg(unix)'.dependencies]
+libc = "=0.2.191"
+
 # OS credential stores for src/secrets.rs. Linux has none: see that module.
 [target.'cfg(windows)'.dependencies]
 keyring-core = "=1.1.0"

@@ -9,7 +9,7 @@
 use std::collections::BTreeSet;
 
 use crate::boat::{BoatApi, HttpBoat};
-use crate::bootstrap;
+use crate::bootstrap::{self, DownReason, Why};
 use crate::commands::reap::KIFUNE_LABEL;
 use crate::config;
 use crate::error::{Error, Result, redact};
@@ -46,14 +46,18 @@ pub fn run_with(
     install_id: &str,
     target: &str,
 ) -> Result<i32> {
+    let why = Why {
+        reason: DownReason::User,
+        install_id,
+    };
     if target != "all" {
-        bootstrap::down(boat, t3, store, target)?;
+        bootstrap::down(boat, t3, store, target, &why)?;
         println!("{target}");
         return Ok(0);
     }
     let (ids, mut failed) = all_ids(boat, store, install_id);
     for id in ids {
-        match bootstrap::down(boat, t3, store, &id) {
+        match bootstrap::down(boat, t3, store, &id, &why) {
             Ok(()) => println!("{id}"),
             Err(e) => {
                 eprintln!("kifune: down {id} failed: {}", redact(&e.to_string()));

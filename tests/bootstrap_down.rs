@@ -8,6 +8,11 @@ use kifune::bootstrap;
 use kifune::commands::down;
 use kifune::state::{self, Entry};
 
+const WHY: bootstrap::Why = bootstrap::Why {
+    reason: bootstrap::DownReason::User,
+    install_id: "0123456789abcdef",
+};
+
 fn track(tmp: &TempStore, id: &str, env_id: Option<&str>) {
     let entry = Entry {
         sandbox_id: id.into(),
@@ -17,6 +22,7 @@ fn track(tmp: &TempStore, id: &str, env_id: Option<&str>) {
         created_at: 1,
         last_busy_at: None,
         ever_busy: false,
+        first_busy_at: None,
     };
     tmp.store.update(|s| state::with_entry(&s, entry)).unwrap();
 }
@@ -31,7 +37,7 @@ fn down_unlinks_then_deletes_then_forgets() {
     let ev = events();
     let (boat, t3, tmp) = (FakeBoat::new(&ev), FakeT3::new(&ev), TempStore::new());
     track(&tmp, SANDBOX_ID, Some(ENV_ID));
-    bootstrap::down(&boat, &t3, &tmp.store, SANDBOX_ID).unwrap();
+    bootstrap::down(&boat, &t3, &tmp.store, SANDBOX_ID, &WHY).unwrap();
     let log = ev.lock().unwrap().clone();
     assert_eq!(
         log,
@@ -45,8 +51,8 @@ fn down_twice_is_ok() {
     let ev = events();
     let (boat, t3, tmp) = (FakeBoat::new(&ev), FakeT3::new(&ev), TempStore::new());
     track(&tmp, SANDBOX_ID, Some(ENV_ID));
-    bootstrap::down(&boat, &t3, &tmp.store, SANDBOX_ID).unwrap();
-    bootstrap::down(&boat, &t3, &tmp.store, SANDBOX_ID).unwrap();
+    bootstrap::down(&boat, &t3, &tmp.store, SANDBOX_ID, &WHY).unwrap();
+    bootstrap::down(&boat, &t3, &tmp.store, SANDBOX_ID, &WHY).unwrap();
     let unlinks = ev
         .lock()
         .unwrap()
@@ -60,7 +66,7 @@ fn down_twice_is_ok() {
 fn down_of_an_untracked_id_still_deletes() {
     let ev = events();
     let (boat, t3, tmp) = (FakeBoat::new(&ev), FakeT3::new(&ev), TempStore::new());
-    bootstrap::down(&boat, &t3, &tmp.store, "bx_orphan01").unwrap();
+    bootstrap::down(&boat, &t3, &tmp.store, "bx_orphan01", &WHY).unwrap();
     assert!(matches!(&boat.calls()[..], [Call::Delete(id)] if id == "bx_orphan01"));
 }
 
@@ -71,7 +77,7 @@ fn failed_unlink_still_deletes_and_keeps_the_entry() {
     t3.unlink_error = Some("t3 is gone".into());
     let (boat, tmp) = (FakeBoat::new(&ev), TempStore::new());
     track(&tmp, SANDBOX_ID, Some(ENV_ID));
-    let err = bootstrap::down(&boat, &t3, &tmp.store, SANDBOX_ID).unwrap_err();
+    let err = bootstrap::down(&boat, &t3, &tmp.store, SANDBOX_ID, &WHY).unwrap_err();
     assert!(err.to_string().contains("t3 is gone"), "{err}");
     assert_eq!(
         ev.lock().unwrap().last().map(String::as_str),
@@ -85,7 +91,7 @@ fn hostile_id_is_refused_before_any_call() {
     let ev = events();
     let (boat, t3, tmp) = (FakeBoat::new(&ev), FakeT3::new(&ev), TempStore::new());
     for id in ["", "bx_../../x", "bx_1234567;", "all"] {
-        let err = bootstrap::down(&boat, &t3, &tmp.store, id).unwrap_err();
+        let err = bootstrap::down(&boat, &t3, &tmp.store, id, &WHY).unwrap_err();
         assert!(matches!(err, Error::Usage(_)), "{id:?}: {err}");
     }
     assert!(boat.calls().is_empty());

@@ -1,0 +1,335 @@
+{
+  "schema": 1,
+  "generated_at": 1794841200,
+  "tz_offset_min": 480,
+  "since": null,
+  "repo": null,
+  "totals": {
+    "runs": 68,
+    "refused": 2,
+    "linked": 64,
+    "failed": 4,
+    "failures_by_step": {
+      "clone": 2,
+      "serve": 2
+    },
+    "sandboxes_deleted": 70,
+    "sandbox_seconds": 48060,
+    "cost_micros": 466996,
+    "sandboxes_with_cost": 69,
+    "cost_sources": {
+      "usage": 60,
+      "list": 9,
+      "none": 1
+    }
+  },
+  "link_ms": {
+    "count": 64,
+    "p50": 37700,
+    "p95": 47600,
+    "max": 47700
+  },
+  "link_histogram": [
+    {
+      "lo_secs": 0,
+      "hi_secs": 20,
+      "count": 0
+    },
+    {
+      "lo_secs": 20,
+      "hi_secs": 30,
+      "count": 0
+    },
+    {
+      "lo_secs": 30,
+      "hi_secs": 40,
+      "count": 32
+    },
+    {
+      "lo_secs": 40,
+      "hi_secs": 50,
+      "count": 32
+    },
+    {
+      "lo_secs": 50,
+      "hi_secs": 60,
+      "count": 0
+    },
+    {
+      "lo_secs": 60,
+      "hi_secs": 90,
+      "count": 0
+    },
+    {
+      "lo_secs": 90,
+      "hi_secs": 120,
+      "count": 0
+    },
+    {
+      "lo_secs": 120,
+      "hi_secs": null,
+      "count": 0
+    }
+  ],
+  "job_secs": {
+    "count": 58,
+    "p50": 360,
+    "p95": 720,
+    "max": 720
+  },
+  "records": {
+    "fastest_link_ms": {
+      "value": 30000,
+      "date": "2026-11-02",
+      "repo": "octo-user/sample-repo"
+    },
+    "longest_job_secs": {
+      "value": 720,
+      "date": "2026-11-09",
+      "repo": "octo-org/tool-repo"
+    },
+    "cheapest_run_micros": {
+      "value": 300,
+      "date": "2026-11-04",
+      "repo": "octo-org/tool-repo"
+    },
+    "priciest_run_micros": {
+      "value": 8469,
+      "date": "2026-11-05",
+      "repo": "octo-user/sample-repo"
+    }
+  },
+  "habits": {
+    "punch_card": [
+      [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        3,
+        0,
+        3,
+        0,
+        0,
+        3,
+        0,
+        3,
+        0,
+        0,
+        0,
+        0,
+        2,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        2,
+        0,
+        0,
+        2,
+        0,
+        2,
+        0,
+        0,
+        0,
+        0,
+        2,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        1,
+        0,
+        0,
+        1,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        2,
+        0,
+        2,
+        0,
+        0,
+        2,
+        0,
+        2,
+        0,
+        0,
+        0,
+        0,
+        3,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        2,
+        0,
+        2,
+        0,
+        0,
+        2,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        2,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        2,
+        0,
+        2,
+        0,
+        0,
+        2,
+        0,
+        2,
+        0,
+        0,
+        0,
+        0,
+        2,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        2,
+        0,
+        2,
+        0,
+        0,
+        2,
+        0,
+        2,
+        0,
+        0,
+        0,
+        0,
+        2,
+        0,
+        0
+      ]
+    ],
+    "active_days": 14,
+    "streaks": {
+      "current": 5,
+      "longest": 9
+    },
+    "busiest_day": {
+      "date": "2026-11-05",
+      "runs": 6
+    },
+    "top_repos": [
+      {
+        "repo": "octo-user/sample-repo",
+        "runs": 24,
+        "cost_micros": 175765
+      },
+      {
+        "repo": "octo-user/other-repo",
+        "runs": 23,
+        "cost_micros": 166982
+      },
+      {
+        "repo": "octo-org/tool-repo",
+        "runs": 21,
+        "cost_micros": 124249
+      }
+    ]
+  },
+  "teardown": {
+    "by_reason": {
+      "user": 32,
+      "idle": 19,
+      "never_used": 6,
+      "ttl": 7,
+      "untracked": 2,
+      "rollback": 4
+    },
+    "median_idle_before_reap_secs": 637
+  },
+  "laptop_relief_secs_estimate": 21960,
+  "unit": {
+    "cost_per_sandbox_micros": 6768,
+    "cost_per_job_minute_micros": 1132
+  },
+  "cost_by_repo": {
+    "octo-org/tool-repo": 124249,
+    "octo-user/other-repo": 166982,
+    "octo-user/sample-repo": 175765
+  }
+}

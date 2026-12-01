@@ -1,0 +1,263 @@
+//! The stats log lines that `up`, `down` and the rollback write, against the
+//! fakes.
+
+mod bootstrap_support;
+
+use bootstrap_support::*;
+use kifune::bootstrap::{self, DownReason, Why};
+use kifune::events::{self, Body, CostSource, Down, Event, Up};
+use kifune::state::{self, Entry};
+use serde_json::json;
+
+const WHY: Why = Why {
+    reason: DownReason::User,
+    install_id: INSTALL_ID,
+};
+
+fn track(tmp: &TempStore, id: &str, busy: Option<(u64, u64)>) {
+    let entry = Entry {
+        sandbox_id: id.into(),
+        environment_id: Some(ENV_ID.into()),
+        repo: "octo-user/sample-repo".into(),
+        url: None,
+        created_at: kifune::reaper::now_secs() - 100,
+        last_busy_at: busy.map(|b| b.1),
+        ever_busy: busy.is_some(),
+        first_busy_at: busy.map(|b| b.0),
+    };
+    tmp.store.update(|s| state::with_entry(&s, entry)).unwrap();
+}
+
+fn lines(tmp: &TempStore) -> Vec<Event> {
+    events::read(&events::path(&tmp.store)).unwrap()
+}
+
+fn downs(tmp: &TempStore) -> Vec<Down> {
+    lines(tmp)
+        .into_iter()
+        .filter_map(|e| match e.body {
+            Body::Down(d) => Some(d),
+            _ => None,
+        })
+        .collect()
+}
+
+fn ups(tmp: &TempStore) -> Vec<Up> {
+    lines(tmp)
+        .into_iter()
+        .filter_map(|e| match e.body {
+            Body::Up(u) => Some(u),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn down_writes_delegate_then_down_with_cost_and_lifetime() {
+    let ev = events();
+    let (boat, t3, tmp) = (FakeBoat::new(&ev), FakeT3::new(&ev), TempStore::new());
+    *boat.listed_cost.lock().unwrap() = Some(json!({"dollars": 0.0042, "seconds": 420}));
+    track(&tmp, SANDBOX_ID, Some((1000, 2000)));
+    bootstrap::down(&boat, &t3, &tmp.store, SANDBOX_ID, &WHY).unwrap();
+    let all = lines(&tmp);
+    assert_eq!(all.len(), 2, "{all:#?}");
+    assert!(all.iter().all(|e| e.install_id == INSTALL_ID && e.v == 1));
+    match &all[0].body {
+        Body::Delegate(d) => {
+            assert_eq!((d.first_activity, d.last_activity), (Some(1000), 2000));
+        }
+        other => panic!("{other:?}"),
+    }
+    let d = &downs(&tmp)[0];
+    assert_eq!(d.reason, DownReason::User);
+    assert_eq!(d.cost_micros, Some(4200));
+    assert_eq!(d.cost_source, CostSource::List);
+    assert_eq!(d.repo.as_deref(), Some("octo-user/sample-repo"));
+    let life = d.lifetime_secs.unwrap();
+    assert!((100..110).contains(&life), "{life}");
+}
+
+#[test]
+fn down_twice_writes_two_lines_for_the_reader_to_merge() {
+    let ev = events();
+    let (boat, t3, tmp) = (FakeBoat::new(&ev), FakeT3::new(&ev), TempStore::new());
+    track(&tmp, SANDBOX_ID, None);
+    bootstrap::down(&boat, &t3, &tmp.store, SANDBOX_ID, &WHY).unwrap();
+    bootstrap::down(&boat, &t3, &tmp.store, SANDBOX_ID, &WHY).unwrap();
+    let d = downs(&tmp);
+    assert_eq!(d.len(), 2);
+    assert_eq!(d[0].repo.as_deref(), Some("octo-user/sample-repo"));
+    assert_eq!(
+        d[1].repo, None,
+        "state forgot the sandbox after the first run"
+    );
+}
+
+#[test]
+fn failed_unlink_still_logs_the_delete_and_the_retry_logs_again() {
+    let ev = events();
+    let mut t3 = FakeT3::new(&ev);
+    t3.unlink_error = Some("t3 is gone".into());
+    let (boat, tmp) = (FakeBoat::new(&ev), TempStore::new());
+    track(&tmp, SANDBOX_ID, None);
+    assert!(bootstrap::down(&boat, &t3, &tmp.store, SANDBOX_ID, &WHY).is_err());
+    assert_eq!(downs(&tmp).len(), 1, "boat deleted it, so the line exists");
+    let t3 = FakeT3::new(&ev);
+    bootstrap::down(&boat, &t3, &tmp.store, SANDBOX_ID, &WHY).unwrap();
+    assert_eq!(downs(&tmp).len(), 2);
+}
+
+#[test]
+fn failed_delete_writes_no_line() {
+    let ev = events();
+    let (boat, t3, tmp) = (FakeBoat::new(&ev), FakeT3::new(&ev), TempStore::new());
+    boat.fail("delete");
+    track(&tmp, SANDBOX_ID, None);
+    assert!(bootstrap::down(&boat, &t3, &tmp.store, SANDBOX_ID, &WHY).is_err());
+    assert!(lines(&tmp).is_empty());
+}
+
+#[test]
+fn untracked_id_takes_repo_and_age_from_the_boat_listing() {
+    let ev = events();
+    let (boat, t3, tmp) = (FakeBoat::new(&ev), FakeT3::new(&ev), TempStore::new());
+    *boat.listed_cost.lock().unwrap() = Some(json!(0.5));
+    let why = Why {
+        reason: DownReason::Untracked,
+        ..WHY
+    };
+    bootstrap::down(&boat, &t3, &tmp.store, "bx_orphan01", &why).unwrap();
+    let d = &downs(&tmp)[0];
+    assert_eq!(d.repo.as_deref(), Some("octo-user/label-repo"));
+    assert_eq!(d.reason, DownReason::Untracked);
+    assert_eq!(d.cost_micros, Some(500_000));
+    assert!(d.lifetime_secs.is_some());
+}
+
+#[test]
+fn a_failed_cost_read_never_blocks_the_delete() {
+    let ev = events();
+    let (boat, t3, tmp) = (FakeBoat::new(&ev), FakeT3::new(&ev), TempStore::new());
+    *boat.fail_cost.lock().unwrap() = true;
+    track(&tmp, SANDBOX_ID, None);
+    bootstrap::down(&boat, &t3, &tmp.store, SANDBOX_ID, &WHY).unwrap();
+    assert_eq!(downs(&tmp)[0].cost_micros, None);
+}
+
+#[test]
+fn up_writes_one_line_with_each_step() {
+    let rig = Rig::new(signin_off_config());
+    rig.up("octo-user/sample-repo", Some("main")).unwrap();
+    let u = ups(&rig.tmp);
+    assert_eq!(u.len(), 1);
+    assert_eq!(u[0].sandbox_id.as_deref(), Some(SANDBOX_ID));
+    assert_eq!(u[0].git_ref.as_deref(), Some("main"));
+    assert_eq!(u[0].failed_step, None);
+    let names: Vec<&str> = u[0].steps.iter().map(|s| s.step.as_str()).collect();
+    assert_eq!(names[..4], ["guard", "t3-version", "create", "wait-ready"]);
+    let mut sorted = names.clone();
+    sorted.sort_unstable();
+    sorted.dedup();
+    assert_eq!(sorted.len(), names.len(), "a repeated step is summed once");
+}
+
+#[test]
+fn failed_up_logs_the_failed_step_and_a_rollback_down() {
+    let rig = Rig::new(signin_off_config());
+    rig.boat.fail("host");
+    assert!(rig.up("octo-user/sample-repo", None).is_err());
+    let u = ups(&rig.tmp);
+    assert_eq!(u[0].failed_step.as_deref(), Some("host"));
+    assert_eq!(u[0].sandbox_id.as_deref(), Some(SANDBOX_ID));
+    let d = downs(&rig.tmp);
+    assert_eq!(d.len(), 1);
+    assert_eq!(d[0].reason, DownReason::Rollback);
+}
+
+#[test]
+fn refused_up_logs_a_run_with_no_sandbox() {
+    let rig = Rig::new(signin_off_config());
+    assert!(rig.up("someone-else/sample-repo", None).is_err());
+    let u = ups(&rig.tmp);
+    assert_eq!(u[0].failed_step.as_deref(), Some("guard"));
+    assert_eq!(u[0].sandbox_id, None);
+    assert!(downs(&rig.tmp).is_empty());
+}
+
+#[test]
+fn usage_wins_over_the_list_cost() {
+    let ev = events();
+    let (boat, t3, tmp) = (FakeBoat::new(&ev), FakeT3::new(&ev), TempStore::new());
+    *boat.listed_cost.lock().unwrap() = Some(json!({"dollars": 0.0042}));
+    *boat.usage.lock().unwrap() = Some(json!({"dollars": 0.0123, "seconds": 1230}));
+    track(&tmp, SANDBOX_ID, None);
+    bootstrap::down(&boat, &t3, &tmp.store, SANDBOX_ID, &WHY).unwrap();
+    let d = &downs(&tmp)[0];
+    assert_eq!(
+        (d.cost_micros, d.cost_source),
+        (Some(12_300), CostSource::Usage)
+    );
+}
+
+#[test]
+fn no_cost_anywhere_logs_source_none() {
+    let ev = events();
+    let (boat, t3, tmp) = (FakeBoat::new(&ev), FakeT3::new(&ev), TempStore::new());
+    track(&tmp, SANDBOX_ID, None);
+    bootstrap::down(&boat, &t3, &tmp.store, SANDBOX_ID, &WHY).unwrap();
+    let d = &downs(&tmp)[0];
+    assert_eq!((d.cost_micros, d.cost_source), (None, CostSource::None));
+}
+
+#[test]
+fn a_gone_sandbox_has_an_unknown_cost() {
+    let ev = events();
+    let (boat, t3, tmp) = (FakeBoat::new(&ev), FakeT3::new(&ev), TempStore::new());
+    *boat.usage.lock().unwrap() = Some(json!({"dollars": 0.5}));
+    track(&tmp, SANDBOX_ID, None);
+    let why = Why {
+        reason: DownReason::Gone,
+        ..WHY
+    };
+    bootstrap::down(&boat, &t3, &tmp.store, SANDBOX_ID, &why).unwrap();
+    let d = &downs(&tmp)[0];
+    assert_eq!((d.cost_micros, d.cost_source), (None, CostSource::None));
+}
+
+#[test]
+fn a_usage_cost_for_a_tracked_sandbox_skips_the_list_read() {
+    let ev = events();
+    let (boat, t3, tmp) = (FakeBoat::new(&ev), FakeT3::new(&ev), TempStore::new());
+    *boat.usage.lock().unwrap() = Some(json!({"dollars": 0.001}));
+    track(&tmp, SANDBOX_ID, None);
+    bootstrap::down(&boat, &t3, &tmp.store, SANDBOX_ID, &WHY).unwrap();
+    assert_eq!(
+        boat.list_cost_reads
+            .load(std::sync::atomic::Ordering::SeqCst),
+        0
+    );
+}
+
+#[test]
+fn a_gone_sandbox_makes_no_cost_read() {
+    let ev = events();
+    let (boat, t3, tmp) = (FakeBoat::new(&ev), FakeT3::new(&ev), TempStore::new());
+    track(&tmp, SANDBOX_ID, None);
+    let why = Why {
+        reason: DownReason::Gone,
+        ..WHY
+    };
+    bootstrap::down(&boat, &t3, &tmp.store, SANDBOX_ID, &why).unwrap();
+    assert_eq!(
+        boat.list_cost_reads
+            .load(std::sync::atomic::Ordering::SeqCst),
+        0
+    );
+}
+
+#[test]
+fn an_invalid_ref_is_not_logged() {
+    let rig = Rig::new(signin_off_config());
+    assert!(rig.up("octo-user/sample-repo", Some("$(id)")).is_err());
+    assert_eq!(ups(&rig.tmp)[0].git_ref, None);
+}

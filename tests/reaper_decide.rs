@@ -29,6 +29,7 @@ fn simple(busy: bool) -> Probe {
         busy,
         threads: usize::from(busy),
         latest_activity: busy.then_some(NOW),
+        earliest_activity: None,
     }
 }
 
@@ -38,6 +39,7 @@ fn idle_thread(at: u64) -> Probe {
         busy: false,
         threads: 1,
         latest_activity: Some(at),
+        earliest_activity: None,
     }
 }
 
@@ -235,6 +237,7 @@ fn captured_done_thread_list_reads_idle_with_its_end_time() {
             busy: false,
             threads: 1,
             latest_activity: parse_rfc3339("2026-12-01T03:57:04Z"),
+            earliest_activity: parse_rfc3339("2026-12-01T03:56:10Z"),
         }
     );
 }
@@ -280,6 +283,7 @@ fn idle_thread_without_a_time_keeps() {
         busy: false,
         threads: 1,
         latest_activity: None,
+        earliest_activity: None,
     };
     assert_eq!(one_probe(e, Some(blind)), Action::Keep);
 }

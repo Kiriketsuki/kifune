@@ -6,7 +6,7 @@ use std::time::{Duration, UNIX_EPOCH};
 
 use super::remote;
 use super::step::{self, Exec, Secrets, Show, fail, wrap};
-use super::teardown::teardown;
+use super::teardown::{Why, teardown};
 use super::{Deps, UpOutcome};
 use crate::boat::{self, CreateSandbox, ExecRequest};
 use crate::config::Config;
@@ -100,7 +100,12 @@ impl Run<'_> {
     pub fn rollback(&self, err: Error) -> Error {
         (self.progress)("rollback");
         let d = self.deps;
-        let Err(rb) = teardown(d.boat, d.t3, d.store, &self.id, self.env_id.as_deref()) else {
+        let why = Why {
+            reason: crate::events::DownReason::Rollback,
+            install_id: &self.cfg.install_id,
+        };
+        let env_id = self.env_id.as_deref();
+        let Err(rb) = teardown(d.boat, d.t3, d.store, &self.id, env_id, &why) else {
             return err;
         };
         let rb_text = self.secrets.scrub(&rb.to_string());
@@ -322,6 +327,7 @@ impl Run<'_> {
             created_at: self.created_at,
             last_busy_at: None,
             ever_busy: false,
+            first_busy_at: None,
         };
         self.deps.store.update(|s| {
             let old = s.sandboxes.iter().find(|e| e.sandbox_id == self.id);
@@ -329,6 +335,7 @@ impl Run<'_> {
                 Some(o) => Entry {
                     last_busy_at: o.last_busy_at,
                     ever_busy: o.ever_busy,
+                    first_busy_at: o.first_busy_at,
                     ..fresh
                 },
                 None => fresh,

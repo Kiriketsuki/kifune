@@ -34,6 +34,10 @@ pub struct Entry {
     pub created_at: u64,
     pub last_busy_at: Option<u64>,
     pub ever_busy: bool,
+    /// The earliest thread activity that the reaper saw. Older state files
+    /// lack the field, so it defaults to `None`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub first_busy_at: Option<u64>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -77,7 +81,8 @@ pub fn without(state: &State, sandbox_id: &str) -> State {
 
 /// Returns a new state where `sandbox_id` was busy at `at`. The new
 /// `last_busy_at` is the later of the old value and `at`, so an old thread
-/// time never moves the idle clock back. An unknown id gives an unchanged
+/// time never moves the idle clock back. The new `first_busy_at` is the
+/// earlier of the old value and `at`. An unknown id gives an unchanged
 /// copy.
 pub fn mark_busy(state: &State, sandbox_id: &str, at: u64) -> State {
     let mark = |e: &Entry| {
@@ -86,6 +91,7 @@ pub fn mark_busy(state: &State, sandbox_id: &str, at: u64) -> State {
         }
         Entry {
             last_busy_at: Some(e.last_busy_at.map_or(at, |old| old.max(at))),
+            first_busy_at: Some(e.first_busy_at.map_or(at, |old| old.min(at))),
             ever_busy: true,
             ..e.clone()
         }
@@ -107,6 +113,11 @@ impl Store {
         Store {
             dir: dir.to_path_buf(),
         }
+    }
+
+    /// Returns the data dir that holds `state.json`.
+    pub fn dir(&self) -> &Path {
+        &self.dir
     }
 
     /// Returns the path of `state.json`.
@@ -301,6 +312,7 @@ mod tests {
             created_at: 100,
             last_busy_at: None,
             ever_busy: false,
+            first_busy_at: None,
         }
     }
 
@@ -338,6 +350,7 @@ mod tests {
             Some(500),
             "never moves back"
         );
+        assert_eq!(earlier.sandboxes[1].first_busy_at, Some(400));
     }
 
     #[test]

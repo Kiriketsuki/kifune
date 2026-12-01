@@ -1,0 +1,223 @@
+# kifune stats: the stat catalog
+
+`kifune stats` reads `events.jsonl` in the kifune data dir and prints
+numbers about how this install uses kifune and boat. This file defines
+each stat. It also lists the events that each stat needs, the empty state,
+and the stats that were cut.
+
+The stats are pure functions in `src/stats`. The golden tests in
+`tests/stats_golden.rs` check each stat on the fixture in
+`tests/fixtures/stats`. Its README gives each expected value with the
+hand count.
+
+## The event log
+
+kifune appends one JSON line per event to `events.jsonl`. The file sits
+next to `state.json` in the data dir. It follows the same rules as the
+state file: same directory, same lock, no rotation. `kifune uninstall`
+deletes it with the rest of the data dir. kifune sends nothing from the
+log over the network. Repo and branch names stay on this machine.
+
+Every line carries these fields:
+
+| Field | Meaning |
+|---|---|
+| `v` | The schema version, now `1`. The reader skips any other version |
+| `install_id` | The install that wrote the line |
+| `at` | Unix seconds when kifune wrote the line |
+| `tz_offset_min` | The local UTC offset at `at`, in minutes. East is positive |
+| `kind` | `up`, `delegate` or `down` |
+
+| Kind | Written by | Fields |
+|---|---|---|
+| `up` | Every `kifune up` and `boat_up` call, when it ends | `sandbox_id` (null before `create`), `repo`, `git_ref`, `sandbox_type`, `steps` (name and ms per step, with a repeated step summed), `total_ms`, `failed_step` (null on success) |
+| `delegate` | Every teardown of a sandbox where the reaper saw thread activity, just before the `down` line | `sandbox_id`, `repo`, `first_activity`, `last_activity` |
+| `down` | Every successful delete: `kifune down`, `boat_down`, the reaper and the `up` rollback | `sandbox_id`, `repo`, `reason`, `cost_micros`, `cost_source`, `lifetime_secs`, `idle_secs` |
+
+Appends hold `state.lock`, so a CLI line never mixes with a reaper line.
+kifune never rewrites a past line. The reader skips a torn last line, an
+unknown version and an unknown kind. A retried `down` can write a second
+line for the same sandbox. The reader keeps one `down` line per sandbox:
+a line with a cost beats one without, any reason beats `gone`, and then
+the earliest line wins.
+
+kifune stamps `at` inside the lock, so the line order matches the time
+order. A write after a torn line first ends that line, so the new line
+stays whole. The reader reads the file line by line and skips a line
+that is not UTF-8. The log rolls over to `events.jsonl.1` at 10 MB, and
+kifune keeps one rolled file. `kifune stats` reads both.
+
+A failed log write is tried three times, then prints a warning. It never
+stops a delete or an `up`. A crash between the delete and the write loses
+that one line.
+
+### Reasons
+
+| `reason` | Meaning | Group in the report |
+|---|---|---|
+| `user` | `kifune down` or the `boat_down` tool | you |
+| `idle` | The reaper saw no thread activity for the idle window | idle reaper |
+| `never_used` | The reaper saw no thread at all for three idle windows | idle reaper |
+| `ttl` | The sandbox passed its time to live | ttl |
+| `gone` | boat no longer listed the sandbox | other |
+| `untracked` | boat listed a sandbox of this install that state did not track | other |
+| `rollback` | A failed `up` deleted the sandbox that it made | other |
+
+### Cost
+
+Just before the delete, kifune reads the cost in this order:
+
+1. `GET /sandboxes/{id}/usage`. boat counts these dollars from the sandbox
+   `createdAt`. The call has a 3 s timeout and no retry. `cost_source` is
+   `usage`.
+2. The `include=cost` field of the first page of the sandbox list. kifune
+   reads it only when step 1 gives no cost or state has no entry. The call
+   has a 2 s timeout and no retry. `cost_source` is `list`.
+3. Nothing. `cost_micros` is null and `cost_source` is `none`.
+
+The two reads delay a delete by 5 s at most. A `gone` sandbox always gets
+`none` and makes no boat read, because boat no longer lists it.
+
+**The list cost has a window gap.** The probe of 2026-12-01 showed that the
+list cost carries `"since": "<today>T00:00:00Z"`. boat counts it from UTC
+midnight, not from `createdAt`. A sandbox that lives across UTC midnight
+then reads low. The usage endpoint has no such gap, so it is the primary
+source. `--json` shows the count per source in `totals.cost_sources`.
+
+kifune keeps money as integer micro-USD, so every sum is exact.
+
+### Time zones
+
+Each line stores the local UTC offset at the time kifune wrote it. Hours,
+weekdays and dates use that offset. A punch card stays right after the
+user moves to another zone. kifune reads the offset from the OS:
+`localtime_r` on Unix and `GetTimeZoneInformation` on Windows. A failed
+read gives 0, which reads the time as UTC.
+
+## The stats
+
+"Run" means an `up` attempt that got past the guard. A guard refusal made
+no sandbox, so it is not a run. The report counts refusals on their own.
+
+### Totals
+
+| Stat | Meaning | Events | Empty state |
+|---|---|---|---|
+| runs | `up` attempts past the guard | `up` | 0 |
+| linked | Runs that ended with a linked sandbox | `up` | 0 |
+| failed, by step | Runs that failed, by the step that failed | `up` | `no failures` |
+| refused | Guard refusals. Not runs | `up` | not shown |
+| sandboxes | Sandboxes deleted. Retries count once | `down` | 0 |
+| boat time | The summed lifetime of the deleted sandboxes | `down` | `0s` |
+| cost | The summed cost of the deleted sandboxes with a known cost | `down` | `$0.0000` |
+| cost sources | Deleted sandboxes per `cost_source` (JSON only) | `down` | `{}` |
+
+### Speed
+
+| Stat | Meaning | Events | Empty state |
+|---|---|---|---|
+| link p50, p95, max | The time from the `up` call to a linked sandbox, by nearest rank | `up` | `link  -` |
+| link histogram | Linked runs per time bucket: 0, 20, 30, 40, 50, 60, 90 and 120+ s. The text shows the buckets from the first non-empty one to the last | `up` | no rows |
+| job p50, p95, max | The time from the first to the last thread activity that the reaper saw | `delegate` | `job   - (no delegated work seen)` |
+| laptop relief | The summed job time. That work ran on boat, not on this machine. It is an estimate: the same work can take a different time locally | `delegate` | `~0s` |
+
+Nearest rank: sort the n values, take rank `ceil(p / 100 * n)`. Each
+result is a real sample value.
+
+A job needs the reaper. The MCP server runs it every minute, and
+`kifune reap` runs it once. A sandbox that no reaper pass saw busy has no
+`delegate` line, so its job time is unknown, not zero.
+
+### Records
+
+Each record names its value, its local date and its repo. On a tie, the
+earliest run holds the record.
+
+| Stat | Meaning | Events | Empty state |
+|---|---|---|---|
+| fastest link | The shortest link time | `up` | `-` |
+| longest job | The longest job time | `delegate`, `down` | `-` |
+| cheapest run | The lowest known cost of one sandbox | `down` | `-` |
+| priciest run | The highest known cost of one sandbox | `down` | `-` |
+
+### Habits (local time)
+
+| Stat | Meaning | Events | Empty state |
+|---|---|---|---|
+| punch card | Runs by local weekday (Monday first) and local hour. The cells sum to the run count | `up` | all dots |
+| active days | Distinct local days with at least one run | `up` | 0 |
+| current streak | Back-to-back active days that end today, or yesterday when today has no run yet | `up` | `0d` |
+| longest streak | The longest run of back-to-back active days | `up` | `0d` |
+| busiest day | The local day with the most runs. The earliest day wins a tie | `up` | `-` |
+| top repos | Up to 5 repos by run count, with their cost and a bar | `up`, `down` | no rows |
+
+### Teardown
+
+| Stat | Meaning | Events | Empty state |
+|---|---|---|---|
+| by reason | Deleted sandboxes per reason, with the share and a bar | `down` | no rows |
+| ended by (dense only) | The share per group: you, idle reaper, ttl, other | `down` | all 0% |
+| median idle before a reap | The median seconds from the last activity to an `idle` or `never_used` delete. It is the nearest-rank p50, so an even count gives the lower of the two middle values | `down` | `-` |
+
+### Unit economics
+
+| Stat | Meaning | Events | Empty state |
+|---|---|---|---|
+| cost per sandbox | The total known cost over the sandboxes with a known cost | `down` | `-` |
+| cost per job-minute (sandboxes with a job only) | The cost of the sandboxes with a job only, over their summed job minutes. A sandbox with no job adds neither cost nor minutes | `down`, `delegate` | `-` |
+
+## Cut stats
+
+| Candidate | Why it was cut |
+|---|---|
+| Tokens per job | The agent logs exist for Claude Code only, the format is private, and a plain sum double counts. See the probe note below |
+
+### Probe: tokens per job (2026-12-01)
+
+The probe ran one delegated Claude Code task on a real sandbox, then read
+`~/.claude/projects/<project>/<session>.jsonl` before `down`. The data
+exists, but it does not support an honest stat:
+
+- Only Claude Code wrote a log. The sandbox had no `~/.codex/sessions`.
+  The other agent CLIs that boat ships each keep their own format. A stat
+  that counts only one agent would mislead.
+- The format is private and undocumented. Each line has about 80 internal
+  keys, and the usage object sits under `message.usage`.
+- The log repeats the usage of one message on several lines: 12 usage
+  lines for 8 distinct message ids. A plain sum overcounts, so a reader
+  must deduplicate by message id. That rule rests on an internal detail.
+- The read needs one more remote exec before each delete. The reaper
+  deletes idle sandboxes, and a `gone` sandbox has no shell to read.
+
+kifune can add the stat when the agent CLIs publish a usage export.
+
+## Output
+
+- `kifune stats` prints the sectioned report. `--style dense` prints the
+  one-screen report. Both fit in 80 columns.
+- The report uses Unicode block characters. It falls back to ASCII with
+  `--ascii`, with `TERM=dumb`, or on Unix with a locale without UTF-8.
+- `--since <YYYY-MM-DD>` keeps the lines on or after that local day.
+  `--repo <owner/name>` keeps one repo.
+- With no runs and no deletes, `kifune stats` prints one line and exits 0.
+
+### `--json` schema, version 1
+
+`kifune stats --json` prints one object. A change that removes or renames a
+field raises `schema`. A new field does not.
+
+| Field | Type |
+|---|---|
+| `schema` | number, now 1 |
+| `generated_at` | unix seconds |
+| `tz_offset_min` | number |
+| `since`, `repo` | string or null: the filters |
+| `totals` | `runs`, `refused`, `linked`, `failed`, `failures_by_step` (object of step to count), `sandboxes_deleted`, `sandbox_seconds`, `cost_micros`, `sandboxes_with_cost`, `cost_sources` (object of `usage`, `list`, `none` to count) |
+| `link_ms`, `job_secs` | null, or `count`, `p50`, `p95`, `max` |
+| `link_histogram` | array of `lo_secs`, `hi_secs` (null for the open bucket), `count` |
+| `records` | `fastest_link_ms`, `longest_job_secs`, `cheapest_run_micros`, `priciest_run_micros`: each null or `value`, `date`, `repo` |
+| `habits` | `punch_card` (7 rows of 24 counts, Monday first), `active_days`, `streaks` (`current`, `longest`), `busiest_day` (null or `date`, `runs`), `top_repos` (array of `repo`, `runs`, `cost_micros`) |
+| `teardown` | `by_reason` (object of reason to count), `median_idle_before_reap_secs` |
+| `laptop_relief_secs_estimate` | number |
+| `unit` | `cost_per_sandbox_micros` (sandboxes with a known cost), `cost_per_job_minute_micros` (sandboxes with a job only): each a number or null |
+| `cost_by_repo` | object of repo to micro-USD |

@@ -259,6 +259,7 @@ kifune down all
 | `kifune down <id\|all>` | Unlink and delete one sandbox, or all of them |
 | `kifune list [--json]` | Show the managed sandboxes with state, age, idle time and cost |
 | `kifune reap` | Run one reaper pass |
+| `kifune stats [--json] [--since <date>] [--repo <repo>]` | Show stats from this machine's kifune history. See [Stats](#stats) |
 | `kifune exec <id> -- <cmd...>` | Run a command on a sandbox |
 | `kifune mcp` | Serve MCP over stdio, with the reaper every 60 s |
 | `kifune self-update [--check]` | Replace the binary with the newest release, or only check for one |
@@ -452,6 +453,60 @@ Three limits stop a forgotten sandbox:
 The reaper runs every 60 s inside `kifune mcp`, and once on each `kifune reap`.
 It does not run when no MCP session is open. `kifune list` shows the cost of
 each sandbox.
+
+## Stats
+
+`kifune stats` prints numbers about how you use kifune and boat: run
+counts, link and job times, records, a weekday-by-hour punch card,
+streaks, teardown reasons and unit costs. It reads `events.jsonl`, an
+append-only log next to `state.json`. Every `up`, `down`, reaper delete
+and rollback writes one line. The log stays on this machine.
+
+This sample comes from three real `kifune up` and `kifune down` cycles on
+`octocat/Hello-World` on 2026-12-01. One cycle ran a delegated job:
+
+```text
+kifune stats: all time (UTC+08:00)
+── Totals ──────────────────────────────────────────────────────────────────────
+  runs 3  linked 3  no failures
+  sandboxes 3  boat time 4m10s  cost $0.0024
+  unit  $0.0008 per sandbox  $0.0009 per job-minute (sandboxes with a job only)
+── Speed ───────────────────────────────────────────────────────────────────────
+  link  p50 29.0s  p95 33.4s  max 33.4s
+    20-30s    2 ████████████████████████████████████████
+    30-40s    1 ████████████████████
+  job   p50 1m34s  p95 1m34s  max 1m34s
+  laptop relief  ~1m34s of job time ran on boat (estimate)
+── Records ─────────────────────────────────────────────────────────────────────
+  fastest link   25.9s     2026-12-01 octocat/Hello-World
+  longest job    1m34s     2026-12-01 octocat/Hello-World
+  cheapest run   $0.0005   2026-12-01 octocat/Hello-World
+  priciest run   $0.0014   2026-12-01 octocat/Hello-World
+── Habits (local time, one column per hour) ────────────────────────────────────
+      0           6           12          18
+  Mon · · · · · · · · · · · · · · · · · · · · · · · ·
+  Tue · · · · · · · · · · · · · · · · · █ · · · · · ·
+  Wed · · · · · · · · · · · · · · · · · · · · · · · ·
+  Thu · · · · · · · · · · · · · · · · · · · · · · · ·
+  Fri · · · · · · · · · · · · · · · · · · · · · · · ·
+  Sat · · · · · · · · · · · · · · · · · · · · · · · ·
+  Sun · · · · · · · · · · · · · · · · · · · · · · · ·
+  streak 1d (longest 1d)  active days 1  busiest 2026-12-01 (3 runs)
+  octocat/Hello-World                   3 runs   $0.0024 ████████████████████
+── Teardown ────────────────────────────────────────────────────────────────────
+  user          3  100% ██████████████████████████████
+  median idle before a reap  -
+```
+
+- `--style dense` prints a shorter one-screen layout.
+- `--json` prints the same numbers with a stable schema.
+- `--since <YYYY-MM-DD>` and `--repo <owner/name>` filter the log.
+- `--ascii` replaces the block characters. kifune also falls back to ASCII
+  with `TERM=dumb` or a non-UTF-8 Unix locale.
+
+Costs come from the boat usage endpoint just before each delete. Job times
+need the reaper, which runs inside `kifune mcp`. See
+[docs/stats.md](docs/stats.md) for the definition of each stat.
 
 ## Uninstall
 
