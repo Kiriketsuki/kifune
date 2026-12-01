@@ -44,7 +44,7 @@ as empty.
 | Field | Line | Meaning |
 |---|---|---|
 | `job_kind` | `up` | `test`, `build`, `lint`, `bench` or `other`, from `--job` or the `job` tool input |
-| `job_label` | `up` | Up to three leading command words of the job, such as `cargo test` |
+| `job_label` | `up` | `other`, `<tool>` or `<tool> <subcommand>`, from the fixed vocabulary below, such as `cargo test` |
 | `load_1m_x100` | `up` | The 1 minute load average times 100. Linux and macOS |
 | `free_ram_mib` | `up` | The available RAM in MiB. Linux and Windows |
 | `governor_busy` | `up` | The held slot files in `~/.local/share/agent-governor/slots`. Linux |
@@ -52,13 +52,28 @@ as empty.
 | `outcome` | `down` | `pass`, `fail` or `cancel`, from `--outcome` or the `outcome` tool input |
 
 kifune never stores the job text. It keeps the text in memory only to
-find the kind and the label. The label is an allow list. It skips env
-assignments and wrappers such as `sudo`, `time`, `env`, `nice` and
-`heavy.sh`. Then it keeps a word only when the word matches
-`^[A-Za-z0-9][A-Za-z0-9._:/+-]{0,39}$`, holds no `://`, does not look
-like a token and holds no secret word such as `token` or `key`. It stops
-at the first word that fails, at the first flag and at the first
-separator. So `mysql -phunter2 db` gives `mysql`.
+find the kind and the label. The label comes from a fixed vocabulary that
+kifune owns, so kifune never copies a word from the job text:
+
+1. kifune reads the words of the first line, from the left. The first word
+   whose basename, without `.exe`, is in the tool list is the program.
+2. If the next word is in the subcommand list, the label is
+   `<program> <subcommand>`. Otherwise it is the program alone.
+3. With no program from the list, the label is `other`.
+
+Tools: `cargo`, `rustc`, `go`, `npm`, `pnpm`, `yarn`, `bun`, `deno`,
+`node`, `npx`, `python`, `python3`, `pytest`, `uv`, `tox`, `make`,
+`cmake`, `ninja`, `bazel`, `gradle`, `mvn`, `dotnet`, `docker`, `podman`,
+`tsc`, `vitest`, `jest`, `playwright`, `eslint`, `ruff`, `mypy`,
+`clippy-driver`.
+
+Subcommands: `test`, `build`, `check`, `clippy`, `bench`, `run`, `lint`,
+`fmt`, `install`, `ci`, `compose`, `exec`, `nextest`, `doc`.
+
+So `cargo test --workspace` gives `cargo test`, `npm run build` gives
+`npm run`, and `mysql -phunter2 db` gives `other`. The kind comes from
+the program, such as `pytest`, then from the subcommand, such as `bench`,
+and then from the words of the job.
 
 Appends hold `state.lock`, so a CLI line never mixes with a reaper line.
 kifune never rewrites a past line. The reader skips a torn last line, an

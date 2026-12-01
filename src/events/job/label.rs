@@ -1,164 +1,191 @@
-//! The short label of a job: up to three leading words of the command.
+//! The job label: a program and a subcommand from a fixed vocabulary.
 //!
-//! A label is an allow list, not a mask. kifune never stores the job text.
-//! It keeps a word only when the word has a safe shape, and it stops at the
-//! first word that does not, at the first flag and at the first separator.
-//! A secret in a flag value, a URL, an env value or a quoted string can
-//! then never reach the label.
+//! kifune never copies a word from the job text into the label. It looks
+//! for the first word of the first line whose basename is in `TOOLS`, and
+//! then for an exact `SUBCOMMANDS` word right after it. The label is built
+//! from the vocabulary entries, not from the input, so no secret in the
+//! input can reach it. A job with no known program gets `other`.
 
-use crate::error::redact;
+use super::JobKind;
 
-/// The most words that a label keeps.
-const MAX_LABEL_WORDS: usize = 3;
+/// The label of a job with no program from `TOOLS`.
+pub const OTHER: &str = "other";
 
-/// The longest word that a label keeps, in characters.
-const MAX_WORD_CHARS: usize = 40;
-
-/// A word this long or longer with both letters and digits reads as a
-/// token, so the label stops before it.
-const TOKEN_LEN: usize = 20;
-
-/// Commands that run the command after them. The label skips them.
-const WRAPPERS: [&str; 8] = [
-    "sudo", "time", "env", "nice", "nohup", "exec", "heavy.sh", "flock",
+/// The programs that a label can name.
+pub const TOOLS: [&str; 32] = [
+    "cargo",
+    "rustc",
+    "go",
+    "npm",
+    "pnpm",
+    "yarn",
+    "bun",
+    "deno",
+    "node",
+    "npx",
+    "python",
+    "python3",
+    "pytest",
+    "uv",
+    "tox",
+    "make",
+    "cmake",
+    "ninja",
+    "bazel",
+    "gradle",
+    "mvn",
+    "dotnet",
+    "docker",
+    "podman",
+    "tsc",
+    "vitest",
+    "jest",
+    "playwright",
+    "eslint",
+    "ruff",
+    "mypy",
+    "clippy-driver",
 ];
 
-/// Wrapper flags that take a value as the next word, such as `nice -n 10`
-/// or `flock -w 3000`.
-const WRAPPER_VALUE_FLAGS: [&str; 6] = ["-u", "-g", "-n", "-w", "-E", "-C"];
-
-/// The label stops before a word that holds one of these words, because
-/// the word after it can be a secret.
-const SECRET_HINTS: [&str; 10] = [
-    "bearer", "basic", "token", "pass", "secret", "auth", "key", "cred", "cookie", "login",
+/// The subcommands that a label can name after its program.
+pub const SUBCOMMANDS: [&str; 14] = [
+    "test", "build", "check", "clippy", "bench", "run", "lint", "fmt", "install", "ci", "compose",
+    "exec", "nextest", "doc",
 ];
 
-/// Returns up to three leading command words of `raw`, or `None` when the
-/// first command word fails the allow list.
-pub fn label(raw: &str) -> Option<String> {
-    let words: Vec<&str> = raw.split_whitespace().collect();
-    let start = command_start(&words);
-    let kept: Vec<&str> = words[start..]
-        .iter()
-        .copied()
-        .take_while(|w| is_safe_word(w))
-        .take(MAX_LABEL_WORDS)
-        .collect();
-    (!kept.is_empty()).then(|| kept.join(" "))
+/// A label from the vocabulary. Each part is a `'static` entry of `TOOLS`
+/// or `SUBCOMMANDS`, never a slice of the input.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Label {
+    pub tool: Option<&'static str>,
+    pub sub: Option<&'static str>,
 }
 
-/// Returns the index of the first command word: after each env assignment,
-/// each wrapper, and the flags and values of a wrapper. `flock` also takes
-/// a lock file before its command.
-fn command_start(words: &[&str]) -> usize {
-    let mut i = 0;
-    let mut in_wrapper = false;
-    let mut lock_path = false;
-    while let Some(w) = words.get(i) {
-        let base = w.rsplit('/').next().unwrap_or_default();
-        if is_env_assignment(w) {
-            i += 1;
-        } else if WRAPPERS.contains(&base) {
-            in_wrapper = true;
-            lock_path = base == "flock";
-            i += 1;
-        } else if in_wrapper && w.starts_with('-') {
-            i += if WRAPPER_VALUE_FLAGS.contains(w) {
-                2
-            } else {
-                1
-            };
-        } else if lock_path {
-            lock_path = false;
-            i += 1;
-        } else {
-            break;
+impl Label {
+    /// Finds the program and the subcommand in the first line of `raw`.
+    pub fn of(raw: &str) -> Label {
+        let words: Vec<&str> = raw
+            .lines()
+            .next()
+            .unwrap_or_default()
+            .split_whitespace()
+            .collect();
+        for (i, word) in words.iter().enumerate() {
+            if let Some(tool) = vocab(&TOOLS, basename(word)) {
+                let sub = words.get(i + 1).and_then(|w| vocab(&SUBCOMMANDS, w));
+                return Label {
+                    tool: Some(tool),
+                    sub,
+                };
+            }
+        }
+        Label {
+            tool: None,
+            sub: None,
         }
     }
-    i.min(words.len())
+
+    /// Returns `other`, `<tool>` or `<tool> <sub>`.
+    pub fn text(&self) -> String {
+        match (self.tool, self.sub) {
+            (None, _) => OTHER.to_string(),
+            (Some(t), None) => t.to_string(),
+            (Some(t), Some(s)) => format!("{t} {s}"),
+        }
+    }
+
+    /// The job kind that the vocabulary implies, or `None` when the label
+    /// says nothing about the kind.
+    pub fn kind(&self) -> Option<JobKind> {
+        match self.sub? {
+            "test" | "nextest" => Some(JobKind::Test),
+            "bench" => Some(JobKind::Bench),
+            "clippy" | "lint" | "fmt" => Some(JobKind::Lint),
+            "build" | "check" => Some(JobKind::Build),
+            _ => None,
+        }
+    }
+
+    /// The kind that the program alone implies, such as `pytest`.
+    pub fn tool_kind(&self) -> Option<JobKind> {
+        match self.tool? {
+            "pytest" | "tox" | "vitest" | "jest" | "playwright" => Some(JobKind::Test),
+            "eslint" | "ruff" | "mypy" | "clippy-driver" => Some(JobKind::Lint),
+            "tsc" | "rustc" => Some(JobKind::Build),
+            _ => None,
+        }
+    }
 }
 
-/// True for `NAME=...`, where `NAME` is an env variable name.
-fn is_env_assignment(word: &str) -> bool {
-    let Some((name, _)) = word.split_once('=') else {
-        return false;
-    };
-    let mut chars = name.chars();
-    chars
-        .next()
-        .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
-        && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+/// Returns the vocabulary entry equal to `word`. The result is the
+/// `'static` entry, so the caller never holds a slice of the input.
+fn vocab(list: &[&'static str], word: &str) -> Option<&'static str> {
+    list.iter().copied().find(|v| *v == word)
 }
 
-/// True when `word` may go into a label. The word matches
-/// `^[A-Za-z0-9][A-Za-z0-9._:/+-]{0,39}$`, holds no `://`, does not read
-/// as a token, holds no secret hint, and `redact` leaves it alone. The
-/// character set already leaves out `=`, `@`, quotes and separators.
-fn is_safe_word(word: &str) -> bool {
-    let mut chars = word.chars();
-    let shape = chars.next().is_some_and(|c| c.is_ascii_alphanumeric())
-        && chars
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | ':' | '/' | '+' | '-'))
-        && word.chars().count() <= MAX_WORD_CHARS;
-    let lower = word.to_ascii_lowercase();
-    shape
-        && !word.contains("://")
-        && !is_token_like(word)
-        && !SECRET_HINTS.iter().any(|h| lower.contains(h))
-        && redact(word) == word
-}
-
-/// True for a long word with both letters and digits, such as a token.
-fn is_token_like(word: &str) -> bool {
-    word.chars().count() >= TOKEN_LEN
-        && word.chars().any(|c| c.is_ascii_digit())
-        && word.chars().any(|c| c.is_ascii_alphabetic())
+/// The last path part of `word`, for `/` and `\` paths, without a `.exe`
+/// suffix. kifune drops `.exe` on every OS, so a Windows path in a job
+/// from any machine reads the same.
+fn basename(word: &str) -> &str {
+    let base = word.rsplit(['/', '\\']).next().unwrap_or_default();
+    base.strip_suffix(".exe").unwrap_or(base)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use proptest::prelude::*;
 
     fn l(s: &str) -> String {
-        label(s).unwrap_or_default()
+        Label::of(s).text()
     }
 
     #[test]
-    fn owner_examples() {
+    fn programs_and_subcommands() {
         assert_eq!(l("cargo test --workspace"), "cargo test");
-        assert_eq!(l("npm run build"), "npm run build");
-        assert_eq!(l("mysql -phunter2 db"), "mysql");
+        assert_eq!(l("npm run build"), "npm run");
+        assert_eq!(l("mysql -phunter2 db"), "other");
         assert_eq!(l("PASSWORD=x make"), "make");
+        assert_eq!(l("pytest -n 2 tests/"), "pytest");
+        assert_eq!(l("/usr/bin/go test ./..."), "go test");
+        assert_eq!(
+            l("C:\\Users\\me\\.cargo\\bin\\cargo.exe clippy"),
+            "cargo clippy"
+        );
+        assert_eq!(
+            l("HEAVY_MAX_LOAD=20 ~/.local/share/agent-governor/heavy.sh cargo nextest run"),
+            "cargo nextest"
+        );
+        assert_eq!(l("docker compose up"), "docker compose");
+        assert_eq!(l(""), "other");
     }
 
     #[test]
-    fn wrappers_are_skipped() {
-        assert_eq!(l("sudo mysql -phunter2"), "mysql");
-        assert_eq!(l("time cargo test"), "cargo test");
-        assert_eq!(l("env -i FOO=1 cargo build"), "cargo build");
-        assert_eq!(l("nice -n 10 pytest -n 2"), "pytest");
-        assert_eq!(
-            l("HEAVY_MAX_LOAD=20 /home/u/.local/share/agent-governor/heavy.sh go test -p 2 ./..."),
-            "go test"
-        );
-        assert_eq!(
-            l("flock -w 3000 /tmp/browser.lock.3 heavy.sh npx playwright test"),
-            "npx playwright test"
-        );
+    fn only_the_first_line_counts() {
+        assert_eq!(l("echo hi\ncargo test"), "other");
+        assert_eq!(l("cargo build\nhunter2"), "cargo build");
     }
 
     #[test]
-    fn blank_or_unsafe_first_word_gives_none() {
-        assert_eq!(label(""), None);
-        assert_eq!(label("   "), None);
-        assert_eq!(label("-x run"), None);
-        assert_eq!(label("\"quoted\" run"), None);
-        assert_eq!(label("FOO=bar"), None);
+    fn a_subcommand_must_follow_the_program_at_once() {
+        assert_eq!(l("cargo --token hunter2 test"), "cargo");
+        assert_eq!(l("make hunter2"), "make");
+        assert_eq!(l("cargo TEST"), "cargo");
     }
 
-    /// Every leak input from both reviews of PR 32. `hunter2`, `abc123`,
-    /// `admin`, `root`, `me` and the tokens must never reach a label.
-    const LEAKS: [&str; 24] = [
+    #[test]
+    fn kinds_from_the_vocabulary() {
+        assert_eq!(Label::of("cargo bench").kind(), Some(JobKind::Bench));
+        assert_eq!(Label::of("cargo clippy").kind(), Some(JobKind::Lint));
+        assert_eq!(Label::of("go build ./...").kind(), Some(JobKind::Build));
+        assert_eq!(Label::of("npm run x").kind(), None);
+        assert_eq!(Label::of("pytest").tool_kind(), Some(JobKind::Test));
+        assert_eq!(Label::of("ruff check").tool_kind(), Some(JobKind::Lint));
+    }
+
+    /// Every leak input from the mask rounds and the three reviews of PR
+    /// 32. The secret words must never reach a label.
+    const LEAKS: [&str; 36] = [
         "psql postgres://app:hunter2@db.example.test/app?sslmode=require",
         "tool login dXNlcjpodW50ZXIyaHVudGVyMmh1bnRlcjI=",
         "tool dXNlcjpodW50ZXIyaHVudGVyMmh1bnRlcjI",
@@ -183,36 +210,84 @@ mod tests {
         "vault write token hunter2",
         "API_TOKEN=hunter2 cargo test --token abc123",
         "git clone https://admin:hunter2@github.com/o/r",
+        "sudo -n mytool --token hunter2",
+        "sudo --user root mytool hunter2",
+        "cargo test\nhunter2 --token abc123",
+        "true\ncargo hunter2",
+        "tool admin:hunter2",
+        "tool deadbeefcafebabe",
+        "hunter2",
+        "deadbeefcafebabe cargo test",
+        "cargo hunter2 test",
+        "docker run -e PASSWORD=hunter2 app",
+        "npx hunter2",
+        "make admin:hunter2",
     ];
+
+    const SECRETS: [&str; 9] = [
+        "hunter2", "abc123", "admin", "root", "me", "deadbeef", "dXNl", "wJal", "mytool",
+    ];
+
+    fn in_vocabulary(label: &str) -> bool {
+        if label == OTHER || TOOLS.contains(&label) {
+            return true;
+        }
+        label
+            .split_once(' ')
+            .is_some_and(|(t, s)| TOOLS.contains(&t) && SUBCOMMANDS.contains(&s))
+    }
 
     #[test]
     fn no_leak_input_puts_a_secret_in_the_label() {
-        let gh = format!("echo ghp_{}", "a".repeat(36));
-        let jwt = "call eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0In0.c2lnbmF0dXJlMTIz";
+        let gh = format!("cargo ghp_{}", "a".repeat(36));
+        let jwt = "npx eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0In0.c2lnbmF0dXJlMTIz";
         for input in LEAKS.iter().copied().chain([gh.as_str(), jwt]) {
             let got = l(input);
-            for secret in [
-                "hunter2", "abc123", "admin", "root", "ghp_", "eyJ", "dXNl", "wJal",
-            ] {
-                assert!(!got.contains(secret), "{input:?} gave {got:?}");
+            assert!(in_vocabulary(&got), "{input:?} gave {got:?}");
+            for secret in SECRETS.iter().chain(&["ghp_", "eyJ"]) {
+                let words: Vec<&str> = got.split(' ').collect();
+                assert!(!words.contains(secret), "{input:?} gave {got:?}");
+                assert!(!got.contains("hunter2") && !got.contains("ghp_"));
             }
-            assert!(!got.contains(' ') || got.split(' ').count() <= MAX_LABEL_WORDS);
         }
     }
 
-    #[test]
-    fn leak_inputs_keep_a_useful_label() {
-        assert_eq!(l(LEAKS[0]), "psql");
-        assert_eq!(l(LEAKS[7]), "docker");
-        assert_eq!(l(LEAKS[16]), "kubectl exec pod");
-        assert_eq!(l(LEAKS[19]), "redis-cli");
-        assert_eq!(l(LEAKS[22]), "cargo test");
+    fn word() -> impl Strategy<Value = String> {
+        prop_oneof![
+            prop::sample::select(TOOLS.to_vec()).prop_map(str::to_string),
+            prop::sample::select(SUBCOMMANDS.to_vec()).prop_map(str::to_string),
+            "\\PC{0,16}",
+            "[a-z/\\\\.]{1,12}",
+        ]
     }
 
-    #[test]
-    fn long_words_and_tokens_stop_the_label() {
-        assert_eq!(l(&format!("run {}", "a".repeat(41))), "run");
-        assert_eq!(l("run 0123456789abcdef0123"), "run");
-        assert_eq!(l("cargo test some_test_name"), "cargo test some_test_name");
+    fn text() -> impl Strategy<Value = String> {
+        (
+            prop::collection::vec(word(), 0..10),
+            prop::collection::vec(prop::sample::select(vec![" ", "\n", "\t", "  "]), 10),
+        )
+            .prop_map(|(words, seps)| {
+                words
+                    .iter()
+                    .zip(seps.iter().cycle())
+                    .map(|(w, s)| format!("{w}{s}"))
+                    .collect()
+            })
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(2_000))]
+
+        #[test]
+        fn the_label_is_always_in_the_vocabulary(input in text()) {
+            let got = l(&input);
+            prop_assert!(in_vocabulary(&got), "{:?} gave {:?}", input, got);
+        }
+
+        #[test]
+        fn any_text_gives_a_vocabulary_label(input in "\\PC{0,80}") {
+            let got = l(&input);
+            prop_assert!(in_vocabulary(&got), "{:?} gave {:?}", input, got);
+        }
     }
 }

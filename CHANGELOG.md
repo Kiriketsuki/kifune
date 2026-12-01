@@ -17,8 +17,8 @@ All notable changes to kifune are listed here. The format follows
 - `up` and `down` record the job kind, a short job label, the outcome and
   the local machine load in the stats log. `kifune up --job`,
   `kifune down --outcome`, and the `job` and `outcome` tool inputs set them.
-  kifune never stores the job text. The label keeps only up to three
-  leading command words that pass an allow list (#28).
+  kifune never stores the job text. The label is a program and a
+  subcommand from a fixed list, or `other` (#28).
 
 ## [0.2.1] - 2026-12-01
 

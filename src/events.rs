@@ -20,7 +20,9 @@ mod local;
 mod log;
 mod machine;
 
-pub use job::{Job, JobKind, OUTCOME_WORDS, Outcome, classify, label};
+pub use job::{
+    Job, JobKind, Label, OTHER_LABEL, OUTCOME_WORDS, Outcome, SUBCOMMANDS, TOOLS, classify,
+};
 pub use local::utc_offset_minutes;
 pub use log::{
     EVENTS_FILE, LogRead, OLD_EVENTS_FILE, ROTATE_AT, append, old_path, parse, path, read,
@@ -113,8 +115,8 @@ pub struct Up {
         skip_serializing_if = "Option::is_none"
     )]
     pub job_kind: Option<JobKind>,
-    /// Up to three leading command words of the job, from the allow list
-    /// in `job::label`. kifune never stores the job text itself.
+    /// `other`, `<tool>` or `<tool> <subcommand>`, from the fixed
+    /// vocabulary in `job::label`. kifune never stores the job text.
     #[serde(
         default,
         deserialize_with = "job::lenient",
@@ -156,7 +158,7 @@ impl Up {
     pub fn with_job(self, job: Option<&Job>) -> Up {
         Up {
             job_kind: job.map(|j| j.kind),
-            job_label: job.and_then(|j| j.label.clone()),
+            job_label: job.map(|j| j.label.clone()),
             ..self
         }
     }

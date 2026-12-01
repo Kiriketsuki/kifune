@@ -2,14 +2,14 @@
 //!
 //! An agent passes the job as free text, for example `cargo test
 //! --workspace`. kifune never stores that text. It keeps the text in
-//! memory only long enough to sort it into a `JobKind` and to take a short
-//! label from its leading words. See `label` for the allow list.
+//! memory only long enough to sort it into a `JobKind` and to pick a label
+//! from a fixed vocabulary. See `label` for the vocabulary.
 
 use serde::{Deserialize, Deserializer, Serialize};
 
 mod label;
 
-pub use label::label;
+pub use label::{Label, OTHER as OTHER_LABEL, SUBCOMMANDS, TOOLS};
 
 /// The kind of work that a sandbox ran.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -50,23 +50,30 @@ impl Outcome {
 }
 
 /// The job fields of one `up` line. It holds no job text, only the kind
-/// and the allow-list label.
+/// and a label from the fixed vocabulary.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Job {
     pub kind: JobKind,
-    /// `None` when the first command word fails the allow list.
-    pub label: Option<String>,
+    /// `other`, `<tool>` or `<tool> <subcommand>`, built from `TOOLS` and
+    /// `SUBCOMMANDS` only.
+    pub label: String,
 }
 
 impl Job {
-    /// Sorts `raw` and takes its label. A blank job gives `None`.
+    /// Sorts `raw` and picks its label. A blank job gives `None`. The kind
+    /// comes from the program, then the subcommand, then `classify`.
     pub fn new(raw: &str) -> Option<Job> {
         if raw.trim().is_empty() {
             return None;
         }
+        let label = Label::of(raw);
+        let kind = label
+            .tool_kind()
+            .or_else(|| label.kind())
+            .unwrap_or_else(|| classify(raw));
         Some(Job {
-            kind: classify(raw),
-            label: label(raw),
+            kind,
+            label: label.text(),
         })
     }
 }
@@ -157,10 +164,13 @@ mod tests {
     #[test]
     fn job_keeps_the_kind_and_the_label_only() {
         let j = Job::new("API_TOKEN=hunter2 cargo test --workspace").unwrap();
-        assert_eq!(j.kind, JobKind::Test);
-        assert_eq!(j.label.as_deref(), Some("cargo test"));
+        assert_eq!((j.kind, j.label.as_str()), (JobKind::Test, "cargo test"));
         let j = Job::new("--x hunter2 test").unwrap();
-        assert_eq!((j.kind, j.label), (JobKind::Test, None));
+        assert_eq!((j.kind, j.label.as_str()), (JobKind::Test, "other"));
+        let j = Job::new("ruff check src").unwrap();
+        assert_eq!((j.kind, j.label.as_str()), (JobKind::Lint, "ruff check"));
+        let j = Job::new("npm run build").unwrap();
+        assert_eq!((j.kind, j.label.as_str()), (JobKind::Build, "npm run"));
     }
 
     #[test]
