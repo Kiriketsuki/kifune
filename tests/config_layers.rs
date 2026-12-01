@@ -237,3 +237,22 @@ fn table_shows_every_key_and_the_setup_state() {
         "{line}"
     );
 }
+
+/// `merge` runs `validate` on the merged layers, so an owner that a flag or
+/// an env variable puts in both owner lists is an error.
+#[test]
+fn flag_and_env_cannot_put_an_owner_in_both_lists() {
+    let dir = TempDir::new("cfg-explicit-both");
+    let flags = vec![
+        "allowed_owners=octo-user,example-org".to_string(),
+        "explicit_owners=Example-Org:example-user".to_string(),
+    ];
+    let err = config::resolve_in(dir.path(), &env_of(&[]), &flags).unwrap_err();
+    assert!(err.to_string().contains("explicit_owners"), "{err}");
+    let env = env_of(&[
+        ("KIFUNE_ALLOWED_OWNERS", "example-org"),
+        ("KIFUNE_EXPLICIT_OWNERS", "example-org:example-user"),
+    ]);
+    let err = config::resolve_in(dir.path(), &env, &[]).unwrap_err();
+    assert!(err.to_string().contains("explicit_owners"), "{err}");
+}

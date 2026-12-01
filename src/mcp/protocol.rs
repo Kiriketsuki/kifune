@@ -273,7 +273,7 @@ pub fn instructions(ctx: &Ctx) -> String {
          3. Call delegate_task with target {{environmentId, projectId}} from the boat_up result. \
          4. Leave the sandbox when done: the reaper deletes it after {} idle minutes. \
          Call boat_down to delete it at once. \
-         On the sandbox, gh and git are signed in as {}. \
+         For the owners above, gh and git on the sandbox are signed in as {}. \
          Agents there can commit, push, and open PRs.{}",
         ctx.cfg.allowed_owners.join(", "),
         ctx.cfg.idle_minutes,
@@ -295,7 +295,9 @@ fn explicit_note(ctx: &Ctx) -> String {
         return String::new();
     }
     format!(
-        " These owners work only when the user asks for them in the current request: {}.          For them, pass explicit_reason with the user's own words from that request.          Never infer it. For them, gh stays signed out on the sandbox.",
+        " These owners work only when the user asks for them in the current request: {}. \
+         For them, pass explicit_reason with the user's own words from that request. \
+         Never infer it. For them, gh stays signed out on the sandbox, so agents there cannot push.",
         owners.join(", ")
     )
 }

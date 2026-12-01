@@ -175,7 +175,7 @@ fn log_explicit(store: &Store, cfg: &Config, repo: &RepoRef, reason: &str) -> Re
     let body = Body::Explicit(events::Explicit {
         repo: repo.slug(),
         github_user: cfg.github_user.clone(),
-        reason: reason.chars().take(events::MAX_REASON_CHARS).collect(),
+        reason: log_safe_reason(reason),
     });
     events::append(store, &Event::now(&cfg.install_id, body)).map_err(|e| {
         Error::Config(format!(
@@ -183,6 +183,16 @@ fn log_explicit(store: &Store, cfg: &Config, repo: &RepoRef, reason: &str) -> Re
             events::path(store).display()
         ))
     })
+}
+
+/// Masks any key or token in the reason, removes control characters and
+/// ANSI escapes, then cuts it to `MAX_REASON_CHARS`. The mask runs before
+/// the cut, so a cut cannot leave part of a token unmasked.
+fn log_safe_reason(reason: &str) -> String {
+    guard::clean_reason(&crate::error::redact(reason))
+        .chars()
+        .take(events::MAX_REASON_CHARS)
+        .collect()
 }
 
 /// Reads the token of `github_user`, never of the repo owner. An empty

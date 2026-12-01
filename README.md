@@ -425,7 +425,7 @@ For an owner in this list:
 
 An owner cannot be in both `allowed_owners` and `explicit_owners`.
 
-`kifune up` refuses a request with no reason, or a blank one, with exit code
+`kifune up` refuses a request with no reason, or one with no visible text, with exit code
 2. The MCP tool result holds the same text without the `kifune: ` prefix.
 
 ```text

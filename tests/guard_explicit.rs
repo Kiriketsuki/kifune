@@ -3,7 +3,9 @@
 
 use kifune::Error;
 use kifune::config::{Config, ExplicitOwner};
-use kifune::guard::{Access, authorize, explicit_refusal, parse};
+use kifune::guard::{
+    Access, authorize, clean_reason, explicit_refusal, parse, weak_reason_refusal,
+};
 
 fn cfg() -> Config {
     Config {
@@ -21,12 +23,44 @@ fn cfg() -> Config {
 #[test]
 fn explicit_owner_needs_a_reason_that_is_not_blank() {
     let r = parse("example-org/sample-repo").unwrap();
-    for reason in [None, Some(""), Some("   "), Some("\n\t")] {
+    let invisible = [
+        "\u{200B}".repeat(10),
+        "\u{FEFF}".repeat(10),
+        "\u{2800}".repeat(10),
+        "\u{3164}".repeat(10),
+        "\u{200B}\u{2060}\u{00AD}\u{202E}\u{E0041}\u{115F}\u{FFA0}\u{034F}".repeat(3),
+        "\u{1b}[31m\u{1b}[0m\u{7}\u{0}".to_string(),
+    ];
+    let mut cases: Vec<Option<&str>> = vec![None, Some(""), Some("   "), Some("\n\t")];
+    cases.extend(invisible.iter().map(|s| Some(s.as_str())));
+    for reason in cases {
         match authorize(&r, &cfg(), reason) {
             Err(Error::Guard(m)) => assert_eq!(m, explicit_refusal("example-org")),
             other => panic!("{reason:?}: want a guard error, got {other:?}"),
         }
     }
+}
+
+#[test]
+fn explicit_owner_needs_eight_visible_characters_and_a_letter_or_digit() {
+    let r = parse("example-org/sample-repo").unwrap();
+    let padded = format!("run{}", "\u{200B}".repeat(20));
+    for reason in [".", "........", "!!!!!!!!!!", "run it", padded.as_str()] {
+        match authorize(&r, &cfg(), Some(reason)) {
+            Err(Error::Guard(m)) => assert_eq!(m, weak_reason_refusal("example-org")),
+            other => panic!("{reason:?}: want a guard error, got {other:?}"),
+        }
+    }
+    let ok = authorize(&r, &cfg(), Some("run \u{200B}the\u{1b}[31m tests")).unwrap();
+    assert_eq!(ok.reason(), Some("run the tests"));
+}
+
+#[test]
+fn clean_reason_strips_escapes_and_format_characters() {
+    assert_eq!(
+        clean_reason("  \u{1b}]0;title\u{7}run\u{1b}[1;31m it\u{200D} now\r\n"),
+        "run it now"
+    );
 }
 
 #[test]

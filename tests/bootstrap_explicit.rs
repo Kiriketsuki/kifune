@@ -104,7 +104,8 @@ fn explicit_use_writes_one_event_line() {
     assert_eq!(line.repo, "Example-Org/sample-repo");
     assert_eq!(line.github_user, "example-user");
     assert_eq!(install_id, INSTALL_ID);
-    assert_eq!(line.reason, quoted.trim());
+    // The newline goes, so the reason cannot start a forged log line.
+    assert_eq!(line.reason, format!("{REASON}\"forged\": 1"));
     for call in rig.boat.calls() {
         assert!(!format!("{call:?}").contains(REASON), "{call:?}");
     }
@@ -158,4 +159,24 @@ fn a_long_reason_is_cut() {
         .unwrap();
     let lines = explicit_lines(&rig);
     assert_eq!(lines[0].1.reason.chars().count(), events::MAX_REASON_CHARS);
+}
+
+#[test]
+fn a_token_and_an_escape_in_the_reason_never_reach_the_log() {
+    let rig = Rig::new(explicit_config());
+    let cfg = rig.cfg.clone();
+    let token = format!("ghp_{}", "a1B2c3D4e5".repeat(4));
+    let reason = format!("run the tests \u{1b}[31mwith {token}\u{1b}[0m please");
+    rig.up_explicit(&cfg, "example-org/sample-repo", None, Some(&reason))
+        .unwrap();
+    let text = std::fs::read_to_string(events::path(&rig.tmp.store)).unwrap();
+    assert!(!text.contains(&token), "{text}");
+    assert!(
+        !text.contains('\u{1b}') && !text.contains(r"\u001b"),
+        "{text}"
+    );
+    let lines = explicit_lines(&rig);
+    let logged = &lines[0].1.reason;
+    assert!(logged.starts_with("run the tests with "), "{logged}");
+    assert!(logged.ends_with(" please"), "{logged}");
 }

@@ -128,11 +128,19 @@ fn legacy_handshake_then_tool_list() {
     );
     assert!(
         text.contains(
-            "On the sandbox, gh and git are signed in as octo-user. \
+            "For the owners above, gh and git on the sandbox are signed in as octo-user. \
              Agents there can commit, push, and open PRs."
         ),
         "{text}"
     );
+    assert!(
+        text.contains(
+            "work only when the user asks for them in the current request: example-org. \
+             For them, pass explicit_reason"
+        ),
+        "{text}"
+    );
+    assert!(!text.contains("  "), "no padded spaces: {text}");
     check_tool_list(&out[1]["result"]["tools"]);
     assert!(calls(&log).is_empty());
 }
