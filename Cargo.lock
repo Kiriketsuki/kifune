@@ -148,8 +148,10 @@ name = "kifune"
 version = "0.1.0"
 dependencies = [
  "apple-native-keyring-store",
+ "flate2",
  "keyring-core",
  "lexopt",
+ "ring",
  "serde",
  "serde_json",
  "ureq",

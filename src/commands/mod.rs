@@ -8,4 +8,6 @@ pub mod exec;
 pub mod init;
 pub mod list;
 pub mod reap;
+pub mod self_update;
+pub mod uninstall;
 pub mod up;

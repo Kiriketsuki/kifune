@@ -21,8 +21,12 @@ Commands:
   reap                     Delete idle, expired and orphan sandboxes
   init [flags]             Set up boat, GitHub, T3 and the MCP entries
                            (see kifune init --help)
-  doctor                   Check the local setup
+  doctor [--json]          Check the local setup
   config show [--json]     Show each config key, its value and its layer
+  self-update [--check]    Replace this exe with the newest release
+  uninstall [--yes] [--print-plan]
+                           Remove the MCP entries, the boat key, config
+                           and state. It keeps the exe
   exec <id> -- <cmd...>    Run a command on a sandbox
   mcp                      Serve MCP over stdio
 
@@ -64,7 +68,9 @@ enum Command {
         json: bool,
     },
     Reap,
-    Doctor,
+    Doctor {
+        json: bool,
+    },
     Init(Box<commands::init::Options>),
     InitHelp,
     ConfigShow {
@@ -75,6 +81,8 @@ enum Command {
         cmd: Vec<String>,
     },
     Mcp,
+    SelfUpdate(commands::self_update::Options),
+    Uninstall(commands::uninstall::Options),
 }
 
 fn main() {
@@ -82,6 +90,8 @@ fn main() {
 }
 
 fn real_main() -> i32 {
+    // An earlier self-update on Windows left the old exe behind.
+    commands::self_update::cleanup_old();
     let args: Vec<OsString> = std::env::args_os().skip(1).collect();
     let outcome = split_config_set(args)
         .and_then(|(rest, items)| {
@@ -121,7 +131,7 @@ fn dispatch(cmd: Command) -> Result<i32> {
         Command::Down { target } => commands::down::run(&target),
         Command::List { json } => commands::list::run(json),
         Command::Reap => commands::reap::run(),
-        Command::Doctor => commands::doctor::run(),
+        Command::Doctor { json } => commands::doctor::run(json),
         Command::Init(opts) => commands::init::run(&opts),
         Command::InitHelp => {
             println!("{INIT_USAGE}");
@@ -130,6 +140,8 @@ fn dispatch(cmd: Command) -> Result<i32> {
         Command::ConfigShow { json } => commands::config_show::run(json),
         Command::Exec { id, cmd } => commands::exec::run(&id, &cmd),
         Command::Mcp => run_mcp(),
+        Command::SelfUpdate(opts) => commands::self_update::run(opts),
+        Command::Uninstall(opts) => commands::uninstall::run(opts),
     }
 }
 
@@ -215,10 +227,15 @@ fn parse_command(name: &str, parser: &mut lexopt::Parser) -> Result<Command> {
         "exec" => parse_exec(parser)?,
         "list" => parse_list(parser)?,
         "reap" => Command::Reap,
-        "doctor" => Command::Doctor,
+        "doctor" => match parse_list(parser)? {
+            Command::List { json } => Command::Doctor { json },
+            other => return Err(Error::Usage(format!("doctor: unexpected {other:?}"))),
+        },
         "init" => parse_init(parser)?,
         "config" => parse_config(parser)?,
         "mcp" => Command::Mcp,
+        "self-update" => parse_self_update(parser)?,
+        "uninstall" => parse_uninstall(parser)?,
         other => return Err(Error::Usage(format!("unknown command {other:?}"))),
     };
     // Exec consumes every remaining argument, so this check passes for it.
@@ -321,6 +338,40 @@ fn parse_list(parser: &mut lexopt::Parser) -> Result<Command> {
         }
     }
     Ok(Command::List { json })
+}
+
+/// Reads an optional `--check`.
+fn parse_self_update(parser: &mut lexopt::Parser) -> Result<Command> {
+    use lexopt::prelude::*;
+
+    let mut o = commands::self_update::Options::default();
+    while let Some(arg) = parser.next()? {
+        match arg {
+            Long("check") if !o.check => o.check = true,
+            Long("check") => return Err(Error::Usage("self-update takes --check once".into())),
+            other => return Err(other.unexpected().into()),
+        }
+    }
+    Ok(Command::SelfUpdate(o))
+}
+
+/// Reads `--yes` and `--print-plan`, each at most once.
+fn parse_uninstall(parser: &mut lexopt::Parser) -> Result<Command> {
+    use lexopt::prelude::*;
+
+    let mut o = commands::uninstall::Options::default();
+    while let Some(arg) = parser.next()? {
+        let slot = match arg {
+            Long("yes") | Short('y') => &mut o.yes,
+            Long("print-plan") => &mut o.print_plan,
+            other => return Err(other.unexpected().into()),
+        };
+        if *slot {
+            return Err(Error::Usage("uninstall takes each flag once".into()));
+        }
+        *slot = true;
+    }
+    Ok(Command::Uninstall(o))
 }
 
 /// Reads `config show` and an optional `--json`.
@@ -455,7 +506,11 @@ mod tests {
     fn plain_commands() {
         assert_eq!(parse(&["list"]).unwrap(), Command::List { json: false });
         assert_eq!(parse(&["reap"]).unwrap(), Command::Reap);
-        assert_eq!(parse(&["doctor"]).unwrap(), Command::Doctor);
+        assert_eq!(parse(&["doctor"]).unwrap(), Command::Doctor { json: false });
+        assert_eq!(
+            parse(&["doctor", "--json"]).unwrap(),
+            Command::Doctor { json: true }
+        );
         assert_eq!(parse(&["mcp"]).unwrap(), Command::Mcp);
         assert!(usage_err(&["list", "extra"]));
     }
@@ -588,6 +643,34 @@ mod tests {
         assert!(usage_err(&["init", "--github-user"]));
         assert!(usage_err(&["init", "--bogus"]));
         assert!(usage_err(&["init", "extra"]));
+    }
+
+    #[test]
+    fn self_update_and_uninstall_flags() {
+        use commands::{self_update, uninstall};
+        assert_eq!(
+            parse(&["self-update"]).unwrap(),
+            Command::SelfUpdate(self_update::Options { check: false })
+        );
+        assert_eq!(
+            parse(&["self-update", "--check"]).unwrap(),
+            Command::SelfUpdate(self_update::Options { check: true })
+        );
+        assert!(usage_err(&["self-update", "--check", "--check"]));
+        assert!(usage_err(&["self-update", "now"]));
+        assert_eq!(
+            parse(&["uninstall", "--yes", "--print-plan"]).unwrap(),
+            Command::Uninstall(uninstall::Options {
+                yes: true,
+                print_plan: true
+            })
+        );
+        assert_eq!(
+            parse(&["uninstall"]).unwrap(),
+            Command::Uninstall(uninstall::Options::default())
+        );
+        assert!(usage_err(&["uninstall", "--yes", "-y"]));
+        assert!(usage_err(&["uninstall", "--force"]));
     }
 
     #[test]

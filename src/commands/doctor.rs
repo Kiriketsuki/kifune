@@ -1,10 +1,13 @@
-//! `kifune doctor`: check the local setup and print one PASS or FAIL line per check.
+//! `kifune doctor`: check the local setup and print one line per check.
 //!
 //! Each check runs on its own, so one FAIL does not hide the others. A check
 //! that needs an earlier input, such as the boat check that needs the key,
-//! fails with the reason when that input is missing. No line prints a key
-//! or a token. INFO lines never change the exit code. One names the active
-//! local `gh` account, because kifune reads the token of `github_user`.
+//! fails with the reason when that input is missing. Every FAIL line ends
+//! with ` fix: <command>`. The `Outcome` type holds the fix in the FAIL
+//! variant, so a FAIL without a fix cannot exist. No line prints a key or a
+//! token. WARN and INFO lines never change the exit code. One INFO line
+//! names the active local `gh` account, because kifune reads the token of
+//! `github_user`.
 //!
 //! The gh token rule follows `gh_signin`:
 //! - With no valid config, doctor runs no gh check. The config line fails.
@@ -15,29 +18,113 @@
 //!   the result as an INFO line, never a FAIL. A public repo needs no gh
 //!   login at all.
 
+use std::path::PathBuf;
+
+use serde_json::{Value, json};
+
 use crate::boat::{BoatApi, HttpBoat};
 use crate::commands::reap::KIFUNE_LABEL;
-use crate::config::{self, Config};
+use crate::config::{self, CONFIG_FILE, Config};
 use crate::error::{Error, Result, redact};
 use crate::github::{self, GhCli, GitHubToken};
 use crate::state::Store;
 use crate::t3::{ProcessT3, T3Cli, version};
 
-/// The config line before `kifune init`. T8 adds the `fix:` line.
+pub mod expiry;
+
+pub use expiry::KeyExpiry;
+
+/// The config detail before `kifune init`.
 const NOT_SET_UP: &str = "kifune is not set up";
 
-/// One check result. `Ok` holds the PASS detail and `Err` the FAIL detail.
-#[derive(Debug, Clone, PartialEq)]
+/// The fix for a missing setup, a missing key and a refused key.
+pub const FIX_INIT: &str = "kifune init";
+/// The fix when boat does not answer.
+pub const FIX_BOAT_DOWN: &str = "check https://status.boat.dev, then kifune doctor";
+/// The fix when the t3 CLI is missing or broken.
+pub const FIX_T3_INSTALL: &str = "install T3 Code and open it once, then kifune doctor";
+/// The fix when linked environments are off.
+pub const FIX_LINKED: &str = "open T3 Code > Settings > Labs > Linked environments";
+/// The fix for a key that expires soon or has expired.
+pub const FIX_NEW_KEY: &str = "kifune init --force-new-key";
+
+/// Doctor warns when the key expires within this many days.
+pub const EXPIRY_WARN_DAYS: u64 = 14;
+
+const DAY: u64 = 86_400;
+
+/// The result of one check. A FAIL and a WARN always carry a fix.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Outcome {
+    Pass(String),
+    Warn {
+        detail: String,
+        fix: String,
+    },
+    Fail {
+        detail: String,
+        fix: String,
+    },
+    /// Information only. It never changes the exit code.
+    Info(String),
+}
+
+/// One named check result.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Check {
     pub name: String,
-    pub outcome: std::result::Result<String, String>,
+    pub outcome: Outcome,
 }
+
+impl Check {
+    pub fn status(&self) -> &'static str {
+        match self.outcome {
+            Outcome::Pass(_) => "PASS",
+            Outcome::Warn { .. } => "WARN",
+            Outcome::Fail { .. } => "FAIL",
+            Outcome::Info(_) => "INFO",
+        }
+    }
+
+    pub fn detail(&self) -> &str {
+        match &self.outcome {
+            Outcome::Pass(d) | Outcome::Info(d) => d,
+            Outcome::Warn { detail, .. } | Outcome::Fail { detail, .. } => detail,
+        }
+    }
+
+    pub fn fix(&self) -> Option<&str> {
+        match &self.outcome {
+            Outcome::Warn { fix, .. } | Outcome::Fail { fix, .. } => Some(fix),
+            _ => None,
+        }
+    }
+}
+
+/// A failed check: what is wrong and the command that fixes it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Failure {
+    pub detail: String,
+    pub fix: String,
+}
+
+fn fail(detail: impl ToString, fix: impl ToString) -> Failure {
+    Failure {
+        detail: detail.to_string(),
+        fix: fix.to_string(),
+    }
+}
+
+type CheckResult = std::result::Result<String, Failure>;
+
+/// Looks up the expiry of a boat key. `None` skips the expiry check.
+pub type ExpiryLookup<'a> = &'a dyn Fn(&str) -> Option<KeyExpiry>;
 
 /// The inputs of the checks. `run` builds the live ones, and tests pass fakes.
 pub struct Inputs<'a> {
     pub config: Result<Config>,
     /// The config dir that the config line names.
-    pub config_dir: Result<std::path::PathBuf>,
+    pub config_dir: Result<PathBuf>,
     pub api_key: Result<String>,
     pub boat: &'a dyn Fn(&Config, &str) -> Box<dyn BoatApi>,
     pub t3: Result<Box<dyn T3Cli>>,
@@ -45,13 +132,17 @@ pub struct Inputs<'a> {
     /// The active local `gh` account, or `None` when gh cannot tell.
     pub gh_active: Option<String>,
     pub store: Result<Store>,
+    pub key_expiry: ExpiryLookup<'a>,
+    /// The current time in Unix seconds.
+    pub now: u64,
 }
 
-/// Returns the process exit code: 0 only when every check passes.
-pub fn run() -> Result<i32> {
+/// Returns the process exit code: 0 when no check fails.
+pub fn run(as_json: bool) -> Result<i32> {
     let make_boat = |cfg: &Config, key: &str| -> Box<dyn BoatApi> {
         Box::new(HttpBoat::new(cfg.api_base.clone(), key.to_string()))
     };
+    let now = std::time::UNIX_EPOCH.elapsed().map_or(0, |d| d.as_secs());
     let inputs = Inputs {
         config: config::load(),
         config_dir: config::config_dir(),
@@ -61,10 +152,23 @@ pub fn run() -> Result<i32> {
         gh: &GhCli,
         gh_active: github::active_user(),
         store: config::data_dir().map(|d| Store::open(&d)),
+        key_expiry: &expiry::live,
+        now,
     };
-    let checks = checks(&inputs);
-    print!("{}{}", render(&checks), info(&inputs));
-    Ok(exit_code(&checks))
+    let all = all_checks(&inputs);
+    if as_json {
+        println!("{}", serde_json::to_string_pretty(&to_json(&all))?);
+    } else {
+        print!("{}", render(&all));
+    }
+    Ok(exit_code(&all))
+}
+
+/// Every check and then every INFO line, in print order.
+pub fn all_checks(inp: &Inputs) -> Vec<Check> {
+    let mut all = checks(inp);
+    all.extend(info(inp));
+    all
 }
 
 /// Runs every check in a fixed order. The gh token check is present only
@@ -72,77 +176,155 @@ pub fn run() -> Result<i32> {
 pub fn checks(inp: &Inputs) -> Vec<Check> {
     let mut out = vec![
         check("config", config_check(inp)),
-        check(
-            "api key",
-            inp.api_key.as_ref().map(|_| "present".to_string()),
-        ),
+        check("api key", key_check(inp)),
+    ];
+    out.extend(expiry_check(inp));
+    out.extend([
         check("boat", boat_check(inp)),
-        check("t3 cli", inp.t3.as_ref().map(|_| "found".to_string())),
+        check("t3 cli", t3_check(inp)),
         check("t3 version", version_check(inp)),
         check("linked environments", linked_check(inp)),
-    ];
+    ]);
     out.extend(gh_check(inp));
     out.push(check("state", state_check(inp)));
     out
 }
 
+fn check(name: &str, result: CheckResult) -> Check {
+    let outcome = match result {
+        Ok(detail) => Outcome::Pass(detail),
+        Err(f) => Outcome::Fail {
+            detail: redact(&f.detail),
+            fix: f.fix,
+        },
+    };
+    Check {
+        name: name.to_string(),
+        outcome,
+    }
+}
+
+fn config_file(inp: &Inputs) -> String {
+    match &inp.config_dir {
+        Ok(dir) => dir.join(CONFIG_FILE).display().to_string(),
+        Err(_) => CONFIG_FILE.to_string(),
+    }
+}
+
 /// Passes with the config dir. Before `kifune init` the detail is exactly
 /// `kifune is not set up`.
-fn config_check(inp: &Inputs) -> std::result::Result<String, String> {
+fn config_check(inp: &Inputs) -> CheckResult {
     match &inp.config {
         Ok(_) => Ok(match &inp.config_dir {
             Ok(dir) => format!("loaded from {}", dir.display()),
             Err(_) => "loaded".to_string(),
         }),
-        Err(e) if config::is_not_set_up(e) => Err(NOT_SET_UP.to_string()),
-        Err(e) => Err(e.to_string()),
+        Err(e) if config::is_not_set_up(e) => Err(fail(NOT_SET_UP, FIX_INIT)),
+        Err(e) => Err(fail(
+            e,
+            format!("edit {}, then kifune doctor", config_file(inp)),
+        )),
     }
 }
 
-fn check(name: &str, outcome: std::result::Result<String, impl ToString>) -> Check {
-    Check {
-        name: name.to_string(),
-        outcome: outcome.map_err(|e| redact(&e.to_string())),
+fn key_check(inp: &Inputs) -> CheckResult {
+    match &inp.api_key {
+        Ok(_) => Ok("present".to_string()),
+        Err(e) => Err(fail(e, FIX_INIT)),
     }
 }
 
-fn boat_check(inp: &Inputs) -> std::result::Result<String, String> {
-    let cfg = inp.config.as_ref().map_err(|_| "needs a valid config")?;
-    let key = inp.api_key.as_ref().map_err(|_| "needs the API key")?;
-    let n = (inp.boat)(cfg, key)
-        .list_labelled(KIFUNE_LABEL)
-        .map_err(|e| e.to_string())?
-        .len();
-    Ok(format!("reachable, {n} kifune sandboxes"))
+/// Passes, warns or fails on the key expiry. It is absent when the key or
+/// its expiry is unknown.
+fn expiry_check(inp: &Inputs) -> Option<Check> {
+    let key = inp.api_key.as_ref().ok()?;
+    let expires = match (inp.key_expiry)(key)? {
+        KeyExpiry::Never => {
+            return Some(check("api key expiry", Ok("never expires".to_string())));
+        }
+        KeyExpiry::At(t) => t,
+    };
+    let date = expiry::format_date(expires);
+    if expires <= inp.now {
+        let detail = format!("the key expired on {date}");
+        return Some(check("api key expiry", Err(fail(detail, FIX_NEW_KEY))));
+    }
+    let days = (expires - inp.now).div_ceil(DAY);
+    let detail = format!("expires on {date}, in {days} days");
+    let outcome = if expires - inp.now <= EXPIRY_WARN_DAYS * DAY {
+        Outcome::Warn {
+            detail,
+            fix: FIX_NEW_KEY.to_string(),
+        }
+    } else {
+        Outcome::Pass(detail)
+    };
+    Some(Check {
+        name: "api key expiry".to_string(),
+        outcome,
+    })
 }
 
-fn with_t3(
+/// True for the boat answer to a bad key.
+fn is_refused(e: &Error) -> bool {
+    matches!(e, Error::Boat { status, .. } if *status == 401 || *status == 403)
+}
+
+fn boat_check(inp: &Inputs) -> CheckResult {
+    let cfg = inp
+        .config
+        .as_ref()
+        .map_err(|_| fail("needs a valid config", FIX_INIT))?;
+    let key = inp
+        .api_key
+        .as_ref()
+        .map_err(|_| fail("needs the API key", FIX_INIT))?;
+    match (inp.boat)(cfg, key).list_labelled(KIFUNE_LABEL) {
+        Ok(list) => Ok(format!("reachable, {} kifune sandboxes", list.len())),
+        Err(e) if is_refused(&e) => Err(fail(e, FIX_INIT)),
+        Err(e) => Err(fail(e, FIX_BOAT_DOWN)),
+    }
+}
+
+fn t3_check(inp: &Inputs) -> CheckResult {
+    match &inp.t3 {
+        Ok(_) => Ok("found".to_string()),
+        Err(e) => Err(fail(e, FIX_T3_INSTALL)),
+    }
+}
+
+fn with_t3<T>(
     inp: &Inputs,
-    f: impl Fn(&dyn T3Cli) -> Result<String>,
-) -> std::result::Result<String, String> {
-    let t3 = inp.t3.as_ref().map_err(|_| "needs the t3 CLI")?;
-    f(t3.as_ref()).map_err(|e| e.to_string())
+    f: impl Fn(&dyn T3Cli) -> Result<T>,
+) -> std::result::Result<T, Failure> {
+    let t3 = inp
+        .t3
+        .as_ref()
+        .map_err(|_| fail("needs the t3 CLI", FIX_T3_INSTALL))?;
+    f(t3.as_ref()).map_err(|e| fail(e, FIX_T3_INSTALL))
+}
+
+/// The fix for a T3 version outside the supported range.
+pub fn fix_t3_version() -> String {
+    format!("update T3 Code to a version in {}", version::SUPPORTED)
 }
 
 /// Fails outside the supported T3 range. The FAIL detail is the bare
 /// policy message, without the `t3 error:` prefix.
-fn version_check(inp: &Inputs) -> std::result::Result<String, String> {
+fn version_check(inp: &Inputs) -> CheckResult {
     let found = with_t3(inp, |t| t.version())?;
     match version::check(&found) {
         Ok(()) => Ok(found),
-        Err(Error::T3(msg)) => Err(msg),
-        Err(other) => Err(other.to_string()),
+        Err(Error::T3(msg)) => Err(fail(msg, fix_t3_version())),
+        Err(other) => Err(fail(other, fix_t3_version())),
     }
 }
 
-fn linked_check(inp: &Inputs) -> std::result::Result<String, String> {
-    match with_t3(inp, |t| {
-        t.linked_environments_enabled().map(|on| on.to_string())
-    })?
-    .as_str()
-    {
-        "true" => Ok("on".to_string()),
-        _ => Err("off: turn on linked environments in T3 Code settings".to_string()),
+fn linked_check(inp: &Inputs) -> CheckResult {
+    if with_t3(inp, |t| t.linked_environments_enabled())? {
+        Ok("on".to_string())
+    } else {
+        Err(fail("off", FIX_LINKED))
     }
 }
 
@@ -152,399 +334,103 @@ fn gh_check(inp: &Inputs) -> Option<Check> {
     let cfg = inp.config.as_ref().ok().filter(|c| c.gh_signin)?;
     let user = &cfg.github_user;
     if user.is_empty() {
-        let detail = "gh_signin is true and github_user is empty";
-        return Some(check("gh token", Err::<String, _>(detail)));
+        let f = fail(
+            "gh_signin is true and github_user is empty",
+            "kifune init --github-user <login>",
+        );
+        return Some(check("gh token", Err(f)));
     }
-    let outcome = inp.gh.token(user).map(|_| "present".to_string());
-    Some(check(&format!("gh token {user}"), outcome))
+    let result = match inp.gh.token(user) {
+        Ok(_) => Ok("present".to_string()),
+        Err(e) => Err(fail(e, format!("gh auth login, and sign in as {user}"))),
+    };
+    Some(check(&format!("gh token {user}"), result))
 }
 
-/// Renders the INFO lines. They never count as a FAIL.
-pub fn info(inp: &Inputs) -> String {
+/// The INFO lines. They never count as a FAIL.
+pub fn info(inp: &Inputs) -> Vec<Check> {
     let active = inp.gh_active.as_deref().unwrap_or("unknown");
-    let mut out = format!(
-        "INFO gh active account: {active} (information only)
-"
-    );
-    if let Some(line) = gh_info(inp) {
-        out.push_str(&line);
-    }
+    let mut out = vec![info_line(
+        "gh active account",
+        format!("{active} (information only)"),
+    )];
+    out.extend(gh_info(inp));
     out
+}
+
+fn info_line(name: &str, detail: String) -> Check {
+    Check {
+        name: name.to_string(),
+        outcome: Outcome::Info(detail),
+    }
 }
 
 /// With `gh_signin` false and at least one allowed owner, reports whether a
 /// private-repo clone can get a token. It never fails doctor.
-fn gh_info(inp: &Inputs) -> Option<String> {
+fn gh_info(inp: &Inputs) -> Option<Check> {
     let cfg = inp.config.as_ref().ok()?;
     if cfg.gh_signin || cfg.allowed_owners.is_empty() {
         return None;
     }
     let user = &cfg.github_user;
     if user.is_empty() {
-        return Some(
-            "INFO gh token: github_user is empty. Public repos need no token. A private repo needs github_user and a gh login
-"
-                .to_string(),
-        );
+        return Some(info_line(
+            "gh token",
+            "github_user is empty. Public repos need no token. A private repo needs github_user and a gh login".to_string(),
+        ));
     }
-    let line = match inp.gh.token(user) {
-        Ok(_) => format!("INFO gh token {user}: present, used only to clone private repos
-"),
-        Err(_) => format!(
-            "INFO gh token {user}: missing. Public repos need no token. A private repo needs: gh auth login
-"
-        ),
+    let detail = match inp.gh.token(user) {
+        Ok(_) => "present, used only to clone private repos".to_string(),
+        Err(_) => {
+            "missing. Public repos need no token. A private repo needs: gh auth login".to_string()
+        }
     };
-    Some(line)
+    Some(info_line(&format!("gh token {user}"), detail))
 }
 
-fn state_check(inp: &Inputs) -> std::result::Result<String, String> {
-    let store = inp.store.as_ref().map_err(|e| e.to_string())?;
-    let n = store.load().map_err(|e| e.to_string())?.sandboxes.len();
+fn state_check(inp: &Inputs) -> CheckResult {
+    let store = inp
+        .store
+        .as_ref()
+        .map_err(|e| fail(e, "set KIFUNE_HOME to a writable dir, then kifune doctor"))?;
+    let aside = || format!("move {} aside, then kifune doctor", store.path().display());
+    let n = store.load().map_err(|e| fail(e, aside()))?.sandboxes.len();
     Ok(format!("readable, {n} tracked"))
 }
 
-/// Renders one `PASS name: detail` or `FAIL name: detail` line per check.
+/// Renders one `STATUS name: detail` line per check. A FAIL or WARN line
+/// ends with ` fix: <command>`.
 pub fn render(checks: &[Check]) -> String {
     checks
         .iter()
-        .map(|c| match &c.outcome {
-            Ok(d) => format!("PASS {}: {d}\n", c.name),
-            Err(d) => format!("FAIL {}: {d}\n", c.name),
+        .map(|c| match c.fix() {
+            Some(fix) => format!("{} {}: {} fix: {fix}\n", c.status(), c.name, c.detail()),
+            None => format!("{} {}: {}\n", c.status(), c.name, c.detail()),
         })
         .collect()
 }
 
-pub fn exit_code(checks: &[Check]) -> i32 {
-    i32::from(checks.iter().any(|c| c.outcome.is_err()))
+/// The `doctor --json` document: `{"checks":[{name,status,detail,fix}],"ok"}`.
+pub fn to_json(checks: &[Check]) -> Value {
+    let items: Vec<Value> = checks
+        .iter()
+        .map(|c| {
+            json!({
+                "name": c.name,
+                "status": c.status(),
+                "detail": c.detail(),
+                "fix": c.fix(),
+            })
+        })
+        .collect();
+    json!({ "checks": items, "ok": exit_code(checks) == 0 })
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::boat::{CreateSandbox, ExecRequest, ExecResult, HostedPort, Sandbox};
-    use crate::t3::LinkedEnv;
-
-    /// A boat fake that answers only the list call.
-    struct ListOnly(std::result::Result<usize, String>);
-
-    fn unused<T>() -> Result<T> {
-        Err(Error::Http("not used by doctor".into()))
-    }
-
-    impl BoatApi for ListOnly {
-        fn create(&self, _: &CreateSandbox) -> Result<Sandbox> {
-            unused()
-        }
-        fn get(&self, _: &str) -> Result<Sandbox> {
-            unused()
-        }
-        fn list_labelled(&self, _: &str) -> Result<Vec<Sandbox>> {
-            match &self.0 {
-                Ok(n) => Ok(vec![Sandbox::default(); *n]),
-                Err(m) => Err(Error::Http(m.clone())),
-            }
-        }
-        fn delete(&self, _: &str) -> Result<()> {
-            unused()
-        }
-        fn exec(&self, _: &str, _: &ExecRequest) -> Result<ExecResult> {
-            unused()
-        }
-        fn write_file(&self, _: &str, _: &str, _: &str) -> Result<()> {
-            unused()
-        }
-        fn host(&self, _: &str, _: u16, _: bool, _: bool) -> Result<HostedPort> {
-            unused()
-        }
-    }
-
-    /// Reports linked environments on or off, and a fixed version.
-    struct T3(bool, &'static str);
-
-    impl T3Cli for T3 {
-        fn version(&self) -> Result<String> {
-            Ok(self.1.into())
-        }
-        fn linked_environments_enabled(&self) -> Result<bool> {
-            Ok(self.0)
-        }
-        fn link(&self, _: &str, _: &str, _: &str) -> Result<LinkedEnv> {
-            Err(Error::T3("not used".into()))
-        }
-        fn list(&self) -> Result<Vec<LinkedEnv>> {
-            Ok(Vec::new())
-        }
-        fn unlink(&self, _: &str) -> Result<()> {
-            Ok(())
-        }
-    }
-
-    /// Hands out a token only for `octo-user`.
-    struct Gh;
-
-    impl GitHubToken for Gh {
-        fn token(&self, owner: &str) -> Result<String> {
-            match owner {
-                "octo-user" => Ok(concat!("gh", "o_secretvalue").into()),
-                _ => Err(Error::Config(format!("gh has no token for {owner}"))),
-            }
-        }
-    }
-
-    fn temp_store() -> Store {
-        let nanos = std::time::UNIX_EPOCH.elapsed().unwrap().as_nanos();
-        let dir = std::env::temp_dir().join(format!("kifune-doctor-{nanos}"));
-        Store::open(&dir)
-    }
-
-    fn run_cfg(
-        boat_list: std::result::Result<usize, String>,
-        linked: bool,
-        cfg: Config,
-        gh_active: Option<&str>,
-    ) -> String {
-        let make = move |_: &Config, _: &str| -> Box<dyn BoatApi> {
-            Box::new(ListOnly(boat_list.clone()))
-        };
-        let inputs = Inputs {
-            config: Ok(cfg),
-            config_dir: Ok(std::path::PathBuf::from("/cfg/kifune")),
-            api_key: Ok(concat!("boat", "_doctorsecret1234").into()),
-            boat: &make,
-            t3: Ok(Box::new(T3(linked, "0.1.13"))),
-            gh: &Gh,
-            gh_active: gh_active.map(str::to_string),
-            store: Ok(temp_store()),
-        };
-        let checks = checks(&inputs);
-        format!(
-            "{}{}exit={}",
-            render(&checks),
-            info(&inputs),
-            exit_code(&checks)
-        )
-    }
-
-    /// The owner list holds an owner with no login, to prove the gh check
-    /// reads only `github_user`.
-    fn run_with(boat_list: std::result::Result<usize, String>, linked: bool) -> String {
-        let cfg = Config {
-            allowed_owners: vec!["octo-user".into(), "other".into()],
-            github_user: "octo-user".into(),
-            gh_signin: true,
-            ..Config::default()
-        };
-        run_cfg(boat_list, linked, cfg, Some("other-user"))
-    }
-
-    #[test]
-    fn healthy_setup_passes_and_checks_only_github_user() {
-        let out = run_with(Ok(2), true);
-        assert!(
-            out.contains("PASS config: loaded from /cfg/kifune"),
-            "{out}"
-        );
-        assert!(
-            out.contains("PASS boat: reachable, 2 kifune sandboxes"),
-            "{out}"
-        );
-        assert!(out.contains("PASS t3 version: 0.1.13"), "{out}");
-        assert!(out.contains("PASS linked environments: on"), "{out}");
-        assert!(out.contains("PASS gh token octo-user: present"), "{out}");
-        assert!(!out.contains("gh token other"), "{out}");
-        assert!(out.contains("PASS state: readable, 0 tracked"), "{out}");
-        assert!(
-            out.contains("INFO gh active account: other-user (information only)"),
-            "{out}"
-        );
-        assert!(out.ends_with("exit=0"), "{out}");
-    }
-
-    #[test]
-    fn missing_github_user_token_fails_and_names_the_user() {
-        let cfg = Config {
-            github_user: "nobody".into(),
-            gh_signin: true,
-            ..Config::default()
-        };
-        let out = run_cfg(Ok(0), true, cfg, None);
-        assert!(out.contains("FAIL gh token nobody:"), "{out}");
-        assert!(
-            out.contains("INFO gh active account: unknown (information only)"),
-            "{out}"
-        );
-        assert!(out.ends_with("exit=1"), "{out}");
-    }
-
-    #[test]
-    fn failures_do_not_stop_later_checks_and_hide_secrets() {
-        let out = run_with(Err("down".into()), false);
-        assert!(out.contains("FAIL boat: http error: down"), "{out}");
-        assert!(out.contains("FAIL linked environments: off"), "{out}");
-        assert!(out.contains("PASS state:"), "{out}");
-        assert!(!out.contains("secret"), "{out}");
-        assert_eq!(
-            out.lines()
-                .filter(|l| l.starts_with("PASS") || l.starts_with("FAIL"))
-                .count(),
-            8
-        );
-    }
-
-    #[test]
-    fn missing_inputs_fail_dependent_checks() {
-        let make = |_: &Config, _: &str| -> Box<dyn BoatApi> { Box::new(ListOnly(Ok(0))) };
-        let inputs = Inputs {
-            config: Err(Error::Config("bad".into())),
-            config_dir: Ok(std::path::PathBuf::from("/cfg/kifune")),
-            api_key: Err(Error::Config("no key".into())),
-            boat: &make,
-            t3: Err(Error::Config("t3 CLI not found".into())),
-            gh: &Gh,
-            gh_active: None,
-            store: Ok(temp_store()),
-        };
-        let out = render(&checks(&inputs));
-        assert!(out.contains("FAIL boat: needs a valid config"), "{out}");
-        assert!(out.contains("FAIL t3 version: needs the t3 CLI"), "{out}");
-        assert!(
-            out.lines().next().unwrap().starts_with("FAIL config: "),
-            "{out}"
-        );
-        assert!(out.lines().next().unwrap().ends_with("bad"), "{out}");
-        assert!(
-            !out.contains("gh token"),
-            "no gh check without a config: {out}"
-        );
-        assert!(out.contains("PASS state:"), "{out}");
-    }
-
-    /// Returns the rendered `t3 version` line for a local t3 that reports `v`.
-    /// Other lines can fail here, so the test reads only this one.
-    fn version_line(v: &'static str) -> String {
-        let make = |_: &Config, _: &str| -> Box<dyn BoatApi> { Box::new(ListOnly(Ok(0))) };
-        let inputs = Inputs {
-            config: Ok(Config::default()),
-            config_dir: Ok(std::path::PathBuf::from("/cfg/kifune")),
-            api_key: Ok(concat!("boat", "_doctorsecret1234").into()),
-            boat: &make,
-            t3: Ok(Box::new(T3(true, v))),
-            gh: &Gh,
-            gh_active: None,
-            store: Ok(temp_store()),
-        };
-        render(&checks(&inputs))
-            .lines()
-            .find(|l| l.contains("t3 version"))
-            .unwrap()
-            .to_string()
-    }
-
-    #[test]
-    fn unsupported_t3_version_fails_and_names_the_range() {
-        let line = version_line("0.0.9");
-        assert_eq!(
-            line,
-            "FAIL t3 version: T3 Code 0.0.9 is not supported. kifune supports T3 Code >=0.1.13, <0.2.0. Update T3 Code or kifune."
-        );
-        assert!(version_line("0.2.0").starts_with("FAIL t3 version: T3 Code 0.2.0 "));
-        assert!(version_line("garbage").starts_with("FAIL t3 version: "));
-    }
-
-    #[test]
-    fn supported_nightly_passes_unredacted() {
-        let line = version_line("0.1.14-nightly.20261201.5530");
-        assert!(
-            line == "PASS t3 version: 0.1.14-nightly.20261201.5530",
-            "{line}"
-        );
-    }
-
-    fn signin_off(owners: &[&str], user: &str) -> Config {
-        Config {
-            allowed_owners: owners.iter().map(|o| o.to_string()).collect(),
-            github_user: user.into(),
-            gh_signin: false,
-            ..Config::default()
-        }
-    }
-
-    #[test]
-    fn signin_off_with_a_missing_token_is_info_only() {
-        let out = run_cfg(Ok(0), true, signin_off(&["octo-user"], "nobody"), None);
-        assert!(!out.contains("FAIL gh"), "{out}");
-        assert!(!out.contains("PASS gh"), "{out}");
-        assert!(
-            out.contains(
-                "INFO gh token nobody: missing. Public repos need no token. A private repo needs: gh auth login"
-            ),
-            "{out}"
-        );
-        assert!(out.ends_with("exit=0"), "{out}");
-    }
-
-    #[test]
-    fn signin_off_with_a_token_reports_it_as_info() {
-        let out = run_cfg(Ok(0), true, signin_off(&["octo-user"], "octo-user"), None);
-        assert!(
-            out.contains("INFO gh token octo-user: present, used only to clone private repos"),
-            "{out}"
-        );
-        assert!(!out.contains("secret"), "{out}");
-        assert!(out.ends_with("exit=0"), "{out}");
-    }
-
-    #[test]
-    fn signin_off_with_no_owners_runs_no_gh_check() {
-        let out = run_cfg(Ok(0), true, signin_off(&[], "nobody"), None);
-        assert!(!out.contains("gh token"), "{out}");
-        assert!(out.ends_with("exit=0"), "{out}");
-    }
-
-    #[test]
-    fn signin_off_with_no_github_user_is_info_only() {
-        let out = run_cfg(Ok(0), true, signin_off(&["octo-user"], ""), None);
-        assert!(
-            out.contains("INFO gh token: github_user is empty."),
-            "{out}"
-        );
-        assert!(out.ends_with("exit=0"), "{out}");
-    }
-
-    #[test]
-    fn signin_on_with_no_github_user_fails() {
-        let cfg = Config {
-            gh_signin: true,
-            ..signin_off(&["octo-user"], "")
-        };
-        let out = run_cfg(Ok(0), true, cfg, None);
-        assert!(
-            out.contains("FAIL gh token: gh_signin is true and github_user is empty"),
-            "{out}"
-        );
-        assert!(out.ends_with("exit=1"), "{out}");
-    }
-
-    #[test]
-    fn not_set_up_config_line_is_exact() {
-        let make = |_: &Config, _: &str| -> Box<dyn BoatApi> { Box::new(ListOnly(Ok(0))) };
-        let inputs = Inputs {
-            config: Err(Error::Guard(config::NOT_SET_UP.into())),
-            config_dir: Ok(std::path::PathBuf::from("/cfg/kifune")),
-            api_key: Err(Error::Config("no key".into())),
-            boat: &make,
-            t3: Ok(Box::new(T3(true, "0.1.13"))),
-            gh: &Gh,
-            gh_active: None,
-            store: Ok(temp_store()),
-        };
-        let out = render(&checks(&inputs));
-        assert_eq!(
-            out.lines().next(),
-            Some("FAIL config: kifune is not set up")
-        );
-        assert!(!out.contains("gh token"), "{out}");
-        assert!(!info(&inputs).contains("gh token"));
-    }
+/// 1 when any check fails, else 0.
+pub fn exit_code(checks: &[Check]) -> i32 {
+    i32::from(
+        checks
+            .iter()
+            .any(|c| matches!(c.outcome, Outcome::Fail { .. })),
+    )
 }
