@@ -53,9 +53,9 @@ Test data and docs (not behaviour, but must be neutral before the repo goes publ
 |:--|:---------|:----------|:---------|
 | 1 | Credential store: does the `keyring` crate build on the Windows GNU toolchain and on Linux without a C library such as libdbus, and is it reliable in a headless sandbox? | spec | [x] T4: keyring-core with the native Windows and macOS stores. Linux uses a mode-600 file, with no C library |
 | 2 | JSON Schema: hand-written file or generated with `schemars`? | spec | [x] T2: hand-written `config.schema.json`, with a test that checks it matches the struct |
-| 3 | Self-update on Windows while an MCP session holds the exe: does rename-then-replace work? | spec | [ ] T8 tests it live on Windows |
+| 3 | Self-update on Windows while an MCP session holds the exe: does rename-then-replace work? | spec | [x] T8: yes. Rename to `kifune.old.exe`, then replace. A test holds the old exe in a second process |
 | 4 | Which T3 versions does kifune support? Only 0.1.13 stable exists now, and 0.1.14 nightlies exist | spec | [x] T6: `>=0.1.13, <0.2.0`, nightlies included, with fixtures for 0.1.13 and 0.1.14-nightly.20261201.5530 |
-| 5 | Git history holds personal data. Rewrite `main` history, or publish a fresh squashed history? | spec | [ ] T11 audits. Any history rewrite or force push on `main` waits for the user's go |
+| 5 | Git history holds personal data. Rewrite `main` history, or publish a fresh squashed history? | spec | [x] T11: the user chose a fresh repo with the same name. The old repo was renamed and archived, and the history was rewritten with `git filter-repo` |
 
 ---
 
@@ -192,10 +192,10 @@ Feature: kifune self-serve release
 | T5  | `docs/threat-model.md`, `LICENSE` (MIT), README rewrite (install, quickstart, config, security, uninstall, disclaimer, version skew) | High | None | done |
 | T6  | Version skew: capture T3 fixtures from 0.1.13 and the newest 0.1.14 nightly on a boat sandbox, set the range, enforce it in `doctor` and `up`, parser tests per version | High | T1 | done |
 | T7  | `init` and `clients.rs` (MCP registration for Claude Code and Codex), interactive and `--non-interactive`, idempotency test | High | T2, T3, T4, T6 | done |
-| T8  | doctor `fix:` lines and `--json`. `self-update` (rename on Windows, SHA-256 check), `uninstall` | High | T7 | pending |
+| T8  | doctor `fix:` lines and `--json`. `self-update` (rename on Windows, SHA-256 check), `uninstall` | High | T7 | done |
 | T9  | dist setup and release workflow, CI adds macOS | High | T2 | done |
-| T10 | `scripts/cleanroom.sh`: fresh boat sandbox, install from an installer URL or a local binary, init non-interactive, doctor, up, down, timing. Pre-flight with a local Linux binary | High | T7, T8 | pending |
-| T11 | Open-source audit of files and reachable history. Propose the history plan to the user | High | T1, T5 | pending |
+| T10 | `scripts/cleanroom.sh`: fresh boat sandbox, install from an installer URL or a local binary, init non-interactive, doctor, up, down, timing. Pre-flight with a local Linux binary | High | T7, T8 | done |
+| T11 | Open-source audit of files and reachable history. Propose the history plan to the user | High | T1, T5 | done |
 | T12 | Release: tag, public flip (after T10 pre-flight and T11 pass), clean-room 3 of 3 against the public installer, reinstall on the maintainer Windows and Linux machines, uninstall check | High | T9, T10, T11 | pending |
 
 ---
