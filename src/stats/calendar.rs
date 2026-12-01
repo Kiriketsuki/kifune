@@ -58,6 +58,48 @@ pub fn parse_date(text: &str) -> Option<i64> {
     (date_text(day) == text.trim()).then_some(day)
 }
 
+/// How many weeks a weekly trend shows, the current week included.
+pub const TREND_WEEKS: i64 = 8;
+
+/// The longest `--since <n>d` window, in days.
+pub const MAX_SINCE_DAYS: i64 = 3650;
+
+/// Returns the day number of the Monday of the week that holds `day`.
+pub fn week_start(day: i64) -> i64 {
+    day - weekday(day) as i64
+}
+
+/// Returns the Mondays of a weekly trend, oldest first. The trend starts at
+/// the week of `first`, but at most `TREND_WEEKS` weeks before the week of
+/// `today`, and ends at the week of `today`. No data gives no weeks.
+pub fn trend_weeks(first: Option<i64>, today: i64) -> Vec<i64> {
+    let Some(first) = first else {
+        return Vec::new();
+    };
+    let end = week_start(today).max(week_start(first));
+    let start = week_start(first).max(end - 7 * (TREND_WEEKS - 1));
+    (0..)
+        .map(|i| start + 7 * i)
+        .take_while(|w| *w <= end)
+        .collect()
+}
+
+/// Parses a `--since` value: `all`, `<n>d` or `YYYY-MM-DD`. `all` gives
+/// `Some(None)`. `<n>d` keeps the last `n` local days, today included.
+/// A bad value gives `None`.
+pub fn parse_since(text: &str, today: i64) -> Option<Option<i64>> {
+    let t = text.trim();
+    if t.eq_ignore_ascii_case("all") {
+        return Some(None);
+    }
+    if let Some(n) = t.strip_suffix('d').and_then(|n| n.parse::<i64>().ok()) {
+        return (1..=MAX_SINCE_DAYS)
+            .contains(&n)
+            .then_some(Some(today - (n - 1)));
+    }
+    parse_date(t).map(Some)
+}
+
 /// The current and the longest run of back-to-back active days.
 #[derive(serde::Serialize, Clone, Debug, PartialEq, Eq, Default)]
 pub struct Streaks {
@@ -126,5 +168,23 @@ mod tests {
         );
         assert_eq!(streaks(&[1, 2], 5).current, 0);
         assert_eq!(streaks(&[], 5), Streaks::default());
+    }
+
+    #[test]
+    fn weeks_and_since_windows() {
+        // 2025-12-01 is a Monday, day 20_423.
+        assert_eq!(week_start(20_429), 20_423);
+        assert_eq!(week_start(20_423), 20_423);
+        assert_eq!(trend_weeks(None, 20_429), Vec::<i64>::new());
+        assert_eq!(trend_weeks(Some(20_420), 20_429), vec![20_416, 20_423]);
+        let long = trend_weeks(Some(0), 20_429);
+        assert_eq!(long.len(), TREND_WEEKS as usize);
+        assert_eq!(long.last(), Some(&20_423));
+        assert_eq!(parse_since("all", 100), Some(None));
+        assert_eq!(parse_since("7d", 100), Some(Some(94)));
+        assert_eq!(parse_since("30d", 100), Some(Some(71)));
+        assert_eq!(parse_since("0d", 100), None);
+        assert_eq!(parse_since("2025-12-01", 100), Some(Some(20_423)));
+        assert_eq!(parse_since("week", 100), None);
     }
 }

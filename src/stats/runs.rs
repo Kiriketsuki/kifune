@@ -4,7 +4,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::events::{Body, CostSource, Delegate, Down, DownReason, Event};
+use crate::events::{Body, CostSource, Delegate, Down, DownReason, Event, JobKind, Outcome, StepTime, Up};
 
 /// The repo name for a sandbox that no line names.
 pub const UNKNOWN_REPO: &str = "(unknown)";
@@ -13,6 +13,9 @@ pub const UNKNOWN_REPO: &str = "(unknown)";
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Run {
     pub sandbox_id: Option<String>,
+    /// The install that wrote the `up` line. The report maps it to a
+    /// machine name.
+    pub install_id: String,
     pub repo: String,
     /// Unix seconds when the run started.
     pub started_at: u64,
@@ -22,12 +25,20 @@ pub struct Run {
     pub failed_step: Option<String>,
     /// From the first to the last thread activity that the reaper saw.
     pub job_secs: Option<u64>,
+    /// The time of each `up` step. The failed step is the last one.
+    pub steps: Vec<StepTime>,
+    pub job_kind: Option<JobKind>,
+    pub load_1m_x100: Option<u32>,
+    pub governor_busy: Option<u32>,
+    pub governor_slots: Option<u32>,
 }
 
 /// One deleted sandbox.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Teardown {
     pub sandbox_id: String,
+    /// The install that wrote the `down` line.
+    pub install_id: String,
     pub repo: String,
     pub at: u64,
     pub tz_offset_min: i32,
@@ -37,6 +48,10 @@ pub struct Teardown {
     pub lifetime_secs: Option<u64>,
     pub idle_secs: Option<u64>,
     pub job_secs: Option<u64>,
+    /// How the work ended, when the caller of `down` said so.
+    pub outcome: Option<Outcome>,
+    /// The job kind of the `up` line that made the sandbox.
+    pub job_kind: Option<JobKind>,
 }
 
 /// The step name of a guard refusal. No sandbox existed, so a refusal is
@@ -71,10 +86,10 @@ pub fn join(events: &[Event]) -> Joined {
         Body::Down(d) => Some((d.sandbox_id.clone(), d.clone())),
         _ => None,
     });
-    let ups: BTreeMap<String, String> = events
+    let ups: BTreeMap<String, &Up> = events
         .iter()
         .filter_map(|e| match &e.body {
-            Body::Up(u) => Some((u.sandbox_id.clone()?, u.repo.clone())),
+            Body::Up(u) => Some((u.sandbox_id.clone()?, u)),
             _ => None,
         })
         .collect();
@@ -83,12 +98,18 @@ pub fn join(events: &[Event]) -> Joined {
         .filter_map(|e| match &e.body {
             Body::Up(u) => Some(Run {
                 sandbox_id: u.sandbox_id.clone(),
+                install_id: e.install_id.clone(),
                 repo: u.repo.clone(),
                 started_at: e.at.saturating_sub(u.total_ms / 1000),
                 tz_offset_min: e.tz_offset_min,
                 link_ms: u.failed_step.is_none().then_some(u.total_ms),
                 failed_step: u.failed_step.clone(),
                 job_secs: u.sandbox_id.as_ref().and_then(|id| jobs.get(id)).copied(),
+                steps: u.steps.clone(),
+                job_kind: u.job_kind,
+                load_1m_x100: u.load_1m_x100,
+                governor_busy: u.governor_busy,
+                governor_slots: u.governor_slots,
             }),
             _ => None,
         })
@@ -103,15 +124,19 @@ pub fn join(events: &[Event]) -> Joined {
 fn teardown(
     e: &Event,
     d: Down,
-    ups: &BTreeMap<String, String>,
+    ups: &BTreeMap<String, &Up>,
     jobs: &BTreeMap<String, u64>,
 ) -> Teardown {
+    let up = ups.get(&d.sandbox_id);
     let repo = d
         .repo
-        .or_else(|| ups.get(&d.sandbox_id).cloned())
+        .or_else(|| up.map(|u| u.repo.clone()))
         .unwrap_or_else(|| UNKNOWN_REPO.to_string());
     Teardown {
         job_secs: jobs.get(&d.sandbox_id).copied(),
+        install_id: e.install_id.clone(),
+        outcome: d.outcome,
+        job_kind: up.and_then(|u| u.job_kind),
         sandbox_id: d.sandbox_id,
         repo,
         at: e.at,

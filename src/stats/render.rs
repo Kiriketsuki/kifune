@@ -6,8 +6,9 @@ use std::collections::BTreeMap;
 
 use super::math::Bucket;
 use super::plan::PlanSection;
-use super::render_parts::{bar, clip, dur, dur_ms, offset, pct, shade, sparkline, usd};
+use super::render_parts::{bar, clip, dur, dur_ms, heading, offset, pct, shade, sparkline, usd};
 use super::render_plan;
+use super::render_sections;
 use super::{Record, Report};
 use crate::events::DownReason;
 
@@ -100,10 +101,11 @@ fn scope(r: &Report) -> String {
         (None, true, Some(d)) => format!("since {d}, the oldest event kept"),
         _ => "all time".to_string(),
     };
-    let repo = r
-        .repo
-        .as_deref()
-        .map_or(String::new(), |x| format!(", {x}"));
+    let repo = [r.repo.as_deref(), r.machine.as_deref()]
+        .into_iter()
+        .flatten()
+        .map(|x| format!(", {x}"))
+        .collect::<String>();
     format!("kifune stats: {since}{repo} ({})", offset(r.tz_offset_min))
 }
 
@@ -325,17 +327,8 @@ fn dense(r: &Report, cs: Charset) -> Vec<String> {
     out.push(relief_line(r));
     out.push(unit_line(r));
     out.extend(repo_rows(r, cs).into_iter().take(3));
+    out.extend(render_sections::dense_lines(r, cs));
     out
-}
-
-fn heading(title: &str, cs: Charset) -> String {
-    let rule = match cs {
-        Charset::Unicode => "─",
-        Charset::Ascii => "-",
-    };
-    let lead = rule.repeat(2);
-    let tail = rule.repeat(WIDTH - title.chars().count() - 4);
-    format!("{lead} {title} {tail}")
 }
 
 fn histogram_rows(r: &Report, cs: Charset) -> Vec<String> {
@@ -401,5 +394,6 @@ fn sectioned(r: &Report, cs: Charset) -> Vec<String> {
     out.push(heading("Teardown", cs));
     out.extend(reason_rows(r, cs));
     out.push(format!("  {}", idle_line(r)));
+    out.extend(render_sections::lines(r, cs));
     out
 }

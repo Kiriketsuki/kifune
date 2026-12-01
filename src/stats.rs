@@ -12,16 +12,24 @@ use serde::Serialize;
 use crate::events::{Body, CostSource, DownReason, Event};
 
 pub mod calendar;
+pub mod health;
 pub mod math;
+pub mod money;
+pub mod peers;
 pub mod plan;
+mod records;
 pub mod render;
 mod render_parts;
 pub mod render_plan;
+mod render_sections;
 pub mod runs;
+pub mod scope;
+pub mod worth;
 
 use calendar::Streaks;
 use math::{Bucket, Dist};
 use runs::{Run, Teardown};
+use scope::Context;
 
 /// The version of the `--json` schema. A change that removes or renames a
 /// field raises it.
@@ -31,11 +39,13 @@ pub const SCHEMA_VERSION: u32 = 1;
 const TOP_REPOS: usize = 5;
 
 /// Which lines count. `since` is a local day number from
-/// `calendar::parse_date`. `repo` matches `owner/name` without case.
+/// `calendar::parse_date`. `repo` matches `owner/name` and `machine` a
+/// machine name, both without case.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Filter {
     pub since: Option<i64>,
     pub repo: Option<String>,
+    pub machine: Option<String>,
 }
 
 /// The clock that `compute` reads instead of the system time.
@@ -127,6 +137,7 @@ pub struct Report {
     pub tz_offset_min: i32,
     pub since: Option<String>,
     pub repo: Option<String>,
+    pub machine: Option<String>,
     /// True when the log has rolled over. The report then covers only the
     /// events from `log_since` on, not all time.
     pub log_rotated: bool,
@@ -145,6 +156,15 @@ pub struct Report {
     pub laptop_relief_secs_estimate: u64,
     pub unit: Unit,
     pub cost_by_repo: BTreeMap<String, u64>,
+    pub worth_it: worth::WorthIt,
+    pub money: money::Money,
+    pub health: health::Health,
+    /// True when the report shows each explicit-owner repo as
+    /// `private work`. `--json` always folds.
+    pub private_folded: bool,
+    /// The peers and how fresh their events are. `compute` leaves it
+    /// empty, and the command fills it.
+    pub peers: Vec<peers::PeerStatus>,
     /// The live boat plan. `compute` leaves it `None`, and the command
     /// fills it. `--json` omits the field when it is `None`.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -158,19 +178,35 @@ impl Report {
     }
 }
 
-/// Computes every stat from `events`.
+/// Computes every stat from `events`, with no machine names and no
+/// private repos.
 pub fn compute(events: &[Event], filter: &Filter, clock: Clock) -> Report {
+    compute_with(events, filter, clock, &Context::default())
+}
+
+/// Computes every stat from `events`. `ctx` names the machines and folds
+/// the private repos after the filter, so `--repo` still finds one.
+pub fn compute_with(events: &[Event], filter: &Filter, clock: Clock, ctx: &Context) -> Report {
     let joined = runs::join(events);
     let (refused, runs): (Vec<Run>, Vec<Run>) = joined
         .runs
         .into_iter()
-        .filter(|r| keep(filter, &r.repo, r.started_at, r.tz_offset_min))
+        .filter(|r| keep(filter, ctx, &r.repo, r.started_at, r.tz_offset_min, &r.install_id))
+        .map(|r| Run {
+            repo: ctx.repo_name(&r.repo),
+            ..r
+        })
         .partition(Run::is_refused);
     let tds: Vec<Teardown> = joined
         .teardowns
         .into_iter()
-        .filter(|t| keep(filter, &t.repo, t.at, t.tz_offset_min))
+        .filter(|t| keep(filter, ctx, &t.repo, t.at, t.tz_offset_min, &t.install_id))
+        .map(|t| Teardown {
+            repo: ctx.repo_name(&t.repo),
+            ..t
+        })
         .collect();
+    let today = calendar::local_day(clock.now, clock.tz_offset_min);
     let links: Vec<u64> = runs.iter().filter_map(|r| r.link_ms).collect();
     let jobs: Vec<u64> = tds.iter().filter_map(|t| t.job_secs).collect();
     let cost_by_repo = cost_by_repo(&tds);
@@ -184,27 +220,33 @@ pub fn compute(events: &[Event], filter: &Filter, clock: Clock) -> Report {
             .iter()
             .min_by_key(|e| e.at)
             .map(|e| calendar::date_text(calendar::local_day(e.at, e.tz_offset_min))),
-        repo: filter.repo.clone(),
+        repo: filter.repo.as_deref().map(|r| ctx.repo_name(r)),
+        machine: filter.machine.clone(),
         totals: totals(
             &runs,
             refused.len() as u64,
-            explicit_runs(events, filter),
+            explicit_runs(events, filter, ctx),
             &tds,
         ),
         link_ms: math::dist(&links),
         link_histogram: math::histogram(&links, &math::LINK_EDGES),
         job_secs: math::dist(&jobs),
-        records: records(&runs, &tds),
+        records: records::records(&runs, &tds),
         habits: habits(&runs, &tds, clock),
         teardown: teardown_stats(&tds),
         laptop_relief_secs_estimate: jobs.iter().sum(),
         unit: unit(&tds),
         cost_by_repo,
+        worth_it: worth::compute(&runs, &tds, ctx),
+        money: money::compute(&tds, ctx, today),
+        health: health::compute(&runs, &tds, today),
+        private_folded: ctx.fold_private,
+        peers: Vec::new(),
         plan: None,
     }
 }
 
-fn keep(filter: &Filter, repo: &str, at: u64, tz: i32) -> bool {
+fn keep(filter: &Filter, ctx: &Context, repo: &str, at: u64, tz: i32, install: &str) -> bool {
     let day_ok = filter
         .since
         .is_none_or(|d| calendar::local_day(at, tz) >= d);
@@ -212,15 +254,19 @@ fn keep(filter: &Filter, repo: &str, at: u64, tz: i32) -> bool {
         .repo
         .as_ref()
         .is_none_or(|r| r.eq_ignore_ascii_case(repo));
-    day_ok && repo_ok
+    let machine_ok = filter
+        .machine
+        .as_ref()
+        .is_none_or(|m| m.eq_ignore_ascii_case(ctx.machine(install)));
+    day_ok && repo_ok && machine_ok
 }
 
 /// Counts the `explicit` lines that the filter keeps.
-fn explicit_runs(events: &[Event], filter: &Filter) -> u64 {
+fn explicit_runs(events: &[Event], filter: &Filter, ctx: &Context) -> u64 {
     events
         .iter()
         .filter(|e| match &e.body {
-            Body::Explicit(x) => keep(filter, &x.repo, e.at, e.tz_offset_min),
+            Body::Explicit(x) => keep(filter, ctx, &x.repo, e.at, e.tz_offset_min, &e.install_id),
             _ => false,
         })
         .count() as u64
@@ -260,43 +306,6 @@ fn cost_by_repo(tds: &[Teardown]) -> BTreeMap<String, u64> {
             *m.entry(repo).or_insert(0) += c;
             m
         })
-}
-
-/// Picks the best item by `key`. On a tie the earliest item wins, so the
-/// record never changes when a later run only matches it.
-fn best<T>(items: impl Iterator<Item = (u64, u64, T)>, lowest: bool) -> Option<(u64, u64, T)> {
-    items.fold(None, |acc, (value, at, t)| match acc {
-        Some((v, _, _)) if (lowest && value > v) || (!lowest && value < v) => acc,
-        Some((v, a, _)) if value == v && a <= at => acc,
-        _ => Some((value, at, t)),
-    })
-}
-
-fn record(found: Option<(u64, u64, (&str, i32))>) -> Option<Record> {
-    found.map(|(value, at, (repo, tz))| Record {
-        value,
-        date: calendar::date_text(calendar::local_day(at, tz)),
-        repo: repo.to_string(),
-    })
-}
-
-fn records(runs: &[Run], tds: &[Teardown]) -> Records {
-    let link = runs
-        .iter()
-        .filter_map(|r| Some((r.link_ms?, r.started_at, (r.repo.as_str(), r.tz_offset_min))));
-    let job = tds
-        .iter()
-        .filter_map(|t| Some((t.job_secs?, t.at, (t.repo.as_str(), t.tz_offset_min))));
-    let cost = || {
-        tds.iter()
-            .filter_map(|t| Some((t.cost_micros?, t.at, (t.repo.as_str(), t.tz_offset_min))))
-    };
-    Records {
-        fastest_link_ms: record(best(link, true)),
-        longest_job_secs: record(best(job, false)),
-        cheapest_run_micros: record(best(cost(), true)),
-        priciest_run_micros: record(best(cost(), false)),
-    }
 }
 
 fn habits(runs: &[Run], tds: &[Teardown], clock: Clock) -> Habits {

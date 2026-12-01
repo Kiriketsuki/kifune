@@ -28,10 +28,13 @@ Commands:
                            --outcome records how the work ended
   list [--json]            Show the managed sandboxes
   reap                     Delete idle, expired and orphan sandboxes
-  stats [--json] [--since <YYYY-MM-DD>] [--repo <owner/name>]
-        [--style dense|sectioned] [--ascii] [--offline]
-                           Show stats from this machine's kifune history,
-                           and the boat plan unless --offline
+  stats [--json] [--since 7d|30d|all|<YYYY-MM-DD>] [--repo <owner/name>]
+        [--machine <host>] [--style dense|sectioned] [--ascii] [--offline]
+        [--show-private] [--export]
+                           Show stats from the kifune history of this
+                           machine and its peers, and the boat plan unless
+                           --offline. --export prints this machine's
+                           events as JSON lines for a peer
   init [flags]             Set up boat, GitHub, T3 and the MCP entries
                            (see kifune init --help)
   doctor [--json]          Check the local setup
@@ -465,6 +468,9 @@ fn parse_stats(parser: &mut lexopt::Parser) -> Result<Command> {
             "offline" => o.offline = true,
             "since" => o.since = Some(parser.value()?.string()?),
             "repo" => o.repo = Some(parser.value()?.string()?),
+            "machine" => o.machine = Some(parser.value()?.string()?),
+            "show-private" => o.show_private = true,
+            "export" => o.export = true,
             "style" => o.style = commands::stats::parse_style(&parser.value()?.string()?)?,
             _ => return Err(arg.unexpected().into()),
         }
