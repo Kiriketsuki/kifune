@@ -102,13 +102,13 @@ mod tests {
     }
 
     fn fake() -> FakeGitHub {
-        let tokens = HashMap::from([("Kiriketsuki".to_string(), "tok-123".to_string())]);
+        let tokens = HashMap::from([("octo-user".to_string(), "tok-123".to_string())]);
         FakeGitHub { tokens }
     }
 
     #[test]
     fn accepts_valid_owners() {
-        for owner in ["Kiriketsuki", "a.b", "a_b", "a-b", "x9"] {
+        for owner in ["octo-user", "a.b", "a_b", "a-b", "x9"] {
             assert!(validate_owner(owner).is_ok(), "{owner}");
         }
     }
@@ -126,7 +126,7 @@ mod tests {
     #[test]
     fn fake_returns_token_and_hides_it_in_debug() {
         let gh = fake();
-        assert_eq!(gh.token("Kiriketsuki").unwrap(), "tok-123");
+        assert_eq!(gh.token("octo-user").unwrap(), "tok-123");
         assert!(!format!("{gh:?}").contains("tok-123"));
     }
 
@@ -141,11 +141,13 @@ mod tests {
         assert!(matches!(GhCli.token("a;rm"), Err(Error::Usage(_))));
     }
 
-    /// Runs the real gh. It asserts on length only, so the token never prints.
+    /// Runs the real gh for the account in `KIFUNE_LIVE_GH_USER`. It asserts
+    /// on length only, so the token never prints.
     #[test]
     #[ignore]
     fn live_gh_token() {
-        let token = GhCli.token("Kiriketsuki").expect("gh token");
+        let user = std::env::var("KIFUNE_LIVE_GH_USER").expect("set KIFUNE_LIVE_GH_USER");
+        let token = GhCli.token(&user).expect("gh token");
         assert!(token.len() > 10);
     }
 }

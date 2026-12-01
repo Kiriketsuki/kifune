@@ -125,7 +125,7 @@ mod tests {
 
     #[test]
     fn slug_joins_owner_and_name() {
-        let r = parse("Kiriketsuki/kifune").unwrap();
-        assert_eq!(r.slug(), "Kiriketsuki/kifune");
+        let r = parse("octo-user/sample-repo").unwrap();
+        assert_eq!(r.slug(), "octo-user/sample-repo");
     }
 }

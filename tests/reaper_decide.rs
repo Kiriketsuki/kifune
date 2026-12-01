@@ -291,8 +291,8 @@ fn captured_empty_thread_list_reads_idle() {
 #[test]
 fn project_path_and_command_quote_the_path() {
     assert_eq!(
-        project_path("Kiriketsuki/kifune").as_deref(),
-        Some("/home/user/work/kifune")
+        project_path("octo-user/sample-repo").as_deref(),
+        Some("/home/user/work/sample-repo")
     );
     assert_eq!(project_path("nope"), None);
     assert_eq!(project_path("a/"), None);
@@ -306,12 +306,15 @@ fn project_path_and_command_quote_the_path() {
 fn probe_treats_exec_failures_as_errors() {
     let log = Log::default();
     let id = "bx_aaaa0001";
-    let path = "/home/user/work/kifune";
+    let path = "/home/user/work/sample-repo";
     let busy = FakeBoat::new(&log).with_exec(id, r#"[{"status":"running"}]"#);
     assert!(probe_threads(&busy, id, path).unwrap().busy);
     let req = busy.exec_requests.lock().unwrap()[0].clone();
     assert_eq!(req.timeout_seconds, 30);
-    assert!(req.command.ends_with("--project '/home/user/work/kifune'"));
+    assert!(
+        req.command
+            .ends_with("--project '/home/user/work/sample-repo'")
+    );
 
     let failed = ExecResult {
         exit_code: Some(1),

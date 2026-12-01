@@ -77,7 +77,7 @@ I opened 12 links, and all of them are cited above. I cut one claim, that aws-lc
 ### Rewritten prompt
 
 ```
-Implement kifune v1 from docs/specs/todo/kifune-spec.md in the Kiriketsuki/kifune repo, with this brief as context.
+Implement kifune v1 from docs/specs/todo/kifune-spec.md in the octo-user/kifune repo, with this brief as context.
 
 Build teardown first. Write the reaper decision function, `down`, and the up rollback, with tests, before the happy path of `up`.
 

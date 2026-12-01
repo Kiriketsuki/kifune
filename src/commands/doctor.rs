@@ -203,13 +203,13 @@ mod tests {
         }
     }
 
-    /// Hands out a token only for `Kiriketsuki`.
+    /// Hands out a token only for `octo-user`.
     struct Gh;
 
     impl GitHubToken for Gh {
         fn token(&self, owner: &str) -> Result<String> {
             match owner {
-                "Kiriketsuki" => Ok(concat!("gh", "o_secretvalue").into()),
+                "octo-user" => Ok(concat!("gh", "o_secretvalue").into()),
                 _ => Err(Error::Config(format!("gh has no token for {owner}"))),
             }
         }
@@ -252,10 +252,11 @@ mod tests {
     /// reads only `github_user`.
     fn run_with(boat_list: std::result::Result<usize, String>, linked: bool) -> String {
         let cfg = Config {
-            allowed_owners: vec!["Kiriketsuki".into(), "other".into()],
+            allowed_owners: vec!["octo-user".into(), "other".into()],
+            github_user: "octo-user".into(),
             ..Config::default()
         };
-        run_cfg(boat_list, linked, cfg, Some("octo-work"))
+        run_cfg(boat_list, linked, cfg, Some("other-user"))
     }
 
     #[test]
@@ -268,11 +269,11 @@ mod tests {
         );
         assert!(out.contains("PASS t3 version: 0.1.13"), "{out}");
         assert!(out.contains("PASS linked environments: on"), "{out}");
-        assert!(out.contains("PASS gh token Kiriketsuki: present"), "{out}");
+        assert!(out.contains("PASS gh token octo-user: present"), "{out}");
         assert!(!out.contains("gh token other"), "{out}");
         assert!(out.contains("PASS state: readable, 0 tracked"), "{out}");
         assert!(
-            out.contains("INFO gh active account: octo-work (information only)"),
+            out.contains("INFO gh active account: other-user (information only)"),
             "{out}"
         );
         assert!(out.ends_with("exit=0"), "{out}");

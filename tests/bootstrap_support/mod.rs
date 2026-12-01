@@ -23,7 +23,7 @@ pub const PROJECT_ID: &str = "79a4c413-0177-4715-8418-3b249c70ccc0";
 pub const GH_TOKEN: &str = "ghs_FAKETOKEN_abcdef123456";
 pub const CREDENTIAL: &str = "PAIRCRED-XYZ-987";
 /// The marker line that the fake `gh api user` prints on the sandbox.
-pub const GH_USER_LINE: &str = "kifune-gh-user Kiriketsuki 12345";
+pub const GH_USER_LINE: &str = "kifune-gh-user octo-user 12345";
 
 pub type Events = Arc<Mutex<Vec<String>>>;
 
@@ -90,7 +90,7 @@ impl FakeBoat {
             (
                 "project add".to_string(),
                 ok(&format!(
-                    "Added project {PROJECT_ID} (kifune) at /home/user/work/kifune.\n"
+                    "Added project {PROJECT_ID} (sample-repo) at /home/user/work/sample-repo.\n"
                 )),
             ),
         ];

@@ -13,6 +13,16 @@ use kifune::github::GitHubToken;
 use kifune::mcp::{Ctx, Options, serve_with};
 use serde_json::{Value, json};
 
+/// The sample owner and GitHub user for every test. The tests set both
+/// fields, so they do not depend on the production defaults.
+fn test_config() -> Config {
+    Config {
+        allowed_owners: vec!["octo-user".into()],
+        github_user: "octo-user".into(),
+        ..Config::default()
+    }
+}
+
 const MODERN: &str = "2026-07-28";
 
 /// Counts token reads, so a test can prove the guard ran first.
@@ -29,7 +39,7 @@ fn ctx(boat: FakeBoat, log: &Log, dir: &TempDir) -> Ctx {
     Ctx {
         boat: Box::new(boat),
         t3: Box::new(FakeT3 { log: log.clone() }),
-        cfg: Config::default(),
+        cfg: test_config(),
         store: dir.store(),
     }
 }
@@ -113,7 +123,7 @@ fn legacy_handshake_then_tool_list() {
     );
     assert!(
         text.contains(
-            "On the sandbox, gh and git are signed in as Kiriketsuki. \
+            "On the sandbox, gh and git are signed in as octo-user. \
              Agents there can commit, push, and open PRs."
         ),
         "{text}"
@@ -167,16 +177,16 @@ fn initialize_answers_a_supported_legacy_version() {
 #[test]
 fn refused_repo_is_a_tool_error_with_zero_boat_calls() {
     let log = Log::default();
-    let c = call(7, "boat_up", json!({"repo": "other-org/x"}));
+    let c = call(7, "boat_up", json!({"repo": "other-user/x"}));
     let out = session(FakeBoat::new(&log), &log, &[c]);
     assert_eq!(out[0]["id"], 7);
     assert_eq!(out[0]["result"]["isError"], true);
     let text = text_of(&out[0]);
     assert!(
-        text.contains("refused") && text.contains("other-org"),
+        text.contains("refused") && text.contains("other-user"),
         "{text}"
     );
-    assert!(text.contains("Kiriketsuki"), "{text}");
+    assert!(text.contains("octo-user"), "{text}");
     assert!(calls(&log).is_empty(), "{:?}", calls(&log));
 }
 

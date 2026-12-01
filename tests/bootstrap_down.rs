@@ -12,7 +12,7 @@ fn track(tmp: &TempStore, id: &str, env_id: Option<&str>) {
     let entry = Entry {
         sandbox_id: id.into(),
         environment_id: env_id.map(str::to_string),
-        repo: "Kiriketsuki/kifune".into(),
+        repo: "octo-user/sample-repo".into(),
         url: None,
         created_at: 1,
         last_busy_at: None,

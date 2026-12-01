@@ -187,7 +187,7 @@ mod tests {
         Entry {
             sandbox_id: id.into(),
             environment_id: Some("env-1234567890".into()),
-            repo: "Kiriketsuki/kifune".into(),
+            repo: "octo-user/sample-repo".into(),
             url: None,
             created_at: 1000,
             last_busy_at: Some(1500),
@@ -200,7 +200,7 @@ mod tests {
             id: id.into(),
             state: "idle".into(),
             created_at: Some(created.into()),
-            labels: BTreeMap::from([("kifune.repo".into(), "Kiriketsuki.kifune".into())]),
+            labels: BTreeMap::from([("kifune.repo".into(), "octo-user.sample-repo".into())]),
             cost: Some(serde_json::json!({"dollars": 0.126})),
             ..Sandbox::default()
         }
@@ -218,7 +218,7 @@ mod tests {
         assert_eq!(rows[1].boat_state, "gone");
         assert!(rows[1].cost.is_none());
         assert!(!rows[2].tracked);
-        assert_eq!(rows[2].repo, "Kiriketsuki/kifune");
+        assert_eq!(rows[2].repo, "octo-user/sample-repo");
         assert_eq!(rows[2].age_secs, Some(1000));
     }
 

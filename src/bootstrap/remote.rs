@@ -170,9 +170,9 @@ mod tests {
 
     #[test]
     fn clone_cmd_exact_without_ref() {
-        let got = clone_cmd(&repo("Kiriketsuki", "kifune"), None);
+        let got = clone_cmd(&repo("octo-user", "sample-repo"), None);
         let want = "mkdir -p ~/work && git clone --depth 50 -- \
-            'https://github.com/Kiriketsuki/kifune.git' ~/work/'kifune'";
+            'https://github.com/octo-user/sample-repo.git' ~/work/'sample-repo'";
         assert_eq!(got, want);
     }
 
@@ -203,28 +203,28 @@ mod tests {
     #[test]
     fn git_identity_cmd_uses_the_noreply_address() {
         assert_eq!(
-            git_identity_cmd("Kiriketsuki", "Kiriketsuki", 42),
-            "git config --global user.name 'Kiriketsuki' && \
-             git config --global user.email '42+Kiriketsuki@users.noreply.github.com'"
+            git_identity_cmd("octo-user", "octo-user", 42),
+            "git config --global user.name 'octo-user' && \
+             git config --global user.email '42+octo-user@users.noreply.github.com'"
         );
     }
 
     #[test]
     fn parses_gh_user_marker_among_other_lines() {
-        let out = "warning: x\nkifune-gh-user Kiriketsuki 12345\nPATH=/x\n";
-        assert_eq!(parse_gh_user(out), Some(("Kiriketsuki".into(), 12345)));
+        let out = "warning: x\nkifune-gh-user octo-user 12345\nPATH=/x\n";
+        assert_eq!(parse_gh_user(out), Some(("octo-user".into(), 12345)));
     }
 
     #[test]
     fn refuses_odd_gh_user_lines() {
         for out in [
             "",
-            "Kiriketsuki 12345",
-            "kifune-gh-user Kiriketsuki",
-            "kifune-gh-user Kiriketsuki abc",
+            "octo-user 12345",
+            "kifune-gh-user octo-user",
+            "kifune-gh-user octo-user abc",
             "kifune-gh-user $(id) 1",
             "kifune-gh-user -x 1",
-            "kifune-gh-userX Kiriketsuki 1",
+            "kifune-gh-userX octo-user 1",
         ] {
             assert_eq!(parse_gh_user(out), None, "{out:?}");
         }
@@ -261,8 +261,8 @@ mod tests {
     #[test]
     fn project_cmd_quotes_the_name() {
         assert_eq!(
-            project_cmd("kifune"),
-            "~/.local/bin/t3 project add ~/work/'kifune' --title 'kifune'"
+            project_cmd("sample-repo"),
+            "~/.local/bin/t3 project add ~/work/'sample-repo' --title 'sample-repo'"
         );
     }
 
@@ -276,10 +276,10 @@ mod tests {
 
     #[test]
     fn parses_project_line_from_the_probe_fixture() {
-        let out = "Added project 79a4c413-0177-4715-8418-3b249c70ccc0 (kifune) at /home/user/work/kifune.\n\nPATH=/x\n";
+        let out = "Added project 79a4c413-0177-4715-8418-3b249c70ccc0 (sample-repo) at /home/user/work/sample-repo.\n\nPATH=/x\n";
         let (id, path) = parse_project(out).unwrap();
         assert_eq!(id, "79a4c413-0177-4715-8418-3b249c70ccc0");
-        assert_eq!(path, "/home/user/work/kifune");
+        assert_eq!(path, "/home/user/work/sample-repo");
     }
 
     #[test]

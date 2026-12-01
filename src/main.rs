@@ -236,24 +236,33 @@ mod tests {
     #[test]
     fn up_with_repo() {
         let want = Command::Up {
-            repo: "Kiriketsuki/kifune".into(),
+            repo: "octo-user/sample-repo".into(),
             git_ref: None,
         };
         assert_eq!(
-            parse(&["up", "--repo", "Kiriketsuki/kifune"]).unwrap(),
+            parse(&["up", "--repo", "octo-user/sample-repo"]).unwrap(),
             want
         );
-        assert_eq!(parse(&["up", "--repo=Kiriketsuki/kifune"]).unwrap(), want);
+        assert_eq!(
+            parse(&["up", "--repo=octo-user/sample-repo"]).unwrap(),
+            want
+        );
     }
 
     #[test]
     fn up_with_ref_in_any_order() {
         let want = Command::Up {
-            repo: "Kiriketsuki/kifune".into(),
+            repo: "octo-user/sample-repo".into(),
             git_ref: Some("feature/1-x".into()),
         };
-        let a = ["up", "--repo", "Kiriketsuki/kifune", "--ref", "feature/1-x"];
-        let b = ["up", "--ref=feature/1-x", "--repo", "Kiriketsuki/kifune"];
+        let a = [
+            "up",
+            "--repo",
+            "octo-user/sample-repo",
+            "--ref",
+            "feature/1-x",
+        ];
+        let b = ["up", "--ref=feature/1-x", "--repo", "octo-user/sample-repo"];
         assert_eq!(parse(&a).unwrap(), want);
         assert_eq!(parse(&b).unwrap(), want);
     }
@@ -269,7 +278,7 @@ mod tests {
     fn up_without_repo_is_usage() {
         assert!(usage_err(&["up"]));
         assert!(usage_err(&["up", "--repo"]));
-        assert!(usage_err(&["up", "Kiriketsuki/kifune"]));
+        assert!(usage_err(&["up", "octo-user/sample-repo"]));
     }
 
     #[test]

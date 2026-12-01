@@ -196,7 +196,7 @@ pub fn entry(id: &str, created_at: u64, last_busy_at: Option<u64>, ever_busy: bo
     Entry {
         sandbox_id: id.into(),
         environment_id: Some(format!("env-{id}")),
-        repo: "Kiriketsuki/kifune".into(),
+        repo: "octo-user/sample-repo".into(),
         url: None,
         created_at,
         last_busy_at,

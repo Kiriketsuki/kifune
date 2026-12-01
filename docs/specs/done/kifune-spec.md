@@ -7,7 +7,7 @@
 **Problem**: Local test suites and builds use most of the laptop RAM. One `go test -race ./...` left 2 GB free of 31. The current fix is a local governor that queues heavy jobs, which makes agents wait. T3 Code has no built-in boat.dev support.
 
 **Out of Scope**:
-- Any repo outside the allowed owners (default `Kiriketsuki`). No other-org repos.
+- Any repo outside the allowed owners (default `octo-user`). No employer repos.
 - Persistent dev boxes that sleep and wake. A later version can add them.
 - GitHub Actions `runs-on: boat` CI.
 - The T3 SSH remote-environment flow.
@@ -17,7 +17,7 @@
 
 ## Success Condition
 
-> This feature is complete when an orchestrator thread in T3 Code, on Windows, calls the kifune MCP tool `boat_up` for a `Kiriketsuki` repo, delegates a test run to the returned environment with `delegate_task`, gets the result back, and the sandbox and its T3 link are gone within `idle_minutes + 2` minutes with no manual step.
+> This feature is complete when an orchestrator thread in T3 Code, on Windows, calls the kifune MCP tool `boat_up` for an `octo-user` repo, delegates a test run to the returned environment with `delegate_task`, gets the result back, and the sandbox and its T3 link are gone within `idle_minutes + 2` minutes with no manual step.
 
 ---
 
@@ -61,7 +61,7 @@ Probe facts and redacted boat responses: `tests/fixtures/boat/*.json`.
 
 ## Technical Plan
 
-**Affected Components**: new repo `Kiriketsuki/kifune`, one Rust binary crate.
+**Affected Components**: new repo `octo-user/kifune`, one Rust binary crate.
 
 | Module | Job |
 |---|---|
@@ -77,7 +77,7 @@ Probe facts and redacted boat responses: `tests/fixtures/boat/*.json`.
 | `src/mcp.rs` | Stdio JSON-RPC 2.0 MCP server, no async runtime |
 
 **Data Model Changes**:
-- `~/.kifune/config.json`: `{ allowed_owners: ["Kiriketsuki"], idle_minutes: 10, ttl_minutes: 60, sandbox_type: "default", environment: "kifune", t3_access: "full-access", base_snapshot: null, api_base: "https://boat.dev/api/v1" }`. Every field is optional. Missing fields take these defaults. `environment` must be `kifune`, because the scoped API key works only for that boat environment. `public_host` is removed, because the probe showed that only a public host works.
+- `~/.kifune/config.json`: `{ allowed_owners: ["octo-user"], idle_minutes: 10, ttl_minutes: 60, sandbox_type: "default", environment: "kifune", t3_access: "full-access", base_snapshot: null, api_base: "https://boat.dev/api/v1" }`. Every field is optional. Missing fields take these defaults. `environment` must be `kifune`, because the scoped API key works only for that boat environment. `public_host` is removed, because the probe showed that only a public host works.
 - `~/.kifune/state.json`: `{ version: 1, sandboxes: [{ sandbox_id, environment_id, repo, url, created_at, last_busy_at, ever_busy }] }`.
 - boat labels on each sandbox: `kifune=1`, `kifune.repo=<owner>.<name>`.
 - The boat API key comes from `BOAT_API_KEY`, else the file `~/.kifune/api-key`. It never goes in the repo, the vault, or logs.
@@ -125,7 +125,7 @@ State safety: the CLI and the MCP reaper thread both write `state.json`. A lock 
 | T3 versions differ between ends | Medium | Install pins `T3CODE_VERSION` to the local version. Doctor reports a mismatch |
 | Windows `.cmd` launch quirks | Low | Rust `Command` runs `.cmd` through cmd.exe. A test covers CLI discovery |
 | The API key leaks into logs or MCP output | Low | One redaction helper for every error string. A test checks that `boat_` keys never print |
-| An agent offloads an other-org repo | Low | The guard refuses before any call. The boat env repo allowlist is a second layer |
+| An agent offloads an employer repo | Low | The guard refuses before any call. The boat env repo allowlist is a second layer |
 
 ---
 
@@ -140,12 +140,12 @@ Feature: kifune v1
   Background:
     Given a valid boat API key
     And the local t3 CLI with linked environments on
-    And allowed_owners is ["Kiriketsuki"]
+    And allowed_owners is ["octo-user"]
 
   Rule: Only allowed owners reach boat
 
     Scenario: Allowed repo starts a sandbox
-      When I run "kifune up --repo Kiriketsuki/kifune"
+      When I run "kifune up --repo octo-user/sample-repo"
       Then the exit code is 0
       And stdout is one JSON object with sandboxId, environmentId, projectPath and url
       And "t3 environment list --json" contains environmentId
@@ -158,25 +158,25 @@ Feature: kifune v1
 
       Examples:
         | repo                                             |
-        | other-org/private-repo                 |
+        | other-user/other-repo                            |
         | https://github.com/someone-else/x.git            |
-        | git@github.com:other-org/thing.git    |
+        | git@github.com:other-user/thing.git              |
 
     Scenario Outline: Owner match ignores case and URL form
       When the guard checks "<repo>"
       Then it allows it
 
       Examples:
-        | repo                                     |
-        | kiriketsuki/kifune                       |
-        | https://github.com/Kiriketsuki/kifune.git |
-        | git@github.com:Kiriketsuki/kifune.git    |
+        | repo                                          |
+        | Octo-User/sample-repo                         |
+        | https://github.com/OCTO-USER/sample-repo.git  |
+        | git@github.com:octo-user/sample-repo.git      |
 
   Rule: A failed up leaves nothing behind
 
     Scenario: Bootstrap step fails
       Given the T3 install command exits 1 with stderr "boom"
-      When I run "kifune up --repo Kiriketsuki/kifune"
+      When I run "kifune up --repo octo-user/sample-repo"
       Then the exit code is 1
       And stderr names the step "install-t3" and contains "boom"
       And the sandbox received a DELETE with the confirm header
@@ -209,7 +209,7 @@ Feature: kifune v1
       Then the reply lists boat_up, boat_list, boat_down and boat_exec with JSON input schemas
 
     Scenario: Tool error is a result, not a protocol error
-      When an MCP client calls boat_up with repo "other-org/x"
+      When an MCP client calls boat_up with repo "other-user/x"
       Then the reply is a result with isError true and the guard message
 
   Rule: Secrets stay secret
@@ -264,7 +264,7 @@ Feature: kifune v1
 
 ## Addendum 2026-12-01: GitHub account pinning
 
-**Decision**: kifune uses one GitHub account, the config field `github_user` (default `Kiriketsuki`, same name rule as `allowed_owners`). Every token read uses it, never the repo owner and never the active local `gh` account. kifune signs `gh` in on the sandbox, so agents there can commit, push and open PRs as that account. The token stays on the sandbox until boat deletes it, which happens within minutes. The user accepted this.
+**Decision**: kifune uses one GitHub account, the config field `github_user` (default `octo-user`, same name rule as `allowed_owners`). Every token read uses it, never the repo owner and never the active local `gh` account. kifune signs `gh` in on the sandbox, so agents there can commit, push and open PRs as that account. The token stays on the sandbox until boat deletes it, which happens within minutes. The user accepted this.
 
 **Step**: `gh-login` runs after `link` and before `clone`.
 

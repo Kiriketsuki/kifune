@@ -31,7 +31,7 @@ fn entry(id: &str) -> Entry {
     Entry {
         sandbox_id: id.into(),
         environment_id: Some(format!("env-{id}")),
-        repo: "Kiriketsuki/kifune".into(),
+        repo: "octo-user/sample-repo".into(),
         url: Some("https://x.boat.dev".into()),
         created_at: 1_700_000_000,
         last_busy_at: None,

@@ -285,7 +285,7 @@ mod tests {
         Entry {
             sandbox_id: id.into(),
             environment_id: None,
-            repo: "Kiriketsuki/kifune".into(),
+            repo: "octo-user/sample-repo".into(),
             url: None,
             created_at: 100,
             last_busy_at: None,

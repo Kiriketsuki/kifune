@@ -22,7 +22,7 @@ const FAKE_KEY: &str = concat!("boat", "_harnesskey0000000000000000000000");
 fn spawn_and_talk(dir: &TempDir, input: &str) -> Output {
     std::fs::write(
         dir.0.join("config.json"),
-        r#"{"api_base": "http://127.0.0.1:9"}"#,
+        r#"{"api_base": "http://127.0.0.1:9", "allowed_owners": ["octo-user"], "github_user": "octo-user"}"#,
     )
     .unwrap();
     let fake_t3 = dir.0.join("t3-not-run");
@@ -57,7 +57,7 @@ fn binary_answers_initialize_tools_list_and_a_refused_call_on_stdout_only() {
         json!({"jsonrpc": "2.0", "method": "notifications/initialized"}),
         json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}),
         json!({"jsonrpc": "2.0", "id": 3, "method": "tools/call",
-               "params": {"name": "boat_up", "arguments": {"repo": "other-org/x"}}}),
+               "params": {"name": "boat_up", "arguments": {"repo": "other-user/x"}}}),
     ];
     let input: String = lines.iter().map(|l| format!("{l}\n")).collect();
     let out = spawn_and_talk(&dir, &input);
