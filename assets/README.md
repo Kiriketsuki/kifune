@@ -1,6 +1,6 @@
 # Assets
 
-Each asset is original work. Run `bash scripts/assets.sh` to rebuild every generated file from its source. The script needs `resvg`, Python 3.9 or later with Pillow, and the kiconmaker CLI (set `KICONMAKER` to its path).
+Each asset is original work. Run `bash scripts/assets.sh` to rebuild every generated file from its source. The script needs `resvg`, Python 3.11 or later with Pillow, and the kiconmaker CLI (set `KICONMAKER` to its path).
 
 | Asset | What it is | Source | How the build makes it |
 |---|---|---|---|

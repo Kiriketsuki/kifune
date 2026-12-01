@@ -3,16 +3,21 @@
 
 The script writes the mark, the animated banner (SVG and GIF) and the social
 card SVG. One timeline drives both banner formats, so the SVG keyframes and
-the GIF frames show the same story. It needs Python 3.9 or later and Pillow.
+the GIF frames show the same story. It needs Python 3.9 or later and Pillow. The asset script needs 3.11 for kiconmaker.
 
 Usage: build.py OUT_DIR [--freeze SECONDS]
 """
+from __future__ import annotations
+
 import argparse
 import math
 import os
 from fractions import Fraction as F
 
 from PIL import Image
+
+Pixels = dict  # maps (x, y) to a "#rrggbb" colour
+Track = list  # list of (time, value, steps) keys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -32,6 +37,8 @@ W, H = 320, 80       # banner logical pixels
 SCALE = 4            # banner output is 1280x320
 SEA_Y = 56           # top row of the sea
 FPS_DELAY = F(1, 20)  # GIF frame time: 50 ms
+# A viewer that does not run CSS animation shows the scene at this time.
+POSTER = F(16, 5)
 
 # Pixel font: 5 wide, 9 tall, baseline on row 6. Rows 7 and 8 hold descenders.
 FONT = {
@@ -64,7 +71,7 @@ FONT = {
 }
 
 
-def text_pixels(text, color):
+def text_pixels(text: str, color: str) -> Pixels:
     """Return a sparse sprite {(x, y): colour} for one line of text."""
     px = {}
     for i, ch in enumerate(text):
@@ -75,7 +82,7 @@ def text_pixels(text, color):
     return px
 
 
-def load_boat():
+def load_boat() -> Pixels:
     rows = [r for r in open(os.path.join(HERE, "boat.txt"), encoding="utf-8").read().split("\n") if r]
     px = {}
     for y, row in enumerate(rows):
@@ -88,7 +95,7 @@ def load_boat():
 BAYER = [[0, 2], [3, 1]]
 
 
-def make_cloud():
+def make_cloud() -> tuple[Pixels, set[tuple[int, int]]]:
     """The sandbox cloud: a pixel cloud with a terminal prompt and a progress track."""
     blobs = [(12, 12, 7.5), (22, 9, 8.5), (32, 12, 7.5)]
 
@@ -112,7 +119,7 @@ def make_cloud():
     return px, body
 
 
-def make_sea():
+def make_sea() -> Pixels:
     """Sea strip, 16 px wider than the banner so it can scroll one tile."""
     crest = "..##.......###.."
     glint1 = "......#........."
@@ -132,7 +139,7 @@ def make_sea():
     return px
 
 
-def make_sky(width, height, tops=(0, 18, 34, 46)):
+def make_sky(width: int, height: int, tops: tuple[int, ...] = (0, 18, 34, 46)) -> Pixels:
     bands = list(zip(tops, ("k0", "k1", "k2", "k3")))
     px = {}
     for y in range(height):
@@ -161,11 +168,11 @@ MAST_X = 139 + 15
 CLOUD_X, CLOUD_Y = MAST_X - 22, 3
 
 
-def window(on, off):
+def window(on: F, off: F) -> Track:
     return [(F(0), 0, 0), (on, 1, 0), (off, 0, 0), (LOOP, 0, 0)]
 
 
-def track_value(track, t, period):
+def track_value(track: Track, t: F, period: F) -> F:
     t = t % period
     for i in range(len(track) - 1):
         t0, v0, n = track[i]
@@ -178,7 +185,7 @@ def track_value(track, t, period):
     return track[-1][1]
 
 
-def build_layers():
+def build_layers() -> list[dict]:
     """Return the ordered scene layers. Each layer holds pixels and animations."""
     boat = load_boat()
     cloud, body = make_cloud()
@@ -224,7 +231,7 @@ def build_layers():
 
 # ---------- SVG ----------
 
-def pixels_to_paths(px, ox=0, oy=0):
+def pixels_to_paths(px: Pixels, ox: int = 0, oy: int = 0) -> str:
     by_color = {}
     for (x, y), c in px.items():
         by_color.setdefault(c, set()).add((x, y))
@@ -245,12 +252,12 @@ def pixels_to_paths(px, ox=0, oy=0):
     return "".join(out)
 
 
-def pct(t, period):
+def pct(t: F, period: F) -> str:
     v = float(t / period * 100)
     return f"{v:.4f}".rstrip("0").rstrip(".") + "%"
 
 
-def keyframes(name, prop, period, track):
+def keyframes(name: str, prop: str, period: F, track: Track) -> str:
     rules = []
     for t, v, n in track:
         if prop == "o":
@@ -263,7 +270,7 @@ def keyframes(name, prop, period, track):
     return f"@keyframes {name}{{{''.join(rules)}}}"
 
 
-def build_svg(layers, freeze=None):
+def build_svg(layers: list[dict], freeze: F | None = None) -> str:
     css, body = [], []
     for layer in layers:
         ox, oy = layer.get("at", (0, 0))
@@ -274,7 +281,13 @@ def build_svg(layers, freeze=None):
             delay = f"-{float(freeze % period):g}s" if freeze is not None else "0s"
             state = "paused" if freeze is not None else "running"
             css.append(f".{name}{{animation:{name} {float(period):g}s {delay} infinite {state}}}")
-            inner = f'<g class="{name}">{inner}</g>'
+            still = track_value(track, POSTER, period)
+            if prop == "o":
+                attr = f'opacity="{int(still)}"'
+            else:
+                axis = (f"{float(still):g} 0" if prop == "x" else f"0 {float(still):g}")
+                attr = f'transform="translate({axis})"'
+            inner = f'<g class="{name}" {attr}>{inner}</g>'
         body.append(inner)
     return ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 80" width="1280" height="320" '
             'shape-rendering="crispEdges" role="img" aria-label="A wooden boat links to a sandbox cloud, '
@@ -284,7 +297,7 @@ def build_svg(layers, freeze=None):
 
 # ---------- GIF ----------
 
-def build_frames(layers):
+def build_frames(layers: list[dict]) -> list[Image.Image]:
     colors = sorted({c for layer in layers for c in layer["px"].values()})
     index = {c: i for i, c in enumerate(colors)}
     flat = []
@@ -319,20 +332,20 @@ def build_frames(layers):
     return frames
 
 
-def save_gif(frames, path):
+def save_gif(frames: list[Image.Image], path: str) -> None:
     frames[0].save(path, save_all=True, append_images=frames[1:], duration=int(FPS_DELAY * 1000),
                    loop=0, optimize=False, disposal=1)
 
 
 # ---------- mark and social card ----------
 
-def build_mark():
+def build_mark() -> str:
     return ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="256" height="256" '
             'shape-rendering="crispEdges" role="img" aria-label="kifune">'
             f"{pixels_to_paths(load_boat())}</svg>\n")
 
 
-def build_social():
+def build_social() -> str:
     sw, sh = 640, 320
     sea_top = sh - (H - SEA_Y)
     sky = make_sky(sw, sea_top, (0, 60, 120, 262))
@@ -354,12 +367,12 @@ def build_social():
             f'shape-rendering="crispEdges">{"".join(parts)}</svg>\n')
 
 
-def write(path, text):
+def write(path: str, text: str) -> None:
     with open(path, "w", encoding="utf-8", newline="\n") as fh:
         fh.write(text)
 
 
-def main():
+def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("out")
     ap.add_argument("--freeze", type=F, help="write a paused banner SVG at this time, for review")

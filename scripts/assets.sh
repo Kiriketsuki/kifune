@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Rebuild every generated README asset from its source.
 #
-# Needs: bash, resvg, Python 3.9+ with Pillow, and the kiconmaker CLI.
+# Needs: bash, resvg, Python 3.11+ with Pillow, and the kiconmaker CLI.
 # Set KICONMAKER to the path of kiconmaker.py when it is not in the default
 # skill folder. Runs on Linux, macOS and Git Bash on Windows.
 set -euo pipefail
