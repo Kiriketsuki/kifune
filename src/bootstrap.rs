@@ -44,6 +44,9 @@ pub struct Deps<'a> {
     pub store: &'a Store,
 }
 
+/// The refusal of `up` when the config holds no install id.
+pub const NO_INSTALL_ID: &str = "install_id is not set in the config. Run: kifune init";
+
 /// Runs `up` and prints one progress line per step on stderr. Each line
 /// carries the seconds since the start, so a reader can time each step.
 pub fn up(
@@ -79,6 +82,11 @@ pub fn up_with_progress(
 ) -> Result<UpOutcome> {
     progress("guard");
     guard::check(repo, &cfg.allowed_owners)?;
+    // A sandbox without this install's label is one that no reaper of this
+    // install deletes, so `up` refuses before it creates one.
+    if !crate::install::is_valid(&cfg.install_id) {
+        return Err(crate::error::Error::Config(NO_INSTALL_ID.to_string()));
+    }
     if let Some(r) = git_ref {
         check_git_ref(r)?;
     }

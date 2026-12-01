@@ -1,0 +1,42 @@
+# Changelog
+
+All notable changes to kifune are listed here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and kifune uses
+[Semantic Versioning](https://semver.org/).
+
+## [0.1.0] - Unreleased
+
+The first public release. kifune lets T3 Code agents run heavy work on
+short-lived boat.dev sandboxes.
+
+### Added
+
+- `kifune up`, `down`, `list`, `exec` and `reap`, and the MCP tools
+  `boat_up`, `boat_list`, `boat_down` and `boat_exec` through `kifune mcp`.
+- A reaper that deletes idle, never-used, expired and untracked sandboxes.
+  It runs every 60 s inside `kifune mcp`.
+- `kifune init`: one setup command, interactive or `--non-interactive`. It
+  stores the boat key, sets the GitHub identity, checks T3 Code, registers
+  `kifune mcp` in Claude Code and Codex, and shows the risks before it
+  writes anything. A second run with the same inputs changes nothing.
+  `--print-plan` shows the plan and changes nothing.
+- A random install id per install. `up` labels each sandbox with it, and
+  `list`, the reaper's untracked sweep and `down all` act only on this
+  install's sandboxes. Two machines can share one boat account.
+- Layered config (flags, `KIFUNE_*` env variables, file, defaults) in the
+  platform config directory, with `kifune config show`, a JSON Schema and a
+  migration from the version 1 file and the old `~/.kifune` directory.
+- The boat key in the OS credential store on Windows and macOS, and in a
+  mode-600 file on Linux. Only `init` prints the file store warning.
+- `gh` sign-in on the sandbox is opt-in (`gh_signin`). A private repo clones
+  with a token that lives in one command only.
+- `kifune doctor` with PASS, WARN, FAIL and INFO lines, a `fix:` command on
+  each FAIL and WARN line, a key expiry warning and `--json`.
+- `kifune self-update` with a SHA-256 check, and `--check` to report a newer
+  release only.
+- `kifune uninstall` with `--yes` and `--print-plan`.
+- A supported T3 Code range (`>=0.1.13, <0.2.0`), checked by `up` and
+  `doctor`, with parser fixtures for each tested version.
+- Release builds for Windows, Linux and macOS through dist, with shell and
+  PowerShell installers.
+- A threat model, a clean-room test harness, and contributor docs.

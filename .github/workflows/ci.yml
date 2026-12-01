@@ -32,3 +32,16 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo test
+
+  audit:
+    name: cargo audit
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: dtolnay/rust-toolchain@stable
+      # cargo audit reads the public RustSec advisory database. It needs no
+      # token and no secret.
+      - run: cargo install cargo-audit --locked
+      - run: cargo audit

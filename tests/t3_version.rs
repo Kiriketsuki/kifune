@@ -163,6 +163,7 @@ fn up_refuses_an_unsupported_t3_version_before_any_boat_call() {
     let cfg = Config {
         allowed_owners: vec!["octo-user".into()],
         github_user: "octo-user".into(),
+        install_id: INSTALL_ID.into(),
         ..Config::default()
     };
     let repo = guard::parse("octo-user/sample-repo").unwrap();
@@ -205,6 +206,7 @@ fn up_accepts_a_supported_nightly() {
     let cfg = Config {
         allowed_owners: vec!["octo-user".into()],
         github_user: "octo-user".into(),
+        install_id: INSTALL_ID.into(),
         ..Config::default()
     };
     let repo = guard::parse("octo-user/sample-repo").unwrap();

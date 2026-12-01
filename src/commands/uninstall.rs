@@ -53,7 +53,13 @@ pub struct Deps<'a> {
 
 /// The files that kifune writes into a dir that `KIFUNE_HOME` names. Only
 /// these go, because that dir may hold other files.
-const KNOWN_FILES: [&str; 4] = [CONFIG_FILE, STATE_FILE, "state.lock", "api-key"];
+const KNOWN_FILES: [&str; 5] = [
+    CONFIG_FILE,
+    STATE_FILE,
+    "state.lock",
+    "config.lock",
+    "api-key",
+];
 
 /// Runs `uninstall` with the live dependencies and returns the exit code.
 pub fn run(opts: Options) -> Result<i32> {

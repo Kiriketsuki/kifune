@@ -12,6 +12,9 @@ use crate::error::{Error, Result};
 use crate::paths::Dirs;
 use crate::state::STATE_FILE;
 
+/// The config key of the install id.
+pub const INSTALL_ID: &str = "install_id";
+
 /// Moves `config.json` and `state.json` from the legacy dir to the new
 /// dirs, and returns one stderr line per moved file.
 ///
@@ -94,6 +97,33 @@ pub fn upgrade_v1(file: &FileLayer, schema_url: &str) -> Result<Option<(FileLaye
             Ok(Some((upgraded, text)))
         }
     }
+}
+
+/// Adds `install_id` to a version 2 file that has none, and returns the
+/// new layer with the text to write back. A missing file, a version 1 file
+/// and a file that already holds an id give `None`, so the id never
+/// changes once it is on disk.
+pub fn add_install_id(
+    file: &FileLayer,
+    new_id: &str,
+    schema_url: &str,
+) -> Result<Option<(FileLayer, String)>> {
+    let has_id = file
+        .values
+        .get(INSTALL_ID)
+        .and_then(Value::as_str)
+        .is_some_and(|s| !s.is_empty());
+    if !file.exists || file.version != Some(CONFIG_VERSION) || has_id {
+        return Ok(None);
+    }
+    let mut values = file.values.clone();
+    values.insert(INSTALL_ID.to_string(), Value::String(new_id.to_string()));
+    let text = layers::render_file(&values, schema_url)?;
+    let upgraded = FileLayer {
+        values,
+        ..file.clone()
+    };
+    Ok(Some((upgraded, text)))
 }
 
 /// Writes `text` to `path` through a temp file and a rename, so a reader

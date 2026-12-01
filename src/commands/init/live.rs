@@ -12,6 +12,7 @@ use crate::clients::{self, McpClient, run_tool};
 use crate::commands::reap::KIFUNE_LABEL;
 use crate::config;
 use crate::error::{Error, Result};
+use crate::install;
 use crate::secrets::ENV_KIFUNE_BOAT_API_KEY;
 use crate::t3::ProcessT3;
 
@@ -47,6 +48,8 @@ pub fn run(opts: &Options) -> Result<i32> {
         env_key,
         env_key_source,
         store: config::secret_store(&dirs),
+        store_note: config::secret_store_note(&dirs),
+        new_install_id: &install::new_id,
         verify_key: &verify,
         boat_cli: boat.as_ref().map(|b| b as &dyn BoatCli),
         gh: &GhCliLogin,

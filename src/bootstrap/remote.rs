@@ -357,9 +357,9 @@ mod tests {
 
     #[test]
     fn parses_project_line_from_the_probe_fixture() {
-        let out = "Added project 79a4c413-0177-4715-8418-3b249c70ccc0 (sample-repo) at /home/user/work/sample-repo.\n\nPATH=/x\n";
+        let out = "Added project 00000000-0000-4000-8000-000000000004 (sample-repo) at /home/user/work/sample-repo.\n\nPATH=/x\n";
         let (id, path) = parse_project(out).unwrap();
-        assert_eq!(id, "79a4c413-0177-4715-8418-3b249c70ccc0");
+        assert_eq!(id, "00000000-0000-4000-8000-000000000004");
         assert_eq!(path, "/home/user/work/sample-repo");
     }
 

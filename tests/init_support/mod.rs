@@ -353,6 +353,15 @@ pub struct World {
     pub env_key: Option<String>,
     pub legacy_dir: Option<PathBuf>,
     pub exe: PathBuf,
+    /// The secret store note that `init` prints.
+    pub store_note: Option<String>,
+    /// How many install ids `init` asked for. Each new id differs.
+    pub ids_made: Cell<u64>,
+}
+
+/// The install id of the n-th request: 16 hex characters.
+pub fn install_id(n: u64) -> String {
+    format!("{n:016x}")
 }
 
 /// The result of one run.
@@ -378,6 +387,8 @@ impl World {
             env_key: None,
             legacy_dir: None,
             exe: PathBuf::from("/opt/kifune/bin/kifune"),
+            store_note: None,
+            ids_made: Cell::new(0),
         }
     }
 
@@ -398,6 +409,10 @@ impl World {
         let mut out = Vec::new();
         let mut err = Vec::new();
         let verify = |_base: &str, key: &str| self.boat.verify(key);
+        let new_id = || -> Result<String> {
+            self.ids_made.set(self.ids_made.get() + 1);
+            Ok(install_id(self.ids_made.get()))
+        };
         let t3 = match &self.t3_version {
             Some(v) => Ok(T3Found {
                 cli: Box::new(FakeT3 {
@@ -415,6 +430,8 @@ impl World {
                 env_key: self.env_key.clone(),
                 env_key_source: "KIFUNE_BOAT_API_KEY",
                 store: &self.store,
+                store_note: self.store_note.clone(),
+                new_install_id: &new_id,
                 verify_key: &verify,
                 boat_cli: self.boat_on_path.then_some(&self.boat as &dyn BoatCli),
                 gh: &self.gh,

@@ -382,21 +382,40 @@ pub fn fallback_warning(reason: &str, dir: &Path) -> String {
     )
 }
 
-/// Opens the OS store and probes it once. If either step fails, it prints
-/// `fallback_warning` to stderr and returns a `FileStore` over
-/// `<config_dir>/secrets`.
+/// Opens the OS store and probes it once. If either step fails, it returns
+/// a `FileStore` over `<config_dir>/secrets`. It prints nothing: see
+/// `open_with_note`.
 pub fn open_default(config_dir: &Path) -> Box<dyn SecretStore> {
+    open_with_note(config_dir).0
+}
+
+/// Opens the store like `open_default`, and also returns the
+/// `fallback_warning` line when it falls back to the file store. Only
+/// `kifune init` prints that line, because on Linux the fallback is the
+/// normal case and a line on every command is noise. `doctor` shows the
+/// store as an INFO line instead.
+pub fn open_with_note(config_dir: &Path) -> (Box<dyn SecretStore>, Option<String>) {
     let opened = os::open().and_then(|inner| {
         let store = OsStore { inner };
         store.probe().map(|()| store)
     });
     match opened {
-        Ok(store) => Box::new(store),
+        Ok(store) => (Box::new(store), None),
         Err(reason) => {
             let file = FileStore::new(config_dir.join(SECRETS_DIR));
-            eprintln!("{}", fallback_warning(&reason, file.dir()));
-            Box::new(file)
+            let note = fallback_warning(&reason, file.dir());
+            (Box::new(file), Some(note))
         }
+    }
+}
+
+/// The detail of the doctor INFO line `secret store`: `os`, or `file` and
+/// the dir that holds the secret files.
+pub fn store_info(kind: &str, config_dir: &Path) -> String {
+    if kind == "file" {
+        format!("file {}", config_dir.join(SECRETS_DIR).display())
+    } else {
+        kind.to_string()
     }
 }
 

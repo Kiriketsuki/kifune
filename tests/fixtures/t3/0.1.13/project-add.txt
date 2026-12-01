@@ -1,1 +1,1 @@
-Added project 362283e4-2a35-480a-a6ee-e50c2c4bceef (sample-repo) at /home/user/work/sample-repo.
+Added project 00000000-0000-4000-8000-000000000005 (sample-repo) at /home/user/work/sample-repo.

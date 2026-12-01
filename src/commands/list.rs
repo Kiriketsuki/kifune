@@ -1,9 +1,13 @@
 //! `kifune list`: print the managed sandboxes with state, age, idle time and cost.
 //!
 //! `rows` merges `state.json` with the boat list of `kifune=1` sandboxes, so
-//! an untracked sandbox that still costs money shows up too. The MCP tool
-//! `boat_list` reuses `rows` and never calls `run`, because `run` prints to
-//! stdout.
+//! an untracked sandbox that still costs money shows up too. An untracked
+//! sandbox shows only when its `kifune-install` label holds this install's
+//! id, or when it has no install label at all. The second kind comes from
+//! an older kifune: its row has `legacy` true and prints under a note. A
+//! sandbox of another install on the same boat account never shows. The
+//! MCP tool `boat_list` reuses `rows` and never calls `run`, because `run`
+//! prints to stdout.
 
 use serde::Serialize;
 use serde_json::Value;
@@ -12,6 +16,7 @@ use crate::boat::{BoatApi, HttpBoat, Sandbox};
 use crate::commands::reap::KIFUNE_LABEL;
 use crate::config;
 use crate::error::Result;
+use crate::install::{self, Owner};
 use crate::reaper;
 use crate::state::{Entry, Store};
 
@@ -33,7 +38,13 @@ pub struct Row {
     pub idle_secs: Option<u64>,
     pub environment_id: Option<String>,
     pub cost: Option<Value>,
+    /// True for an untracked sandbox with no install label. An older
+    /// kifune made it, and the reaper leaves it alone.
+    pub legacy: bool,
 }
+
+/// The note above the legacy rows.
+pub const LEGACY_NOTE: &str = "These sandboxes have no install label. An older kifune made them, and the reaper leaves them alone. Delete one with: kifune down <id>";
 
 /// Returns the process exit code on success. `--json` prints a JSON array.
 /// `KIFUNE_JSON=1` does the same, for scripts written before the flag.
@@ -42,24 +53,26 @@ pub fn run(json_flag: bool) -> Result<i32> {
     let cfg = config::load()?;
     let boat = HttpBoat::new(cfg.api_base.clone(), config::api_key()?);
     let store = Store::open(&config::data_dir()?);
-    let rows = rows(&boat, &store, reaper::now_secs())?;
+    let rows = rows(&boat, &store, reaper::now_secs(), &cfg.install_id)?;
     if json {
         println!("{}", serde_json::to_string_pretty(&rows)?);
     } else {
-        print!("{}", render_table(&rows));
+        print!("{}", render(&rows));
     }
     Ok(0)
 }
 
-/// Reads boat and state, then merges them.
-pub fn rows(boat: &dyn BoatApi, store: &Store, now: u64) -> Result<Vec<Row>> {
+/// Reads boat and state, then merges them for the install `install_id`.
+pub fn rows(boat: &dyn BoatApi, store: &Store, now: u64, install_id: &str) -> Result<Vec<Row>> {
     let sandboxes = boat.list_labelled(KIFUNE_LABEL)?;
     let entries = store.load()?.sandboxes;
-    Ok(merge(&entries, &sandboxes, now))
+    Ok(merge(&entries, &sandboxes, now, install_id))
 }
 
-/// Returns one row per tracked entry, then one per untracked boat sandbox.
-pub fn merge(entries: &[Entry], sandboxes: &[Sandbox], now: u64) -> Vec<Row> {
+/// Returns one row per tracked entry, then one per untracked boat sandbox
+/// of this install, then one per legacy sandbox. A tracked entry matches
+/// any listed sandbox, because `state.json` is local to this install.
+pub fn merge(entries: &[Entry], sandboxes: &[Sandbox], now: u64, install_id: &str) -> Vec<Row> {
     let tracked = entries.iter().map(|e| {
         let found = sandboxes.iter().find(|s| s.id == e.sandbox_id);
         Row {
@@ -71,16 +84,26 @@ pub fn merge(entries: &[Entry], sandboxes: &[Sandbox], now: u64) -> Vec<Row> {
             idle_secs: Some(now.saturating_sub(e.last_busy_at.unwrap_or(e.created_at))),
             environment_id: e.environment_id.clone(),
             cost: found.and_then(|s| s.cost.clone()),
+            legacy: false,
         }
     });
-    let untracked = sandboxes
+    let untracked: Vec<&Sandbox> = sandboxes
         .iter()
         .filter(|s| !entries.iter().any(|e| e.sandbox_id == s.id))
-        .map(|s| untracked_row(s, now));
-    tracked.chain(untracked).collect()
+        .collect();
+    let of = |want: Owner| {
+        untracked
+            .iter()
+            .filter(move |s| install::owner(s, install_id) == want)
+            .map(move |s| untracked_row(s, now, want == Owner::Legacy))
+    };
+    tracked
+        .chain(of(Owner::Mine))
+        .chain(of(Owner::Legacy))
+        .collect()
 }
 
-fn untracked_row(s: &Sandbox, now: u64) -> Row {
+fn untracked_row(s: &Sandbox, now: u64, legacy: bool) -> Row {
     let created = s.created_at.as_deref().and_then(reaper::parse_rfc3339);
     let repo = s
         .labels
@@ -95,7 +118,24 @@ fn untracked_row(s: &Sandbox, now: u64) -> Row {
         idle_secs: None,
         environment_id: None,
         cost: s.cost.clone(),
+        legacy,
     }
+}
+
+/// Renders the rows of this install as a table. Legacy rows follow in a
+/// second table under `LEGACY_NOTE`.
+pub fn render(rows: &[Row]) -> String {
+    let (legacy, own): (Vec<Row>, Vec<Row>) = rows.iter().cloned().partition(|r| r.legacy);
+    let mut text = render_table(&own);
+    if !legacy.is_empty() {
+        text.push_str(&format!(
+            "
+{LEGACY_NOTE}
+"
+        ));
+        text.push_str(&render_table(&legacy));
+    }
+    text
 }
 
 /// Renders the rows as an aligned text table with a header line.
@@ -195,22 +235,33 @@ mod tests {
         }
     }
 
-    fn sandbox(id: &str, created: &str) -> Sandbox {
+    const ME: &str = "0123456789abcdef";
+    const OTHER: &str = "fedcba9876543210";
+
+    fn owned(id: &str, created: &str, install: Option<&str>) -> Sandbox {
+        let mut labels = BTreeMap::from([("kifune.repo".into(), "octo-user.sample-repo".into())]);
+        if let Some(i) = install {
+            labels.insert(install::INSTALL_LABEL.into(), i.into());
+        }
         Sandbox {
             id: id.into(),
             state: "idle".into(),
             created_at: Some(created.into()),
-            labels: BTreeMap::from([("kifune.repo".into(), "octo-user.sample-repo".into())]),
+            labels,
             cost: Some(serde_json::json!({"dollars": 0.126})),
             ..Sandbox::default()
         }
+    }
+
+    fn sandbox(id: &str, created: &str) -> Sandbox {
+        owned(id, created, Some(ME))
     }
 
     #[test]
     fn merge_marks_gone_and_untracked() {
         let entries = [entry("a"), entry("b")];
         let boat = [sandbox("a", "x"), sandbox("c", "1970-01-01T00:16:40Z")];
-        let rows = merge(&entries, &boat, 2000);
+        let rows = merge(&entries, &boat, 2000, ME);
         assert_eq!(rows.len(), 3);
         assert_eq!(rows[0].boat_state, "idle");
         assert_eq!(rows[0].age_secs, Some(1000));
@@ -224,7 +275,7 @@ mod tests {
 
     #[test]
     fn table_has_header_and_short_env() {
-        let rows = merge(&[entry("a")], &[sandbox("a", "x")], 2000);
+        let rows = merge(&[entry("a")], &[sandbox("a", "x")], 2000, ME);
         let table = render_table(&rows);
         let lines: Vec<&str> = table.lines().collect();
         assert!(lines[0].starts_with("SANDBOX"));
@@ -232,6 +283,48 @@ mod tests {
         assert!(lines[1].contains("$0.13"), "{table}");
         assert!(lines[1].contains("16m"), "{table}");
         assert_eq!(render_table(&[]), "no kifune sandboxes\n");
+    }
+
+    #[test]
+    fn other_installs_are_hidden_and_legacy_rows_are_marked() {
+        let boat = [
+            owned("mine", "x", Some(ME)),
+            owned("theirs", "x", Some(OTHER)),
+            owned("old", "x", None),
+        ];
+        let rows = merge(&[], &boat, 2000, ME);
+        let ids: Vec<(&str, bool)> = rows
+            .iter()
+            .map(|r| (r.sandbox_id.as_str(), r.legacy))
+            .collect();
+        assert_eq!(ids, vec![("mine", false), ("old", true)]);
+    }
+
+    #[test]
+    fn a_tracked_entry_matches_a_sandbox_of_any_label() {
+        let boat = [owned("a", "x", None)];
+        let rows = merge(&[entry("a")], &boat, 2000, ME);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].boat_state, "idle");
+        assert!(rows[0].tracked && !rows[0].legacy);
+    }
+
+    #[test]
+    fn legacy_rows_print_under_the_note() {
+        let boat = [owned("mine", "x", Some(ME)), owned("old", "x", None)];
+        let text = render(&merge(&[], &boat, 2000, ME));
+        let note = text.find(LEGACY_NOTE).expect("note");
+        assert!(text.find("mine").unwrap() < note, "{text}");
+        assert!(text.find("old").unwrap() > note, "{text}");
+        let plain = render(&merge(&[], &boat[..1], 2000, ME));
+        assert!(!plain.contains(LEGACY_NOTE), "{plain}");
+    }
+
+    #[test]
+    fn json_marks_legacy() {
+        let rows = merge(&[], &[owned("old", "x", None)], 2000, ME);
+        let text = serde_json::to_string(&rows).unwrap();
+        assert!(text.contains("\"legacy\":true"), "{text}");
     }
 
     #[test]
@@ -246,7 +339,7 @@ mod tests {
 
     #[test]
     fn json_uses_camel_case() {
-        let rows = merge(&[entry("a")], &[], 2000);
+        let rows = merge(&[entry("a")], &[], 2000, ME);
         let text = serde_json::to_string(&rows).unwrap();
         assert!(text.contains("\"sandboxId\":\"a\""), "{text}");
         assert!(text.contains("\"boatState\":\"gone\""), "{text}");

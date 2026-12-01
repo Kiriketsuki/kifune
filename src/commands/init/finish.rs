@@ -11,8 +11,9 @@ use crate::config::{self, layers::Values, migrate};
 use crate::error::redact;
 
 /// Writes the version 2 config. It keeps every key the file already sets
-/// and sets the four keys that `init` owns. The same inputs give the same
-/// bytes, and an equal file is not written again.
+/// and sets the four keys that `init` owns. It adds `install_id` only when
+/// the file has none, so the id never changes. The same inputs give the
+/// same bytes, and an equal file is not written again.
 pub fn write_config(
     opts: &Options,
     d: &mut Deps,
@@ -27,6 +28,14 @@ pub fn write_config(
     values.insert("github_user".into(), json!(inputs.github_user));
     values.insert("gh_signin".into(), json!(inputs.gh_signin));
     values.insert("environment".into(), json!(inputs.environment));
+    let has_id = values
+        .get(migrate::INSTALL_ID)
+        .and_then(Value::as_str)
+        .is_some_and(|s| !s.is_empty());
+    if !has_id {
+        let id = (d.new_install_id)().map_err(at(STEP))?;
+        values.insert(migrate::INSTALL_ID.into(), json!(id));
+    }
     let text = config::render_config(&path, &values).map_err(at(STEP))?;
     let current = std::fs::read_to_string(&path).ok();
     if current.as_deref() == Some(text.as_str()) {

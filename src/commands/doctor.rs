@@ -27,6 +27,7 @@ use crate::commands::reap::KIFUNE_LABEL;
 use crate::config::{self, CONFIG_FILE, Config};
 use crate::error::{Error, Result, redact};
 use crate::github::{self, GhCli, GitHubToken};
+use crate::secrets;
 use crate::state::Store;
 use crate::t3::{ProcessT3, T3Cli, version};
 
@@ -132,6 +133,9 @@ pub struct Inputs<'a> {
     /// The active local `gh` account, or `None` when gh cannot tell.
     pub gh_active: Option<String>,
     pub store: Result<Store>,
+    /// The INFO detail of the secret store: `os`, or `file <dir>`. `None`
+    /// when the dirs cannot be resolved.
+    pub secret_store: Option<String>,
     pub key_expiry: ExpiryLookup<'a>,
     /// The current time in Unix seconds.
     pub now: u64,
@@ -144,7 +148,7 @@ pub fn run(as_json: bool) -> Result<i32> {
     };
     let now = std::time::UNIX_EPOCH.elapsed().map_or(0, |d| d.as_secs());
     let inputs = Inputs {
-        config: config::load(),
+        config: config::load_no_write(),
         config_dir: config::config_dir(),
         api_key: config::api_key(),
         boat: &make_boat,
@@ -152,6 +156,9 @@ pub fn run(as_json: bool) -> Result<i32> {
         gh: &GhCli,
         gh_active: github::active_user(),
         store: config::data_dir().map(|d| Store::open(&d)),
+        secret_store: config::dirs()
+            .ok()
+            .map(|d| secrets::store_info(config::secret_store(&d).kind(), &d.config)),
         key_expiry: &expiry::live,
         now,
     };
@@ -355,6 +362,9 @@ pub fn info(inp: &Inputs) -> Vec<Check> {
         format!("{active} (information only)"),
     )];
     out.extend(gh_info(inp));
+    if let Some(detail) = &inp.secret_store {
+        out.push(info_line("secret store", detail.clone()));
+    }
     out
 }
 

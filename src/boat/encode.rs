@@ -72,15 +72,15 @@ mod tests {
         let bad = [
             "",
             "bx_",
-            "bx_s97ju62",
+            "bx_example",
             "bx_example15",
-            "bx_example1",
+            "bx_EXAMPLE1",
             "bx_../../x",
-            "bx_s97ju62/",
+            "bx_example/",
             "../sandboxes",
-            "bx_s97ju62%",
+            "bx_example%",
             "xx_example1",
-            "bx_s97ju62é",
+            "bx_exampleé",
         ];
         for id in bad {
             let err = check_id(id).unwrap_err();

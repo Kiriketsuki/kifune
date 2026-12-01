@@ -147,3 +147,109 @@ fn legacy_key_file_reads_trimmed_and_blank_is_none() {
     tmp.write("api-key", " \n");
     assert_eq!(config::legacy_key_file(tmp.path()).unwrap(), None);
 }
+
+const V2_INIT: &str = r#"{"version": 2, "allowed_owners": ["octo-user"], "github_user": "octo-user", "idle_minutes": 20}"#;
+
+fn fixed(id: &'static str) -> impl Fn() -> kifune::Result<String> {
+    move || Ok(id.to_string())
+}
+
+fn file_id(dir: &std::path::Path) -> Option<String> {
+    let text = std::fs::read_to_string(dir.join(CONFIG_FILE)).ok()?;
+    let v: serde_json::Value = serde_json::from_str(&text).ok()?;
+    v["install_id"].as_str().map(str::to_string)
+}
+
+#[test]
+fn a_set_up_file_without_an_install_id_gets_one_once() {
+    let tmp = TempDir::new("mig-id");
+    tmp.write(CONFIG_FILE, V2_INIT);
+    let got = config::ensure_install_id(tmp.path(), &fixed("0123456789abcdef")).unwrap();
+    assert_eq!(got.as_deref(), Some("0123456789abcdef"));
+    let text = std::fs::read_to_string(tmp.path().join(CONFIG_FILE)).unwrap();
+    assert!(text.contains("\"idle_minutes\": 20"), "{text}");
+    let again = config::ensure_install_id(tmp.path(), &fixed("fedcba9876543210")).unwrap();
+    assert_eq!(again, None);
+    assert_eq!(
+        std::fs::read_to_string(tmp.path().join(CONFIG_FILE)).unwrap(),
+        text
+    );
+    let r = config::resolve_in(tmp.path(), &|_| None, &[]).unwrap();
+    assert_eq!(r.config.install_id, "0123456789abcdef");
+}
+
+#[test]
+fn install_id_migration_skips_missing_and_v1_files() {
+    let none = TempDir::new("mig-id-none");
+    assert_eq!(
+        config::ensure_install_id(none.path(), &fixed("0123456789abcdef")).unwrap(),
+        None
+    );
+    assert!(!none.path().join(CONFIG_FILE).exists());
+    let v1 = TempDir::new("mig-id-v1");
+    v1.write(CONFIG_FILE, V1_CONFIG);
+    assert_eq!(
+        config::ensure_install_id(v1.path(), &fixed("0123456789abcdef")).unwrap(),
+        None
+    );
+    assert_eq!(
+        std::fs::read_to_string(v1.path().join(CONFIG_FILE)).unwrap(),
+        V1_CONFIG
+    );
+}
+
+#[test]
+fn install_id_migration_keeps_an_existing_id() {
+    let tmp = TempDir::new("mig-id-keep");
+    let text = r#"{"version": 2, "install_id": "abcdef0123456789"}"#;
+    tmp.write(CONFIG_FILE, text);
+    let got = config::ensure_install_id(tmp.path(), &fixed("0123456789abcdef")).unwrap();
+    assert_eq!(got, None);
+    assert_eq!(file_id(tmp.path()).as_deref(), Some("abcdef0123456789"));
+}
+
+#[test]
+fn racing_processes_agree_on_one_install_id() {
+    let tmp = TempDir::new("mig-id-race");
+    tmp.write(CONFIG_FILE, V2_INIT);
+    let dir = tmp.path().to_path_buf();
+    let handles: Vec<_> = (0..8u64)
+        .map(|n| {
+            let dir = dir.clone();
+            std::thread::spawn(move || {
+                let make = move || Ok(format!("{n:016x}"));
+                config::ensure_install_id(&dir, &make).unwrap()
+            })
+        })
+        .collect();
+    let written: Vec<String> = handles
+        .into_iter()
+        .filter_map(|h| h.join().unwrap())
+        .collect();
+    assert_eq!(written.len(), 1, "{written:?}");
+    assert_eq!(file_id(&dir), Some(written[0].clone()));
+}
+
+#[test]
+fn add_install_id_is_pure_and_keeps_other_keys() {
+    let path = std::path::Path::new(CONFIG_FILE);
+    let file = config::layers::parse_file(V2_INIT, path).unwrap();
+    let (layer, text) = migrate::add_install_id(&file, "0123456789abcdef", "https://x/s.json")
+        .unwrap()
+        .unwrap();
+    assert_eq!(layer.values["install_id"], "0123456789abcdef");
+    assert_eq!(layer.values["idle_minutes"], 20);
+    assert!(
+        text.ends_with("\"install_id\": \"0123456789abcdef\"\n}\n"),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_bad_install_id_names_the_key() {
+    let path = std::path::Path::new(CONFIG_FILE);
+    let file = config::layers::parse_file(r#"{"version": 2, "install_id": "NOPE"}"#, path).unwrap();
+    let none = config::layers::Values::new();
+    let err = config::layers::merge(&file, &none, &none).unwrap_err();
+    assert!(err.to_string().contains("install_id"), "{err}");
+}

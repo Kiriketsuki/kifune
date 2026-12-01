@@ -192,6 +192,10 @@ fn happy_path_create_settings_host_and_link_arguments() {
         req.labels.get("kifune.repo").map(String::as_str),
         Some("octo-user.sample-repo")
     );
+    assert_eq!(
+        req.labels.get("kifune-install").map(String::as_str),
+        Some(INSTALL_ID)
+    );
     assert!(
         req.idempotency_key.starts_with("kifune-"),
         "{}",
@@ -427,4 +431,16 @@ fn pair_failure_shows_no_stdout() {
     assert_eq!(step, "pair");
     assert!(detail.contains("pair broke"), "{detail}");
     assert!(!detail.contains(CREDENTIAL), "{detail}");
+}
+
+#[test]
+fn up_without_an_install_id_refuses_before_create() {
+    let cfg = Config {
+        install_id: String::new(),
+        ..test_config()
+    };
+    let rig = Rig::new(cfg);
+    let err = rig.up("octo-user/sample-repo", None).unwrap_err();
+    assert!(err.to_string().contains("kifune init"), "{err}");
+    assert!(rig.boat.calls().is_empty(), "{:?}", rig.boat.calls());
 }

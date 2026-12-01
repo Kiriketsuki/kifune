@@ -1,19 +1,21 @@
 //! `kifune down`: unlink, then delete, one sandbox or all of them.
 //!
-//! `all` covers every state entry and every boat sandbox labelled
-//! `kifune=1`, so a sandbox that state lost still goes.
+//! `all` covers every state entry and every boat sandbox with this
+//! install's `kifune-install` label, so a sandbox that state lost still
+//! goes. It never deletes a sandbox of another install on the same boat
+//! account, or one with no install label. `kifune down <id>` deletes any
+//! one sandbox that the user names.
 
 use std::collections::BTreeSet;
 
 use crate::boat::{BoatApi, HttpBoat};
 use crate::bootstrap;
+use crate::commands::reap::KIFUNE_LABEL;
 use crate::config;
 use crate::error::{Error, Result, redact};
+use crate::install;
 use crate::state::Store;
 use crate::t3::{LinkedEnv, ProcessT3, T3Cli};
-
-/// The boat label that marks a kifune sandbox.
-const KIFUNE_LABEL: &str = "kifune=1";
 
 /// Returns 0 when every teardown succeeds, else 1.
 pub fn run(target: &str) -> Result<i32> {
@@ -32,17 +34,24 @@ pub fn run(target: &str) -> Result<i32> {
             Box::new(MissingT3(e.to_string()))
         }
     };
-    run_with(&boat, t3.as_ref(), &store, target)
+    run_with(&boat, t3.as_ref(), &store, &cfg.install_id, target)
 }
 
-/// Runs `down` for `target` through any services.
-pub fn run_with(boat: &dyn BoatApi, t3: &dyn T3Cli, store: &Store, target: &str) -> Result<i32> {
+/// Runs `down` for `target` through any services. `install_id` picks the
+/// boat sandboxes that `all` covers.
+pub fn run_with(
+    boat: &dyn BoatApi,
+    t3: &dyn T3Cli,
+    store: &Store,
+    install_id: &str,
+    target: &str,
+) -> Result<i32> {
     if target != "all" {
         bootstrap::down(boat, t3, store, target)?;
         println!("{target}");
         return Ok(0);
     }
-    let (ids, mut failed) = all_ids(boat, store);
+    let (ids, mut failed) = all_ids(boat, store, install_id);
     for id in ids {
         match bootstrap::down(boat, t3, store, &id) {
             Ok(()) => println!("{id}"),
@@ -55,9 +64,9 @@ pub fn run_with(boat: &dyn BoatApi, t3: &dyn T3Cli, store: &Store, target: &str)
     Ok(i32::from(failed))
 }
 
-/// Returns the union of the state ids and the labelled boat ids. The flag
-/// is true when either source could not be read.
-fn all_ids(boat: &dyn BoatApi, store: &Store) -> (BTreeSet<String>, bool) {
+/// Returns the union of the state ids and the boat ids with this install's
+/// label. The flag is true when either source could not be read.
+fn all_ids(boat: &dyn BoatApi, store: &Store, install_id: &str) -> (BTreeSet<String>, bool) {
     let mut failed = false;
     let mut ids = BTreeSet::new();
     match store.load() {
@@ -68,7 +77,11 @@ fn all_ids(boat: &dyn BoatApi, store: &Store) -> (BTreeSet<String>, bool) {
         }
     }
     match boat.list_labelled(KIFUNE_LABEL) {
-        Ok(list) => ids.extend(list.into_iter().map(|s| s.id)),
+        Ok(list) => ids.extend(
+            list.into_iter()
+                .filter(|s| install::is_mine(s, install_id))
+                .map(|s| s.id),
+        ),
         Err(e) => {
             eprintln!(
                 "kifune: cannot list boat sandboxes: {}",

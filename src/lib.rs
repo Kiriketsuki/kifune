@@ -12,6 +12,7 @@ pub mod config;
 pub mod error;
 pub mod github;
 pub mod guard;
+pub mod install;
 pub mod mcp;
 pub mod paths;
 pub mod reaper;

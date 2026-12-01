@@ -290,6 +290,19 @@ fn open_default_uses_the_file_store_off_windows_and_macos() {
     assert!(secrets::OsStore::new().is_err());
 }
 
+#[cfg(not(any(windows, target_os = "macos")))]
+#[test]
+fn open_with_note_returns_the_fallback_line_off_windows_and_macos() {
+    let tmp = TempDir::new();
+    let (store, note) = secrets::open_with_note(&tmp.0);
+    assert_eq!(store.kind(), "file");
+    let note = note.expect("a fallback note");
+    assert!(
+        note.starts_with("kifune: OS credential store unavailable ("),
+        "{note}"
+    );
+}
+
 /// Writes to the real OS store. Run with `cargo test --test secrets -- --ignored`.
 #[test]
 #[ignore = "writes to the real OS credential store"]

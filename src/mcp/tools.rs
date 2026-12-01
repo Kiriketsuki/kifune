@@ -14,6 +14,7 @@ use crate::bootstrap;
 use crate::commands::{list, reap::KIFUNE_LABEL};
 use crate::error::redact;
 use crate::guard;
+use crate::install;
 use crate::reaper;
 
 const DEFAULT_EXEC_TIMEOUT: u64 = 120;
@@ -137,8 +138,13 @@ fn boat_up(args: &Map<String, Value>, ctx: &Ctx, opts: &Options) -> Outcome {
 }
 
 fn boat_list(ctx: &Ctx) -> Outcome {
-    let rows =
-        list::rows(ctx.boat.as_ref(), &ctx.store, reaper::now_secs()).map_err(|e| e.to_string())?;
+    let rows = list::rows(
+        ctx.boat.as_ref(),
+        &ctx.store,
+        reaper::now_secs(),
+        &ctx.cfg.install_id,
+    )
+    .map_err(|e| e.to_string())?;
     serde_json::to_string_pretty(&rows).map_err(|e| e.to_string())
 }
 
@@ -170,8 +176,9 @@ fn boat_down(args: &Map<String, Value>, ctx: &Ctx) -> Outcome {
     Ok(text)
 }
 
-/// Returns the ids in state plus the `kifune=1` ids on boat, without
-/// duplicates. The tools act only on these ids.
+/// Returns the ids in state plus the boat ids with this install's label,
+/// without duplicates. The tools act only on these ids, so they never touch
+/// a sandbox of another install or one with no install label.
 fn managed_ids(ctx: &Ctx) -> Result<Vec<String>, String> {
     let tracked = ctx.store.load().map_err(|e| e.to_string())?.sandboxes;
     let listed = ctx
@@ -180,7 +187,7 @@ fn managed_ids(ctx: &Ctx) -> Result<Vec<String>, String> {
         .map_err(|e| e.to_string())?;
     let mut ids: Vec<String> = tracked.into_iter().map(|e| e.sandbox_id).collect();
     for s in listed {
-        if !ids.contains(&s.id) {
+        if install::is_mine(&s, &ctx.cfg.install_id) && !ids.contains(&s.id) {
             ids.push(s.id);
         }
     }

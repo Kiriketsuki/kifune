@@ -14,6 +14,7 @@ use serde_json::Value;
 
 use crate::error::{Error, Result};
 use crate::guard;
+use crate::install;
 use crate::paths::{self, Dirs, Env, Os};
 use crate::secrets::{self, SecretStore};
 
@@ -70,6 +71,10 @@ pub struct Config {
     pub t3_access: String,
     pub base_snapshot: Option<String>,
     pub api_base: String,
+    /// The random id of this install. `kifune init` writes it once. `up`
+    /// puts it on each sandbox as a label, and the reaper, `list` and
+    /// `down all` act only on sandboxes with this id. See `crate::install`.
+    pub install_id: String,
 }
 
 impl Default for Config {
@@ -85,6 +90,7 @@ impl Default for Config {
             t3_access: "full-access".to_string(),
             base_snapshot: None,
             api_base: "https://boat.dev/api/v1".to_string(),
+            install_id: String::new(),
         }
     }
 }
@@ -113,6 +119,12 @@ pub fn validate(c: &Config) -> Result<()> {
     }
     if !guard::is_valid_name(&c.environment) {
         return Err(field_error("environment", "must match [A-Za-z0-9_.-]+"));
+    }
+    if !c.install_id.is_empty() && !install::is_valid(&c.install_id) {
+        return Err(field_error(
+            "install_id",
+            "must be 16 lowercase hex characters. Remove it and run kifune init",
+        ));
     }
     check_api_base(&c.api_base)
 }
@@ -233,13 +245,70 @@ pub fn render_config(path: &Path, values: &layers::Values) -> Result<String> {
     layers::render_file(values, schema_url())
 }
 
+/// The lock file in the config dir that guards the install id migration.
+const CONFIG_LOCK: &str = "config.lock";
+
 /// Loads the merged config for a command that needs `kifune init`. It
 /// refuses with exit code 2 before any key read or network call when
 /// kifune is not set up.
+///
+/// A config from before the install id gets one here, once: this is the
+/// migration for item "install id" of the self-serve spec. When the write
+/// fails, the run goes on with no id, so it owns no sandbox and `up`
+/// refuses. It never runs on a throwaway id.
 pub fn load() -> Result<Config> {
     let resolved = resolve()?;
     require_initialised(&resolved)?;
+    if !resolved.config.install_id.is_empty() {
+        return Ok(resolved.config);
+    }
+    let dir = config_dir()?;
+    match ensure_install_id(&dir, &install::new_id) {
+        Ok(Some(id)) => eprintln!(
+            "kifune: added install_id {id} to {}",
+            dir.join(CONFIG_FILE).display()
+        ),
+        Ok(None) => {}
+        Err(e) => {
+            eprintln!(
+                "kifune: cannot add install_id to {}: {e}. Run kifune init",
+                dir.join(CONFIG_FILE).display()
+            );
+            return Ok(resolved.config);
+        }
+    }
+    Ok(resolve()?.config)
+}
+
+/// Loads the merged config like `load`, but never adds the install id.
+/// `doctor` uses it, because a check must not change the setup. Like
+/// `resolve`, it still writes the one-time version 1 to version 2 upgrade.
+pub fn load_no_write() -> Result<Config> {
+    let resolved = resolve()?;
+    require_initialised(&resolved)?;
     Ok(resolved.config)
+}
+
+/// Writes a new install id into the config file in `config_dir` when the
+/// file has none, and returns that id. It holds `config.lock` and reads the
+/// file again inside the lock, so two processes that start at once agree
+/// on one id: the second one finds the id of the first one on disk.
+pub fn ensure_install_id(
+    config_dir: &Path,
+    new_id: &dyn Fn() -> Result<String>,
+) -> Result<Option<String>> {
+    let path = config_dir.join(CONFIG_FILE);
+    crate::state::with_lock(&config_dir.join(CONFIG_LOCK), || {
+        let file = layers::read_file(&path)?;
+        let id = new_id()?;
+        match migrate::add_install_id(&file, &id, schema_url())? {
+            Some((_, text)) => {
+                migrate::write_atomic(&path, &text)?;
+                Ok(Some(id))
+            }
+            None => Ok(None),
+        }
+    })
 }
 
 /// Refuses when `kifune init` has not set kifune up.
@@ -258,8 +327,7 @@ pub fn is_not_set_up(e: &Error) -> bool {
 /// Returns the trimmed boat API key: `KIFUNE_BOAT_API_KEY`, then the
 /// secret store, then `BOAT_API_KEY`, then the v1 `api-key` file. The v1
 /// file is `~/.kifune/api-key`, or `<KIFUNE_HOME>/api-key` when that is
-/// set. The store opens once per process, so its fallback warning prints
-/// at most once.
+/// set. The store opens once per process.
 pub fn api_key() -> Result<String> {
     let d = dirs()?;
     let store = secret_store(&d);
@@ -272,13 +340,24 @@ pub fn api_key() -> Result<String> {
     }
 }
 
-/// Returns the secret store of this process. It opens once, so its
-/// fallback warning prints at most once. `api_key` and `kifune init` share it.
+/// The store of this process and its fallback note.
+type OpenedStore = (Box<dyn SecretStore>, Option<String>);
+
+fn opened_store(d: &Dirs) -> &'static OpenedStore {
+    static STORE: OnceLock<OpenedStore> = OnceLock::new();
+    STORE.get_or_init(|| secrets::open_with_note(&d.config))
+}
+
+/// Returns the secret store of this process. It opens once. `api_key`,
+/// `doctor` and `kifune init` share it. It prints nothing.
 pub fn secret_store(d: &Dirs) -> &'static dyn SecretStore {
-    static STORE: OnceLock<Box<dyn SecretStore>> = OnceLock::new();
-    STORE
-        .get_or_init(|| secrets::open_default(&d.config))
-        .as_ref()
+    opened_store(d).0.as_ref()
+}
+
+/// Returns the fallback note of the secret store, or `None` for the OS
+/// store. Only `kifune init` prints it.
+pub fn secret_store_note(d: &Dirs) -> Option<String> {
+    opened_store(d).1.clone()
 }
 
 /// Returns the dir of the v1 `api-key` file: `<KIFUNE_HOME>` when that is

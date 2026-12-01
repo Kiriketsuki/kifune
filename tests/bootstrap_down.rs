@@ -91,13 +91,20 @@ fn hostile_id_is_refused_before_any_call() {
     assert!(boat.calls().is_empty());
 }
 
+fn mine(id: &str) -> (String, Option<String>) {
+    (id.into(), Some(INSTALL_ID.into()))
+}
+
 #[test]
 fn down_all_covers_state_and_labelled_orphans() {
     let ev = events();
     let (boat, t3, tmp) = (FakeBoat::new(&ev), FakeT3::new(&ev), TempStore::new());
     track(&tmp, "bx_tracked1", Some(ENV_ID));
-    *boat.labelled.lock().unwrap() = vec!["bx_tracked1".into(), "bx_orphan02".into()];
-    assert_eq!(down::run_with(&boat, &t3, &tmp.store, "all").unwrap(), 0);
+    *boat.labelled.lock().unwrap() = vec![mine("bx_tracked1"), mine("bx_orphan02")];
+    assert_eq!(
+        down::run_with(&boat, &t3, &tmp.store, INSTALL_ID, "all").unwrap(),
+        0
+    );
     let mut deleted: Vec<String> = boat
         .calls()
         .into_iter()
@@ -117,8 +124,59 @@ fn down_all_reports_a_failure_with_exit_one() {
     let (boat, t3, tmp) = (FakeBoat::new(&ev), FakeT3::new(&ev), TempStore::new());
     track(&tmp, SANDBOX_ID, None);
     boat.fail("delete");
-    assert_eq!(down::run_with(&boat, &t3, &tmp.store, "all").unwrap(), 1);
+    assert_eq!(
+        down::run_with(&boat, &t3, &tmp.store, INSTALL_ID, "all").unwrap(),
+        1
+    );
     assert_eq!(ids(&tmp), [SANDBOX_ID]);
+}
+
+#[test]
+fn down_all_leaves_other_installs_and_legacy_sandboxes() {
+    let ev = events();
+    let (boat, t3, tmp) = (FakeBoat::new(&ev), FakeT3::new(&ev), TempStore::new());
+    *boat.labelled.lock().unwrap() = vec![
+        mine("bx_orphan02"),
+        ("bx_theirs01".into(), Some("fedcba9876543210".into())),
+        ("bx_legacy01".into(), None),
+    ];
+    assert_eq!(
+        down::run_with(&boat, &t3, &tmp.store, INSTALL_ID, "all").unwrap(),
+        0
+    );
+    let deleted: Vec<String> = boat
+        .calls()
+        .into_iter()
+        .filter_map(|c| match c {
+            Call::Delete(id) => Some(id),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(deleted, ["bx_orphan02"]);
+}
+
+#[test]
+fn down_all_with_no_install_id_deletes_only_tracked() {
+    let ev = events();
+    let (boat, t3, tmp) = (FakeBoat::new(&ev), FakeT3::new(&ev), TempStore::new());
+    track(&tmp, "bx_tracked1", None);
+    *boat.labelled.lock().unwrap() = vec![
+        ("bx_legacy01".into(), None),
+        ("bx_blank001".into(), Some(String::new())),
+    ];
+    assert_eq!(
+        down::run_with(&boat, &t3, &tmp.store, "", "all").unwrap(),
+        0
+    );
+    let deleted: Vec<String> = boat
+        .calls()
+        .into_iter()
+        .filter_map(|c| match c {
+            Call::Delete(id) => Some(id),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(deleted, ["bx_tracked1"]);
 }
 
 #[test]

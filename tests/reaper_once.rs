@@ -3,7 +3,7 @@
 #[path = "mcp_fakes/mod.rs"]
 mod fakes;
 
-use fakes::{FakeBoat, FakeT3, Log, TempDir, calls, entry};
+use fakes::{FakeBoat, FakeT3, INSTALL_ID, Log, TempDir, calls, entry};
 use kifune::commands::reap::{ReapDeps, reap_once};
 use kifune::config::Config;
 use kifune::reaper::parse_rfc3339;
@@ -29,9 +29,22 @@ fn seed(dir: &TempDir, entries: Vec<kifune::state::Entry>) {
 }
 
 fn pass(boat: &FakeBoat, log: &Log, dir: &TempDir) -> kifune::Result<Vec<String>> {
+    pass_as(INSTALL_ID, boat, log, dir)
+}
+
+/// Runs one pass as the install `install_id`.
+fn pass_as(
+    install_id: &str,
+    boat: &FakeBoat,
+    log: &Log,
+    dir: &TempDir,
+) -> kifune::Result<Vec<String>> {
     let t3 = FakeT3 { log: log.clone() };
     let store = dir.store();
-    let cfg = Config::default();
+    let cfg = Config {
+        install_id: install_id.into(),
+        ..Config::default()
+    };
     let deps = ReapDeps {
         boat,
         t3: &t3,
@@ -123,6 +136,41 @@ fn orphan_sandbox_is_deleted_after_the_grace_period() {
     assert!(log_calls.contains(&"boat.delete bx_orphan01".to_string()));
     assert!(!log_calls.contains(&"boat.delete bx_young001".to_string()));
     assert!(!log_calls.iter().any(|c| c.starts_with("t3.unlink")));
+}
+
+#[test]
+fn untracked_sandboxes_of_other_installs_and_legacy_ones_are_left() {
+    let (log, dir) = (Log::default(), TempDir::new("reap-foreign"));
+    let boat = FakeBoat::new(&log)
+        .with_install("bx_theirs01", OLD, Some("fedcba9876543210"))
+        .with_install("bx_legacy01", OLD, None);
+    let done = pass(&boat, &log, &dir).unwrap();
+    assert!(done.is_empty(), "{done:?}");
+    assert!(!calls(&log).iter().any(|c| c.starts_with("boat.delete")));
+}
+
+#[test]
+fn an_empty_install_id_sweeps_no_untracked_sandbox() {
+    let (log, dir) = (Log::default(), TempDir::new("reap-noid"));
+    let boat = FakeBoat::new(&log)
+        .with_install("bx_legacy01", OLD, None)
+        .with_install("bx_blank001", OLD, Some(""));
+    let done = pass_as("", &boat, &log, &dir).unwrap();
+    assert!(done.is_empty(), "{done:?}");
+    assert!(!calls(&log).iter().any(|c| c.starts_with("boat.delete")));
+}
+
+#[test]
+fn tracked_sandbox_without_an_install_label_is_not_gone() {
+    let (log, dir) = (Log::default(), TempDir::new("reap-oldtracked"));
+    let id = "bx_aaaa0001";
+    seed(&dir, vec![entry(id, now() - 30 * MIN, None, false)]);
+    let boat = FakeBoat::new(&log)
+        .with_install(id, OLD, None)
+        .with_exec(id, BUSY_LIST);
+    let done = pass(&boat, &log, &dir).unwrap();
+    assert_eq!(done, vec![format!("busy {id}")]);
+    assert_eq!(tracked(&dir), [id]);
 }
 
 #[test]

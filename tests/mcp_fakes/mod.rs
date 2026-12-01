@@ -15,6 +15,10 @@ use kifune::t3::{LinkedEnv, T3Cli};
 
 pub type Log = Arc<Mutex<Vec<String>>>;
 
+/// The install id of the test configs. `with_sandbox` labels each sandbox
+/// with it.
+pub const INSTALL_ID: &str = "0123456789abcdef";
+
 /// The boat fake. Each exec reply is keyed by sandbox id. A missing reply
 /// gives an exec error.
 #[derive(Default)]
@@ -36,11 +40,21 @@ impl FakeBoat {
     }
 
     pub fn with_sandbox(self, id: &str, created_at: &str) -> FakeBoat {
+        self.with_install(id, created_at, Some(INSTALL_ID))
+    }
+
+    /// Adds a `kifune=1` sandbox with the given `kifune-install` label, or
+    /// with none for a sandbox of an older kifune.
+    pub fn with_install(self, id: &str, created_at: &str, install: Option<&str>) -> FakeBoat {
+        let mut labels = BTreeMap::from([("kifune".to_string(), "1".to_string())]);
+        if let Some(i) = install {
+            labels.insert(kifune::install::INSTALL_LABEL.into(), i.into());
+        }
         self.sandboxes.lock().unwrap().push(Sandbox {
             id: id.into(),
             state: "idle".into(),
             created_at: Some(created_at.into()),
-            labels: BTreeMap::from([("kifune".into(), "1".into())]),
+            labels,
             ..Sandbox::default()
         });
         self

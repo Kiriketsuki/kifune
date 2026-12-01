@@ -113,6 +113,7 @@ struct Setup {
     t3: Result<(bool, &'static str)>,
     gh_active: Option<&'static str>,
     expiry: Option<KeyExpiry>,
+    secret_store: Option<String>,
 }
 
 impl Setup {
@@ -129,6 +130,7 @@ impl Setup {
             t3: Ok((true, "0.1.13")),
             gh_active: Some("other-user"),
             expiry: None,
+            secret_store: None,
         }
     }
 
@@ -151,6 +153,7 @@ impl Setup {
             gh: &Gh,
             gh_active: self.gh_active.map(str::to_string),
             store: Ok(temp_store()),
+            secret_store: self.secret_store,
             key_expiry: &lookup,
             now: NOW,
         };
@@ -497,4 +500,32 @@ fn supported_nightly_passes_unredacted() {
         line_of(&out, "t3 version"),
         "PASS t3 version: 0.1.14-nightly.20261201.5530"
     );
+}
+
+#[test]
+fn file_secret_store_is_an_info_line() {
+    let dir = std::path::Path::new("/cfg/kifune");
+    let setup = Setup {
+        secret_store: Some(kifune::secrets::store_info("file", dir)),
+        ..Setup::healthy()
+    };
+    let all = setup.checks();
+    let out = doctor::render(&all);
+    let want = format!(
+        "INFO secret store: file {}",
+        dir.join(kifune::secrets::SECRETS_DIR).display()
+    );
+    assert!(out.contains(&want), "{out}");
+    assert_eq!(doctor::exit_code(&all), 0);
+    let doc = doctor::to_json(&all);
+    let line = doc["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["name"] == "secret store")
+        .unwrap()
+        .clone();
+    assert_eq!(line["status"], "INFO");
+    assert!(line["fix"].is_null());
+    assert_eq!(kifune::secrets::store_info("os", dir), "os");
 }

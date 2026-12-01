@@ -19,6 +19,7 @@ fn test_config() -> Config {
     Config {
         allowed_owners: vec!["octo-user".into()],
         github_user: "octo-user".into(),
+        install_id: fakes::INSTALL_ID.into(),
         ..Config::default()
     }
 }
@@ -327,6 +328,46 @@ fn list_exec_and_down_act_only_on_kifune_sandboxes() {
         1
     );
     assert!(calls(&log).contains(&"boat.delete bx_aaaa0001".to_string()));
+}
+
+#[test]
+fn tools_leave_other_installs_and_show_legacy_in_the_list() {
+    let log = Log::default();
+    let old = "2026-12-01T11:00:00Z";
+    let boat = FakeBoat::new(&log)
+        .with_sandbox("bx_aaaa0001", old)
+        .with_install("bx_theirs01", old, Some("fedcba9876543210"))
+        .with_install("bx_legacy01", old, None);
+    let lines = [
+        call(1, "boat_list", json!({})),
+        call(
+            2,
+            "boat_exec",
+            json!({"sandbox_id": "bx_theirs01", "command": "ls"}),
+        ),
+        call(3, "boat_down", json!({"sandbox_id": "bx_theirs01"})),
+        call(4, "boat_down", json!({"sandbox_id": "all"})),
+    ];
+    let out = session(boat, &log, &lines);
+    let list = text_of(&out[0]);
+    assert!(list.contains("bx_aaaa0001"), "{list}");
+    assert!(!list.contains("bx_theirs01"), "{list}");
+    let rows: Value = serde_json::from_str(&list).unwrap();
+    let legacy = rows
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["sandboxId"] == "bx_legacy01")
+        .unwrap();
+    assert_eq!(legacy["legacy"], true);
+    assert_eq!(out[1]["result"]["isError"], true);
+    assert_eq!(out[2]["result"]["isError"], true);
+    assert_eq!(out[3]["result"]["isError"], false);
+    let deletes: Vec<String> = calls(&log)
+        .into_iter()
+        .filter(|c| c.starts_with("boat.delete"))
+        .collect();
+    assert_eq!(deletes, ["boat.delete bx_aaaa0001"]);
 }
 
 /// A reader that waits before it reports EOF, so the reaper thread gets

@@ -3,7 +3,7 @@
 
 mod init_support;
 
-use init_support::{FakeClient, World, scripted, secret};
+use init_support::{FakeClient, World, install_id, scripted, secret};
 use kifune::boatcli::BoatEnv;
 use kifune::clients::Entry;
 use kifune::commands::init::Options;
@@ -27,6 +27,7 @@ fn second_init_changes_nothing() {
     let second = w.run(&scripted(), &[]);
     assert_eq!(second.code, 0, "{}\n{}", second.out, second.err);
     assert_eq!(w.config_bytes().unwrap(), bytes, "config bytes differ");
+    assert_eq!(w.ids_made.get(), 1, "one install id");
     assert_eq!(w.boat.mints.get(), 1, "one key mint");
     assert_eq!(w.boat.env_news.get(), 1, "one env create");
     assert_eq!(w.claude.adds.get(), 1);
@@ -467,4 +468,53 @@ fn bad_boat_environment_name_exits_two() {
     let r = w.run(&opts, &[]);
     assert_eq!(r.code, 2);
     assert!(w.config_bytes().is_none());
+}
+
+#[test]
+fn init_writes_an_install_id_once() {
+    let w = World::new("installid");
+    assert_eq!(w.run(&scripted(), &[]).code, 0);
+    let read =
+        || -> serde_json::Value { serde_json::from_slice(&w.config_bytes().unwrap()).unwrap() };
+    assert_eq!(read()["install_id"], install_id(1));
+    let mut other = scripted();
+    other.allow_owners = vec!["octo-org".into()];
+    assert_eq!(w.run(&other, &[]).code, 0);
+    assert_eq!(read()["install_id"], install_id(1), "the id never changes");
+    assert_eq!(w.ids_made.get(), 1);
+}
+
+#[test]
+fn init_keeps_an_existing_install_id() {
+    let w = World::new("keepid");
+    std::fs::create_dir_all(w.config_dir()).unwrap();
+    std::fs::write(
+        w.config_path(),
+        "{\"version\": 2, \"install_id\": \"abcdef0123456789\"}",
+    )
+    .unwrap();
+    assert_eq!(w.run(&scripted(), &[]).code, 0);
+    let v: serde_json::Value = serde_json::from_slice(&w.config_bytes().unwrap()).unwrap();
+    assert_eq!(v["install_id"], "abcdef0123456789");
+    assert_eq!(w.ids_made.get(), 0);
+}
+
+#[test]
+fn init_prints_the_secret_store_note() {
+    let mut w = World::new("storenote");
+    w.store_note = Some("kifune: OS credential store unavailable (x), using /s (mode 600)".into());
+    let r = w.run(&scripted(), &[]);
+    assert_eq!(
+        r.code, 0,
+        "{}
+{}",
+        r.out, r.err
+    );
+    assert!(
+        r.err.contains("OS credential store unavailable"),
+        "{}",
+        r.err
+    );
+    let quiet = World::new("nonote").run(&scripted(), &[]);
+    assert!(!quiet.err.contains("OS credential store"), "{}", quiet.err);
 }

@@ -16,14 +16,17 @@ use kifune::bootstrap::{self, Deps, UpOutcome};
 use kifune::config::Config;
 use kifune::github::GitHubToken;
 use kifune::guard;
+use kifune::install::INSTALL_LABEL;
 use kifune::state::Store;
 use kifune::t3::{LinkedEnv, T3Cli};
 use kifune::{Error, Result};
 
 pub const SANDBOX_ID: &str = "bx_test0001";
+/// The install id of the test config.
+pub const INSTALL_ID: &str = "0123456789abcdef";
 pub const HOST_URL: &str = "https://box-node-abc-3773.on.boat.dev";
 pub const ENV_ID: &str = "env-1";
-pub const PROJECT_ID: &str = "79a4c413-0177-4715-8418-3b249c70ccc0";
+pub const PROJECT_ID: &str = "00000000-0000-4000-8000-000000000004";
 pub const GH_TOKEN: &str = "ghs_FAKETOKEN_abcdef123456";
 pub const CREDENTIAL: &str = "PAIRCRED-XYZ-987";
 /// The marker line that the fake `gh api user` prints on the sandbox.
@@ -81,7 +84,9 @@ pub struct FakeBoat {
     pub fail_method: Mutex<Option<String>>,
     /// Makes an exec whose command holds this text fail with a boat error.
     pub fail_exec_on: Mutex<Option<String>>,
-    pub labelled: Mutex<Vec<String>>,
+    /// The `kifune=1` sandboxes that `list_labelled` returns: the id and
+    /// the `kifune-install` label, if any.
+    pub labelled: Mutex<Vec<(String, Option<String>)>>,
 }
 
 impl FakeBoat {
@@ -180,8 +185,11 @@ impl BoatApi for FakeBoat {
         let ids = self.labelled.lock().unwrap().clone();
         Ok(ids
             .into_iter()
-            .map(|id| Sandbox {
+            .map(|(id, install)| Sandbox {
                 id,
+                labels: install
+                    .map(|i| BTreeMap::from([(INSTALL_LABEL.to_string(), i)]))
+                    .unwrap_or_default(),
                 ..sandbox("idle")
             })
             .collect())
@@ -369,6 +377,7 @@ pub fn signin_off_config() -> Config {
     Config {
         allowed_owners: vec!["octo-user".into()],
         github_user: "octo-user".into(),
+        install_id: INSTALL_ID.into(),
         ..Config::default()
     }
 }

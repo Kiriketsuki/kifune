@@ -170,6 +170,18 @@ cr_list_label() {
   printf '%s' "$reply" | jq -r '.sandboxes[]?.id'
 }
 
+# cr_list_unowned KEY -> prints the id of each sandbox with label KEY=1 and no
+# kifune-install label, one per line. An older kifune made such a sandbox,
+# and kifune list on every install shows it.
+cr_list_unowned() {
+  local label="$1" reply
+  reply="$(cr_api GET "/sandboxes?label=$label%3D1&limit=100" "")" || {
+    echo "cleanroom: list failed, HTTP $(cat "$CR_TMP/status")" >&2
+    return 1
+  }
+  printf '%s' "$reply" | jq -r '.sandboxes[]? | select((.labels // {}) | has("kifune-install") | not) | .id'
+}
+
 # cr_exec ID TIMEOUT_S COMMAND [ENV_JSON_FILE]
 # Runs COMMAND in a POSIX shell on the sandbox. Prints its stdout, copies its
 # stderr to our stderr, and returns its exit code (124 on a timeout, 125 on

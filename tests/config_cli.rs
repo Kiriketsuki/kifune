@@ -98,6 +98,39 @@ fn config_show_reports_value_and_layer() {
 }
 
 #[test]
+fn config_show_reports_the_install_id_and_never_adds_one() {
+    let shown_id = |home: &TempDir| -> (Value, Value) {
+        let out = run(&mut kifune(home, &["config", "show", "--json"]));
+        assert_eq!(out.status.code(), Some(0), "{out:?}");
+        let shown: Value = serde_json::from_slice(&out.stdout).unwrap();
+        let row = shown["keys"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|k| k["key"] == "install_id")
+            .unwrap()
+            .clone();
+        (row["value"].clone(), row["layer"].clone())
+    };
+    let with_id = TempDir::new("cli-show-id");
+    with_id.write(
+        "config.json",
+        r#"{"version": 2, "allowed_owners": ["octo-user"], "github_user": "octo-user", "install_id": "0123456789abcdef"}"#,
+    );
+    assert_eq!(
+        shown_id(&with_id),
+        (Value::from("0123456789abcdef"), Value::from("file"))
+    );
+    let without = TempDir::new("cli-show-noid");
+    let path = without.write("config.json", INIT_FILE);
+    assert_eq!(
+        shown_id(&without),
+        (Value::from(""), Value::from("default"))
+    );
+    assert_eq!(std::fs::read_to_string(path).unwrap(), INIT_FILE);
+}
+
+#[test]
 fn config_show_runs_before_init() {
     let home = TempDir::new("cli-show-new");
     let out = run(&mut kifune(&home, &["config", "show"]));

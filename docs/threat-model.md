@@ -222,8 +222,11 @@ running.
   - The reaper deletes a sandbox that is idle longer than `idle_minutes`
     (default 10), a never-used sandbox older than 3 x `idle_minutes`, and any
     sandbox past `ttl_minutes` (default 60, at most 10080).
-  - The reaper also deletes a sandbox with the label `kifune=1` that state does
-    not track, after a 10-minute grace period.
+  - The reaper also deletes a sandbox with this install's `kifune-install`
+    label that state does not track, after a 10-minute grace period. It
+    never deletes an untracked sandbox of another install on the same boat
+    account, or one with no install label from an older kifune. `kifune list`
+    shows the second kind under a note, and `kifune down <id>` deletes it.
   - The reaper runs every 60 s inside `kifune mcp`, and once on each
     `kifune reap`. It does not run when no MCP session is open.
   - kifune creates each sandbox with a boat TTL of `ttl_minutes`. boat stops

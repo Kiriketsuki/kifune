@@ -146,6 +146,16 @@ impl Store {
     }
 }
 
+/// Runs `f` while this process holds the lock file `lock`. The config
+/// migration uses it, so two kifune processes never write two install ids.
+pub fn with_lock<T>(lock: &Path, f: impl FnOnce() -> Result<T>) -> Result<T> {
+    if let Some(parent) = lock.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let _lock = LockGuard::acquire(lock, LOCK_TIMEOUT)?;
+    f()
+}
+
 fn read_state(path: &Path) -> Result<State> {
     let text = match fs::read_to_string(path) {
         Ok(text) => text,

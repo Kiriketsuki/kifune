@@ -30,11 +30,26 @@ The sandbox clones from GitHub, not from your disk. Push your changes first.
 
 ## Requirements
 
+You need two things:
+
 - The T3 Code desktop app, with Settings > Labs > Linked environments on.
-- A boat.dev account on a paid plan or a trial.
-- The GitHub CLI `gh`, signed in to the account that owns your repos.
-- The boat CLI `boat`. Only `kifune init` uses it, to sign in and to create
-  the boat environment and the API key.
+- A boat API key. Create one in the boat dashboard, or let `kifune init`
+  create one with the boat CLI. The key needs a boat.dev account on a paid
+  plan or a trial.
+
+Two tools are optional:
+
+- The boat CLI `boat`. `kifune init` uses it to create the boat environment
+  and an API key when you give no key. `kifune doctor` uses it to read the
+  key expiry. `kifune uninstall` uses it to revoke the key. Without it,
+  pass the key with `KIFUNE_BOAT_API_KEY` or `--boat-api-key-stdin`.
+
+With your own key, `kifune init` does not create or configure the boat
+environment. The environment that the `environment` key names (default
+`kifune`) must exist, with the settings that the Quickstart lists. A scoped
+key works only for its own environment.
+- The GitHub CLI `gh`. kifune needs it only to clone a private repo, or when
+  `gh_signin` is true. A public repo needs no `gh` and no GitHub login.
 
 ## Install
 
@@ -56,7 +71,13 @@ and `aarch64-apple-darwin`.
 Update an installed copy with `kifune self-update`. It downloads the newest
 release for your platform, checks its SHA-256, and replaces the binary. On
 Windows it renames the running binary to `kifune.old.exe` first, and deletes
-that file on the next start.
+that file on the next start. `kifune self-update --check` only reports
+whether a newer release exists, and changes nothing.
+
+`KIFUNE_UPDATE_BASE` replaces the GitHub API URL of this repo that
+`self-update` reads releases from. The default is
+`https://api.github.com/repos/Kiriketsuki/kifune`. Tests set it to a local
+server.
 
 ### Build from source
 
@@ -97,13 +118,16 @@ cargo test
 
 `kifune init` asks a few questions and does the setup:
 
-- boat: it signs you in with `boat login` if needed. It creates or reuses a
-  boat environment named `kifune`. That environment has GitHub off, agent
-  logins on, secrets off, boat credentials off, and inbound set to boat-only.
-  Then it creates an API key with the `ci` preset, limited to that
-  environment, with a 90-day TTL.
-- GitHub: it sets `github_user` to your `gh` login, and `allowed_owners` to
-  that login.
+- boat key: with `KIFUNE_BOAT_API_KEY` or `--boat-api-key-stdin`, it checks
+  that key with one boat API call and stores it. Without a key, it uses the
+  boat CLI. It signs you in with `boat login` if needed. It creates or
+  reuses a boat environment named `kifune`. That environment has GitHub off,
+  agent logins on, secrets off, boat credentials off, and inbound set to
+  boat-only. Then it creates an API key with the `ci` preset, limited to
+  that environment, with a 90-day TTL.
+- GitHub: it sets `github_user` from `--github-user`, the config, the active
+  `gh` login, or a question, in that order. It sets `allowed_owners` to that
+  login, unless you pass `--allow-owner`.
 - T3: it finds the T3 CLI, checks its version, and checks that linked
   environments are on. If they are off, it prints the setting path and stops.
 - MCP: it registers `kifune mcp` at user scope in Claude Code and in Codex,
@@ -111,18 +135,34 @@ cargo test
 - Safety: it lists the risky defaults (a public T3 port and a full-access
   link) and asks before it writes them. It asks whether to sign `gh` in on
   the sandbox. The default is no.
+- Install id: it writes a random `install_id` to the config. See
+  [Install id](#install-id).
 
 Run `kifune init` again at any time. With the same inputs, it changes nothing,
-creates no new key, and adds no second MCP entry.
+creates no new key, adds no second MCP entry, and keeps the same install id.
+`kifune init --print-plan` prints what it would do and changes nothing.
 
 For scripts, use `kifune init --non-interactive`. It takes the boat key from
 `KIFUNE_BOAT_API_KEY` or from `--boat-api-key-stdin`, the GitHub account from
 `--github-user`, and the owners from `--allow-owner` (repeat the flag for more
 than one owner).
 
-`kifune doctor` prints one line per check: PASS or FAIL. Each FAIL line ends
-with `fix: <command>`, the exact command that fixes it. `kifune doctor --json`
-prints `{"checks": [{"name", "status", "detail", "fix"}]}`.
+`kifune doctor` prints one line per check, with the status PASS, WARN, FAIL
+or INFO:
+
+- A FAIL line ends with `fix: <command>`, the exact command that fixes it.
+  Any FAIL line makes doctor exit with code 1.
+- A WARN line also ends with `fix: <command>`. It does not change the exit
+  code. For example, doctor warns when the boat key expires within 14 days.
+- An INFO line only reports a fact. It has no fix and does not change the
+  exit code. The INFO lines name the active local `gh` account, whether a
+  private repo can get a GitHub token, and the secret store, for example
+  `INFO secret store: file /home/user/.config/kifune/secrets`.
+
+`kifune doctor --json` prints
+`{"checks": [{"name", "status", "detail", "fix"}], "ok": true}`. The
+`checks` list holds the INFO entries too, with `"fix": null`. `ok` is false
+when any check fails.
 
 ### The agent flow
 
@@ -163,8 +203,8 @@ kifune down all
 | `kifune reap` | Run one reaper pass |
 | `kifune exec <id> -- <cmd...>` | Run a command on a sandbox |
 | `kifune mcp` | Serve MCP over stdio, with the reaper every 60 s |
-| `kifune self-update` | Replace the binary with the newest release |
-| `kifune uninstall [--yes]` | Remove kifune setup from this machine |
+| `kifune self-update [--check]` | Replace the binary with the newest release, or only check for one |
+| `kifune uninstall [--yes] [--print-plan]` | Remove kifune setup from this machine |
 
 `up`, `down`, `exec`, `list` and `mcp` refuse to run before `kifune init`.
 The error message names `kifune init`.
@@ -218,6 +258,7 @@ values as you type.
 | `t3_access` | `"full-access"` | `read-only`, `approval-required`, `auto-accept-edits`, `auto`, `full-access` |
 | `base_snapshot` | `null` | A boat snapshot name to start each sandbox from |
 | `api_base` | `"https://boat.dev/api/v1"` | An `https://` URL. Plain `http://` only for a loopback host |
+| `install_id` | none, set by `init` | 16 lowercase hex characters. See [Install id](#install-id) |
 
 An unknown key is an error, so a typo fails at once.
 
@@ -235,7 +276,8 @@ Example:
   "environment": "kifune",
   "t3_access": "full-access",
   "base_snapshot": null,
-  "api_base": "https://boat.dev/api/v1"
+  "api_base": "https://boat.dev/api/v1",
+  "install_id": "0123456789abcdef"
 }
 ```
 
@@ -243,9 +285,34 @@ Example:
 
 kifune keeps the boat API key in the OS credential store, under service
 `kifune` and account `boat-api-key`. If no store works, it writes the key to
-a file with mode 600 in the config directory, and prints a warning.
-`KIFUNE_BOAT_API_KEY` always wins over the store. `BOAT_API_KEY` is a
-fallback.
+a file with mode 600 in the `secrets` directory of the config directory.
+Linux always uses this file. `kifune init` prints a warning when it uses the
+file, and `kifune doctor` shows the store as an INFO line. Other commands
+print nothing about the store. `KIFUNE_BOAT_API_KEY` always wins over the
+store. `BOAT_API_KEY` is a fallback.
+
+### Install id
+
+`kifune init` writes a random `install_id` of 16 hex characters to the
+config, once. A later `init` keeps it. `kifune up` puts it on each new
+sandbox as the boat label `kifune-install=<id>`.
+
+`kifune list`, the reaper, `kifune down all` and the MCP tools act on the
+sandboxes in the local state file, whatever their labels. Of the other
+`kifune=1` sandboxes on the boat account, they act only on those with this
+install's label. Two machines can then share one boat account, and neither
+deletes or lists the sandboxes of the other. `kifune down <id>` still deletes any one sandbox
+that you name.
+
+A config from an older kifune has no `install_id`. The first `up`, `down`,
+`list`, `reap`, `exec` or `mcp` run adds one to the file and prints the id.
+`kifune doctor` and `kifune config show` do not add the install id. If kifune
+cannot write the file, it prints the error, and `up` refuses until
+`kifune init` adds the id.
+
+A sandbox from an older kifune has no install label. `kifune list` shows it
+under a note, and the reaper leaves it alone. Delete it with
+`kifune down <id>`.
 
 ### GitHub
 
@@ -318,8 +385,9 @@ Three limits stop a forgotten sandbox:
   (default 10). It deletes a sandbox that never ran a thread after 3 x
   `idle_minutes`.
 - The reaper deletes any sandbox past `ttl_minutes` (default 60). It also
-  deletes a sandbox with the label `kifune=1` that kifune does not track,
-  after a 10-minute grace period.
+  deletes a sandbox with this install's `kifune-install` label that kifune
+  does not track, after a 10-minute grace period. It never deletes an
+  untracked sandbox of another install or one with no install label.
 - kifune creates each sandbox with a boat TTL of `ttl_minutes`, so boat stops
   it even when no reaper runs.
 
@@ -340,7 +408,10 @@ After you confirm, it does this:
 3. It deletes the key from the credential store.
 4. It deletes the kifune config and state.
 
-`kifune uninstall --yes` skips the confirmation. Delete the binary after that.
+`kifune uninstall --yes` skips the confirmation. `kifune uninstall
+--print-plan` prints what it would do and changes nothing. Uninstall does not
+delete any sandbox, so run `kifune down all` first. Delete the binary after
+that.
 
 ## Measured behaviour
 

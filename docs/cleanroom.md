@@ -129,12 +129,14 @@ The exit code is 0 only when every run passed.
 If the scripts lost their exec bit (for example after a checkout on
 Windows), run them with `bash scripts/cleanroom.sh`.
 
-### Precondition: no other kifune sandbox
+### Precondition: no sandbox of an older kifune
 
-`kifune list` inside the clean room lists every `kifune=1` sandbox of the
-`kifune` environment, not only its own. If one of your own kifune sandboxes
-is live, the `list` step fails. The run prints a warning at its start when
-it sees one. Run `kifune down all` on your machines before the release gate.
+`kifune list` inside the clean room shows the sandboxes of its own install,
+and every `kifune=1` sandbox with no `kifune-install` label. An older kifune
+made such a sandbox. If one is live, the `list` step fails. The run prints a
+warning at its start when it sees one. A sandbox of a current kifune on your
+machines has its own install label, so the clean room does not list it.
+Delete each old sandbox with `kifune down <id>` before the release gate.
 
 ## Cleanup
 

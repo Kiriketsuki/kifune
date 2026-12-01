@@ -12,6 +12,7 @@ use crate::boat::{self, CreateSandbox, ExecRequest};
 use crate::config::Config;
 use crate::error::{Error, Result};
 use crate::guard::RepoRef;
+use crate::install::INSTALL_LABEL;
 use crate::state::{self, Entry, State};
 
 const READY_TIMEOUT: Duration = Duration::from_secs(180);
@@ -22,7 +23,8 @@ const SERVE_START_EXEC: u32 = 30;
 const SERVE_WAIT_EXEC: u32 = 120;
 
 /// Builds the create request. The idempotency key is unique per `up` run,
-/// and the client reuses it when it retries the same request.
+/// and the client reuses it when it retries the same request. The
+/// `kifune-install` label marks the sandbox as one of this install's.
 pub fn create_request(cfg: &Config, repo: &RepoRef) -> CreateSandbox {
     let nanos = UNIX_EPOCH.elapsed().map_or(0, |d| d.as_nanos());
     let labels = BTreeMap::from([
@@ -31,6 +33,7 @@ pub fn create_request(cfg: &Config, repo: &RepoRef) -> CreateSandbox {
             "kifune.repo".to_string(),
             format!("{}.{}", repo.owner, repo.name),
         ),
+        (INSTALL_LABEL.to_string(), cfg.install_id.clone()),
     ]);
     CreateSandbox {
         sandbox_type: cfg.sandbox_type.clone(),

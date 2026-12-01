@@ -72,6 +72,11 @@ pub struct Deps<'a> {
     /// Names where `env_key` came from, for the output.
     pub env_key_source: &'static str,
     pub store: &'a dyn SecretStore,
+    /// The fallback note of the secret store, such as the Linux file store
+    /// note. Only `init` prints it.
+    pub store_note: Option<String>,
+    /// Makes a new install id. `init` calls it only when the config has none.
+    pub new_install_id: &'a dyn Fn() -> Result<String>,
     pub verify_key: VerifyKey<'a>,
     /// `None` when the boat CLI is not on PATH.
     pub boat_cli: Option<&'a dyn BoatCli>,
@@ -136,6 +141,9 @@ pub fn run_with(opts: &Options, d: &mut Deps) -> i32 {
 }
 
 fn flow(opts: &Options, d: &mut Deps) -> Flow<i32> {
+    if let Some(note) = &d.store_note {
+        let _ = writeln!(d.err, "{note}");
+    }
     if opts.print_plan {
         let _ = writeln!(
             d.out,

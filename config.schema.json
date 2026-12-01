@@ -73,6 +73,12 @@
       "type": "string",
       "pattern": "^(https://|http://(127\\.0\\.0\\.1|localhost|\\[::1\\])([:/]|$))",
       "default": "https://boat.dev/api/v1"
+    },
+    "install_id": {
+      "description": "The random id of this install. kifune init writes it once. kifune labels each sandbox with it and acts only on sandboxes with this id.",
+      "type": "string",
+      "pattern": "^([0-9a-f]{16})?$",
+      "default": ""
     }
   }
 }

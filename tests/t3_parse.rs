@@ -26,7 +26,7 @@ exit /b %t3_exit%
 
 const LINK_OUT: &str = "Linked box-node-0000000000000001 (00000000-0000-4000-8000-000000000001) with approval-required access, until 2026-12-31T03:18:56.245Z.\n";
 
-const LIST_JSON: &str = r#"[{"environmentId":"5ce5805b-1111-2222-3333-444455556666","label":"sample-host","urls":["https://prod-abc.t3coderelay.com"],"access":"full-access","linkedAt":"2026-11-20T07:11:58.470Z","expiresAt":"2026-12-29T13:51:31.083Z","lastReachedAt":"2026-11-29T13:56:20.910Z","lastError":null,"status":"reachable"}]"#;
+const LIST_JSON: &str = r#"[{"environmentId":"00000000-0000-4000-8000-000000000011","label":"sample-host","urls":["https://prod-abc.t3coderelay.com"],"access":"full-access","linkedAt":"2026-11-20T07:11:58.470Z","expiresAt":"2026-12-29T13:51:31.083Z","lastReachedAt":"2026-11-29T13:56:20.910Z","lastError":null,"status":"reachable"}]"#;
 
 fn env(id: &str, url: &str) -> LinkedEnv {
     LinkedEnv {
@@ -125,7 +125,7 @@ fn parses_real_env_list() {
     assert_eq!(envs.len(), 1);
     assert_eq!(
         envs[0].environment_id,
-        "5ce5805b-1111-2222-3333-444455556666"
+        "00000000-0000-4000-8000-000000000011"
     );
     assert_eq!(envs[0].label.as_deref(), Some("sample-host"));
     assert_eq!(envs[0].urls, vec!["https://prod-abc.t3coderelay.com"]);

@@ -174,7 +174,7 @@ fn list_without_page_info_is_one_page() {
 #[test]
 fn bad_id_is_refused_before_any_request() {
     let (fake, boat) = Fake::with(vec![]);
-    for id in ["../x", "bx_example1/../..", "bx_example1", ""] {
+    for id in ["../x", "bx_example1/../..", "bx_EXAMPLE1", ""] {
         assert!(matches!(boat.get(id), Err(Error::Usage(_))));
         assert!(matches!(boat.delete(id), Err(Error::Usage(_))));
         assert!(matches!(boat.exec(id, &exec_req(1)), Err(Error::Usage(_))));

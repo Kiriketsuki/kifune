@@ -4,6 +4,12 @@
 //! background thread calls it on every tick. It gathers the inputs, runs
 //! the pure `reaper::decide`, and tears down through `bootstrap::down`, which
 //! unlinks, deletes and forgets in that order.
+//!
+//! A tracked sandbox is always this install's, because `state.json` is
+//! local. The untracked sweep deletes only a sandbox whose install label
+//! holds this install's id. It never touches a sandbox of another install
+//! on the same boat account, or a sandbox with no install label from an
+//! older kifune. See `crate::install`.
 
 use std::collections::BTreeMap;
 
@@ -11,6 +17,7 @@ use crate::boat::{BoatApi, HttpBoat, Sandbox};
 use crate::bootstrap;
 use crate::config::{self, Config};
 use crate::error::{Result, redact};
+use crate::install;
 use crate::reaper::{self, Action, Probe};
 use crate::state::{self, Entry, Store};
 use crate::t3::{ProcessT3, T3Cli};
@@ -76,6 +83,7 @@ pub fn reap_once(d: &ReapDeps) -> Result<Vec<String>> {
     for (id, action) in &actions {
         let reason = match action {
             Action::Reap { reason } => reason.clone(),
+            Action::ReapOrphan if !is_mine(&sandboxes, id, &d.cfg.install_id) => continue,
             Action::ReapOrphan if is_young(&sandboxes, id, d.now) => continue,
             Action::ReapOrphan => "orphan".to_string(),
             Action::Keep | Action::MarkBusy | Action::MarkActive { .. } => continue,
@@ -130,6 +138,14 @@ fn mark_activity(d: &ReapDeps, actions: &[(String, Action)]) -> Result<Vec<Strin
         .iter()
         .map(|(id, _, word)| format!("{word} {id}"))
         .collect())
+}
+
+/// True when the listed sandbox `id` carries this install's label.
+fn is_mine(sandboxes: &[Sandbox], id: &str, install_id: &str) -> bool {
+    sandboxes
+        .iter()
+        .find(|s| s.id == id)
+        .is_some_and(|s| install::is_mine(s, install_id))
 }
 
 /// True when boat created the untracked sandbox less than the grace period

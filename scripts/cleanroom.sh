@@ -225,12 +225,14 @@ run_once() {
     printf 'installer %s\n' "$INSTALLER_URL" >> "$RUN_LOG"
   fi
 
-  # `kifune list` inside the clean room sees every kifune=1 sandbox of the
-  # environment, so a live sandbox of the user makes the list step fail.
+  # `kifune list` inside the clean room shows the sandboxes of its own install
+  # and every kifune=1 sandbox with no install label. A live sandbox of an
+  # older kifune therefore makes the list step fail. A sandbox of another
+  # install has a different kifune-install label, and the list hides it.
   local others
-  others="$(cr_list_label kifune 2>/dev/null | tr '\n' ' ' || true)"
+  others="$(cr_list_unowned kifune 2>/dev/null | tr '\n' ' ' || true)"
   if [ -n "${others// /}" ]; then
-    cr_log "  warning: kifune=1 sandboxes already live in the environment: $others. The list step will fail"
+    cr_log "  warning: kifune=1 sandboxes with no install label are live in the environment: $others. The list step will fail"
   fi
 
   local t=$SECONDS
@@ -336,7 +338,7 @@ echo "no answer after ${i}s"; tail -n 20 ~/t3-serve.log; exit 1' || { fail t3-wa
   local rows
   rows="$(jq 'length' "$CR_TMP/out" 2>/dev/null || echo "?")"
   if [ "$rows" != "0" ]; then
-    printf 'list shows %s other rows (sandboxes of the same environment)\n' "$rows" >> "$RUN_LOG"
+    printf 'list shows %s other rows (sandboxes with no install label)\n' "$rows" >> "$RUN_LOG"
     fail list "list is not empty: $rows rows"
     return 1
   fi
