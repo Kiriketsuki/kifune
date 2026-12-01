@@ -191,7 +191,16 @@ pub fn compute_with(events: &[Event], filter: &Filter, clock: Clock, ctx: &Conte
     let (refused, runs): (Vec<Run>, Vec<Run>) = joined
         .runs
         .into_iter()
-        .filter(|r| keep(filter, ctx, &r.repo, r.started_at, r.tz_offset_min, &r.install_id))
+        .filter(|r| {
+            keep(
+                filter,
+                ctx,
+                &r.repo,
+                r.started_at,
+                r.tz_offset_min,
+                &r.install_id,
+            )
+        })
         .map(|r| Run {
             repo: ctx.repo_name(&r.repo),
             ..r

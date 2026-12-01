@@ -50,10 +50,8 @@ fn temp_dir(tag: &str) -> PathBuf {
         .duration_since(SystemTime::UNIX_EPOCH)
         .unwrap()
         .as_nanos();
-    let dir = std::env::temp_dir().join(format!(
-        "kifune-peers-{tag}-{}-{nanos}",
-        std::process::id()
-    ));
+    let dir =
+        std::env::temp_dir().join(format!("kifune-peers-{tag}-{}-{nanos}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     dir
 }
@@ -68,13 +66,20 @@ fn export_drops_each_reason_and_keeps_the_line() {
     let Body::Explicit(x) = &back[0].body else {
         panic!("the explicit line stays")
     };
-    assert_eq!((x.repo.as_str(), x.reason.as_str()), ("example-org/secret", ""));
+    assert_eq!(
+        (x.repo.as_str(), x.reason.as_str()),
+        ("example-org/secret", "")
+    );
 }
 
 #[test]
 fn a_live_peer_fills_the_cache_and_a_dead_one_reads_it_stale() {
     let dir = temp_dir("cache");
-    let lines = format!("{}\n{}\n", down_line(PEER, "bx_2", 7), down_line(PEER, "bx_3", 8));
+    let lines = format!(
+        "{}\n{}\n",
+        down_line(PEER, "bx_2", 7),
+        down_line(PEER, "bx_3", 8)
+    );
     let live = fake(vec![("kiwork.example.ts.net", Fetch::Lines(lines))]);
     let peers = ["kiwork.example.ts.net".to_string()];
     let got = peers::gather(&peers, &live, &dir, SystemTime::now(), false);
@@ -115,9 +120,20 @@ fn an_older_kifune_gives_a_note_not_a_failure() {
     assert!(note.contains("no stats --export"), "{note}");
     assert!(!note.contains('\n'));
     let f = peers::classify("kiwork", Some(127), String::new(), "kifune: not found");
-    assert_eq!(f, Fetch::Failed("kifune is not on the SSH PATH of kiwork".into()));
-    let f = peers::classify("kiwork", Some(255), String::new(), "ssh: connect: refused\n");
-    assert_eq!(f, Fetch::Failed("ssh to kiwork failed: ssh: connect: refused".into()));
+    assert_eq!(
+        f,
+        Fetch::Failed("kifune is not on the SSH PATH of kiwork".into())
+    );
+    let f = peers::classify(
+        "kiwork",
+        Some(255),
+        String::new(),
+        "ssh: connect: refused\n",
+    );
+    assert_eq!(
+        f,
+        Fetch::Failed("ssh to kiwork failed: ssh: connect: refused".into())
+    );
     let f = peers::classify("kiwork", Some(0), "x\n".into(), "");
     assert_eq!(f, Fetch::Lines("x\n".into()));
 }

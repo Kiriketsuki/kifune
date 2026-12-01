@@ -35,3 +35,32 @@ kifune stats: all time (UTC+08:00)
   untracked     2    3% █▉
   rollback      4    6% ███▊
   median idle before a reap  10m37s
+── Worth it ────────────────────────────────────────────────────────────────────
+  unknown            58 jobs  ~6h06m   moved  $0.07 per laptop-hour
+                   load p50 -  no governor data
+  all machines ~6h06m of job time moved, $0.07 per laptop-hour (estimate)
+── Money ───────────────────────────────────────────────────────────────────────
+  by repo
+    octo-user/sample-repo              $0.18   26 boxes ████████████████████
+    octo-user/other-repo               $0.17   23 boxes ███████████████████▏
+    octo-org/tool-repo                 $0.12   21 boxes ██████████████▎
+  by machine
+    unknown                            $0.47   70 boxes ████████████████████
+  by job kind
+    unset                              $0.47   70 boxes ████████████████████
+  by week
+    week of 2026-11-02      $0.23   34 boxes ██████████████████████████████
+    week of 2026-11-09      $0.21   32 boxes ██████████████████████████▍
+    week of 2026-11-16      $0.03    4 boxes ███▋
+  idle  $0.18 of $0.47 (39%) in 5h13m after the last activity (estimate)
+── Health ──────────────────────────────────────────────────────────────────────
+  step            runs   failed       p50
+  create            68   0   0%     18.8s
+  link              68   0   0%     18.8s
+  clone              2   2 100%         -
+  serve              2   2 100%         -
+  link time by week
+    week of 2026-11-02  p50  37.5s   32 linked ████████████████████████████▏
+    week of 2026-11-09  p50  40.0s   28 linked ██████████████████████████████
+    week of 2026-11-16  p50  35.0s    4 linked ██████████████████████████▎
+  outcomes  pass 0  fail 0  cancel 0  not reported 70

@@ -4,7 +4,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::events::{Body, CostSource, Delegate, Down, DownReason, Event, JobKind, Outcome, StepTime, Up};
+use crate::events::{
+    Body, CostSource, Delegate, Down, DownReason, Event, JobKind, Outcome, StepTime, Up,
+};
 
 /// The repo name for a sandbox that no line names.
 pub const UNKNOWN_REPO: &str = "(unknown)";

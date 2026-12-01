@@ -49,7 +49,13 @@ fn steps(list: &[(&str, u64)]) -> Value {
 /// | s3  | kiwork  | app     | 11-16 | create 8k, clone 4k failed | test, none | 1.00 | -      | 300   | 30   | 30   | -       |
 /// | s4  | kiwork  | app     | 11-16 | create 9k clone 3k link 18k | none, 300 s | -   | -      | 3000  | 900  | 0    | fail    |
 fn log() -> Vec<Event> {
-    let up = |install: &str, start: u64, id: &str, repo: &str, st: &[(&str, u64)], failed: Option<&str>, extra: Value| {
+    let up = |install: &str,
+              start: u64,
+              id: &str,
+              repo: &str,
+              st: &[(&str, u64)],
+              failed: Option<&str>,
+              extra: Value| {
         let total: u64 = st.iter().map(|p| p.1).sum();
         let mut body = json!({"kind": "up", "sandbox_id": id, "repo": repo, "git_ref": null,
             "sandbox_type": "default", "steps": steps(st), "total_ms": total, "failed_step": failed});
@@ -59,10 +65,21 @@ fn log() -> Vec<Event> {
         line(install, start + total / 1000, body)
     };
     let delegate = |install: &str, start: u64, id: &str, repo: &str, job: u64| {
-        line(install, start + job + 120, json!({"kind": "delegate", "sandbox_id": id, "repo": repo,
-            "first_activity": start + 60, "last_activity": start + 60 + job}))
+        line(
+            install,
+            start + job + 120,
+            json!({"kind": "delegate", "sandbox_id": id, "repo": repo,
+            "first_activity": start + 60, "last_activity": start + 60 + job}),
+        )
     };
-    let down = |install: &str, when: u64, id: &str, reason: &str, cost: u64, life: u64, idle: u64, outcome: Option<&str>| {
+    let down = |install: &str,
+                when: u64,
+                id: &str,
+                reason: &str,
+                cost: u64,
+                life: u64,
+                idle: u64,
+                outcome: Option<&str>| {
         let mut body = json!({"kind": "down", "sandbox_id": id, "repo": null, "reason": reason,
             "cost_micros": cost, "cost_source": "usage", "lifetime_secs": life, "idle_secs": idle});
         if let Some(o) = outcome {
@@ -71,27 +88,84 @@ fn log() -> Vec<Event> {
         line(install, when, body)
     };
     let lines = vec![
-        up(LAPTOP, at(0, 10), "bx_s1", APP,
-            &[("create", 10_000), ("clone", 5_000), ("link", 20_000)], None,
+        up(
+            LAPTOP,
+            at(0, 10),
+            "bx_s1",
+            APP,
+            &[("create", 10_000), ("clone", 5_000), ("link", 20_000)],
+            None,
             json!({"job_kind": "test", "job_label": "cargo test", "load_1m_x100": 250,
-                "governor_busy": 3, "governor_slots": 5})),
+                "governor_busy": 3, "governor_slots": 5}),
+        ),
         delegate(LAPTOP, at(0, 10), "bx_s1", APP, 600),
-        down(LAPTOP, at(0, 11), "bx_s1", "user", 6_000, 1_200, 300, Some("pass")),
-        line(LAPTOP, at(7, 10) - 1, json!({"kind": "explicit", "repo": SECRET,
-            "github_user": "example-user", "reason": "run the private tests"})),
-        up(LAPTOP, at(7, 10), "bx_s2", SECRET,
-            &[("create", 12_000), ("clone", 6_000), ("link", 22_000)], None,
+        down(
+            LAPTOP,
+            at(0, 11),
+            "bx_s1",
+            "user",
+            6_000,
+            1_200,
+            300,
+            Some("pass"),
+        ),
+        line(
+            LAPTOP,
+            at(7, 10) - 1,
+            json!({"kind": "explicit", "repo": SECRET,
+            "github_user": "example-user", "reason": "run the private tests"}),
+        ),
+        up(
+            LAPTOP,
+            at(7, 10),
+            "bx_s2",
+            SECRET,
+            &[("create", 12_000), ("clone", 6_000), ("link", 22_000)],
+            None,
             json!({"job_kind": "build", "job_label": "cargo build", "load_1m_x100": 400,
-                "governor_busy": 5, "governor_slots": 5})),
+                "governor_busy": 5, "governor_slots": 5}),
+        ),
         delegate(LAPTOP, at(7, 10), "bx_s2", SECRET, 1_200),
         down(LAPTOP, at(7, 11), "bx_s2", "idle", 12_000, 2_400, 600, None),
-        up(KIWORK, at(14, 10), "bx_s3", APP, &[("create", 8_000), ("clone", 4_000)],
-            Some("clone"), json!({"job_kind": "test", "load_1m_x100": 100})),
-        down(KIWORK, at(14, 10) + 20, "bx_s3", "rollback", 300, 30, 30, None),
-        up(KIWORK, at(14, 12), "bx_s4", APP,
-            &[("create", 9_000), ("clone", 3_000), ("link", 18_000)], None, json!({})),
+        up(
+            KIWORK,
+            at(14, 10),
+            "bx_s3",
+            APP,
+            &[("create", 8_000), ("clone", 4_000)],
+            Some("clone"),
+            json!({"job_kind": "test", "load_1m_x100": 100}),
+        ),
+        down(
+            KIWORK,
+            at(14, 10) + 20,
+            "bx_s3",
+            "rollback",
+            300,
+            30,
+            30,
+            None,
+        ),
+        up(
+            KIWORK,
+            at(14, 12),
+            "bx_s4",
+            APP,
+            &[("create", 9_000), ("clone", 3_000), ("link", 18_000)],
+            None,
+            json!({}),
+        ),
         delegate(KIWORK, at(14, 12), "bx_s4", APP, 300),
-        down(KIWORK, at(14, 13), "bx_s4", "user", 3_000, 900, 0, Some("fail")),
+        down(
+            KIWORK,
+            at(14, 13),
+            "bx_s4",
+            "user",
+            3_000,
+            900,
+            0,
+            Some("fail"),
+        ),
     ];
     let text: String = lines.iter().map(|l| format!("{l}\n")).collect();
     let events = events::parse(&text);
@@ -130,8 +204,15 @@ fn worth_it_matches_the_hand_count() {
     assert_eq!(w.cost_per_laptop_hour_micros, Some(36_000));
     let laptop = &w.machines[0];
     assert_eq!(laptop.machine, "laptop", "the most job time comes first");
-    assert_eq!((laptop.jobs, laptop.job_secs, laptop.linked_runs), (2, 1_800, 2));
-    assert_eq!(laptop.load_1m_p50_x100, Some(250), "nearest rank of [250, 400]");
+    assert_eq!(
+        (laptop.jobs, laptop.job_secs, laptop.linked_runs),
+        (2, 1_800, 2)
+    );
+    assert_eq!(
+        laptop.load_1m_p50_x100,
+        Some(250),
+        "nearest rank of [250, 400]"
+    );
     let levels: Vec<(u32, u32, u64)> = laptop
         .governor
         .iter()
@@ -140,8 +221,14 @@ fn worth_it_matches_the_hand_count() {
     assert_eq!(levels, [(5, 5, 1), (3, 5, 1)]);
     assert_eq!(laptop.left_full_governor, 1);
     let kiwork = &w.machines[1];
-    assert_eq!((kiwork.jobs, kiwork.job_secs, kiwork.linked_runs), (1, 300, 1));
-    assert_eq!(kiwork.load_1m_p50_x100, None, "the failed run does not count");
+    assert_eq!(
+        (kiwork.jobs, kiwork.job_secs, kiwork.linked_runs),
+        (1, 300, 1)
+    );
+    assert_eq!(
+        kiwork.load_1m_p50_x100, None,
+        "the failed run does not count"
+    );
     assert!(kiwork.governor.is_empty());
 }
 
@@ -158,7 +245,10 @@ fn money_matches_the_hand_count() {
     );
     assert_eq!(
         names(&m.by_machine, row),
-        [("laptop".to_string(), 18_000, 2), ("kiwork".to_string(), 3_300, 2)]
+        [
+            ("laptop".to_string(), 18_000, 2),
+            ("kiwork".to_string(), 3_300, 2)
+        ]
     );
     assert_eq!(
         names(&m.by_job_kind, row),

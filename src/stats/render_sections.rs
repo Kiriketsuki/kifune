@@ -57,7 +57,7 @@ fn worth(r: &Report, cs: Charset) -> Vec<String> {
         .flat_map(|m| machine_worth(m, cs))
         .collect();
     out.push(format!(
-        "  all: ~{} of job time left the laptops, {} saved (estimate)",
+        "  all machines ~{} of job time moved, {} (estimate)",
         dur(w.job_secs),
         per_hour(w.cost_per_laptop_hour_micros)
     ));
@@ -69,9 +69,9 @@ fn level(s: &SlotCount) -> String {
 }
 
 fn machine_worth(m: &MachineWorth, cs: Charset) -> Vec<String> {
-    let load = m.load_1m_p50_x100.map_or("-".to_string(), |l| {
-        format!("{}.{:02}", l / 100, l % 100)
-    });
+    let load = m
+        .load_1m_p50_x100
+        .map_or("-".to_string(), |l| format!("{}.{:02}", l / 100, l % 100));
     let slots = if m.governor.is_empty() {
         "no governor data".to_string()
     } else {
@@ -140,10 +140,13 @@ fn health(h: &Health, cs: Charset) -> Vec<String> {
     if h.steps.is_empty() {
         return vec!["  - (no runs)".to_string()];
     }
-    let mut out = vec![format!("  {:<14} {:>5} {:>7} {:>9}", "step", "runs", "failed", "p50")];
+    let mut out = vec![format!(
+        "  {:<14} {:>5} {:>8} {:>9}",
+        "step", "runs", "failed", "p50"
+    )];
     out.extend(h.steps.iter().map(|s| {
         format!(
-            "  {:<14} {:>5} {:>3} {:>2}% {:>9}",
+            "  {:<14} {:>5} {:>3} {:>3}% {:>9}",
             clip(&s.step, 14, cs),
             s.runs,
             s.failed,
@@ -152,7 +155,12 @@ fn health(h: &Health, cs: Charset) -> Vec<String> {
         )
     }));
     out.push("  link time by week".to_string());
-    let max = h.link_weekly.iter().filter_map(|w| w.p50_ms).max().unwrap_or(0);
+    let max = h
+        .link_weekly
+        .iter()
+        .filter_map(|w| w.p50_ms)
+        .max()
+        .unwrap_or(0);
     out.extend(h.link_weekly.iter().map(|w| {
         let p50 = w.p50_ms.map_or("-".to_string(), dur_ms);
         format!(
@@ -184,7 +192,10 @@ fn peer_lines(peers: &[PeerStatus], cs: Charset) -> Vec<String> {
                 ),
                 PeerState::Missing => "no data".to_string(),
             };
-            let note = p.note.as_deref().map_or(String::new(), |n| format!(". {n}"));
+            let note = p
+                .note
+                .as_deref()
+                .map_or(String::new(), |n| format!(". {n}"));
             format!("  peer {}: {state}{note}", clip(&p.name, 16, cs))
         })
         .collect()

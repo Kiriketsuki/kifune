@@ -122,22 +122,23 @@ fn link_weekly(runs: &[Run], today: i64) -> Vec<WeekLink> {
 }
 
 fn outcomes(tds: &[Teardown]) -> Outcomes {
-    tds.iter().fold(Outcomes::default(), |o, t| match t.outcome {
-        Some(Outcome::Pass) => Outcomes {
-            pass: o.pass + 1,
-            ..o
-        },
-        Some(Outcome::Fail) => Outcomes {
-            fail: o.fail + 1,
-            ..o
-        },
-        Some(Outcome::Cancel) => Outcomes {
-            cancel: o.cancel + 1,
-            ..o
-        },
-        None => Outcomes {
-            unset: o.unset + 1,
-            ..o
-        },
-    })
+    tds.iter()
+        .fold(Outcomes::default(), |o, t| match t.outcome {
+            Some(Outcome::Pass) => Outcomes {
+                pass: o.pass + 1,
+                ..o
+            },
+            Some(Outcome::Fail) => Outcomes {
+                fail: o.fail + 1,
+                ..o
+            },
+            Some(Outcome::Cancel) => Outcomes {
+                cancel: o.cancel + 1,
+                ..o
+            },
+            None => Outcomes {
+                unset: o.unset + 1,
+                ..o
+            },
+        })
 }
