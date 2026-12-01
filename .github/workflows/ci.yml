@@ -16,7 +16,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        # macos-latest runs on Apple silicon, the same arch as the
+        # aarch64-apple-darwin release target. It builds the macOS keychain
+        # store in src/secrets.rs. Linux builds no keyring crate, so it needs
+        # no libdbus.
+        os: [ubuntu-latest, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7.0.1

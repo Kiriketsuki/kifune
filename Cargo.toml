@@ -3,6 +3,14 @@ name = "kifune"
 version = "0.1.0"
 edition = "2024"
 description = "Offload heavy work from T3 Code to boat.dev sandboxes"
+license = "MIT"
+repository = "https://github.com/Kiriketsuki/kifune"
+readme = "README.md"
+keywords = ["t3-code", "boat", "sandbox", "mcp", "cli"]
+categories = ["command-line-utilities", "development-tools"]
+# windows-native-keyring-store needs 1.88. `cargo +1.88 check` passed on 2026-12-01.
+rust-version = "1.88"
+# kifune ships through GitHub releases built by dist, not through crates.io.
 publish = false
 
 [dependencies]
@@ -26,3 +34,12 @@ lto = true
 codegen-units = 1
 strip = true
 panic = "abort"
+
+# The profile that 'dist' will build with. It keeps every size setting of the
+# release profile, so the release binary stays under 5 MB.
+[profile.dist]
+inherits = "release"
+
+[package.metadata.dist]
+# publish = false keeps kifune off crates.io. dist skips such packages unless this is set.
+dist = true
