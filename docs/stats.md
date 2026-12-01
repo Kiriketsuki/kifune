@@ -226,9 +226,9 @@ key of the account.
 
 | Field | Meaning | Source |
 |---|---|---|
-| `login`, `email` | The boat account of the key | `/me` `user` |
+| `login` | The boat login of the key. The text report shows the email only when `/me` has no login. `--json` never prints the email | `/me` `user` |
 | `plan_key`, `access_tier` | The plan, such as `box_20`, and the tier, such as `trial` | `sandboxPlanKey`, `accessTier` |
-| `quota_secs`, `remaining_secs` | The included VM time of the period and what is left, in seconds of a `default` machine | `subscriptionQuotaSeconds` and `subscriptionRemainingSeconds`, else `planIncluded.vmHours` and `vmHoursRemaining` |
+| `quota_secs`, `remaining_secs` | The included VM time of the period and what is left, in seconds of a `default` machine. Both come from one source | `subscriptionQuotaSeconds` and `subscriptionRemainingSeconds` when boat sends both, else `planIncluded.vmHours` and `vmHoursRemaining` when boat sends both |
 | `used_secs` | `quota_secs` minus `remaining_secs`. kifune does not read `creditUsedSeconds`, because it counts more than this period | derived |
 | `period_start`, `period_end` | Local dates. boat sends no start, so kifune takes the end minus one calendar month. A day past the end of the shorter month moves back to its last day | `planIncluded.periodEnd` |
 | `last_24h_secs` | VM time in the last 24 h | `last24hUsageSeconds` |
@@ -237,7 +237,7 @@ key of the account.
 | `starts` | `unlimited`, and `day`, `hour`, `minute`: each null or `limit`, `used`, `remaining` | `starts` |
 | `wallet_micros` | The wallet balance in micro-USD. Below zero during a grace period | `wallet.balanceDollars` |
 | `extra_starts` | Whether the wallet pays for starts above the limits | `keepGoing.enabled`, else whether `startLimitsWithWallet` is set |
-| `can_start`, `blocked_reason`, `warning` | The block that boat reports. A set `blockedReason` or `canStart: false` gives a warning line with `fix: boat billing` | `canStart`, `blockedReason` |
+| `can_start`, `blocked_reason`, `block`, `warning` | The block that boat reports. `block.kind` is `billing` (a set `blockedReason`, `fix: boat billing`), `start_window` (a refused start with a full start window, `fix: wait for the reset`) or `other` (`canStart: false` for another reason, `fix: boat billing`) | `canStart`, `blockedReason`, `startBlockedReason`, `startWindowFull`, `starts.*.remaining` |
 | `kifune_secs`, `kifune_share_pct` | The lifetime of the sandboxes that this machine deleted in this period, and its share of `used_secs` | `down` lines |
 
 ## Cut stats

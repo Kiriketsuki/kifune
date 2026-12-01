@@ -10,7 +10,7 @@ use serde::Serialize;
 use super::Clock;
 use super::calendar;
 use super::runs;
-use crate::boat::account::{Limits, Me, StartWindow};
+use crate::boat::account::{Block, Limits, Me, PlanIncluded, StartWindow};
 use crate::events::Event;
 use crate::reaper::parse_rfc3339;
 
@@ -60,6 +60,9 @@ pub struct StartWindows {
 #[derive(Serialize, Clone, Debug, PartialEq, Eq)]
 pub struct Plan {
     pub login: Option<String>,
+    /// The email, kept only when `/me` has no login. The text report shows
+    /// it in place of the login. `--json` never prints it.
+    #[serde(skip_serializing)]
     pub email: Option<String>,
     pub plan_key: Option<String>,
     pub access_tier: Option<String>,
@@ -81,6 +84,8 @@ pub struct Plan {
     pub extra_starts: Option<bool>,
     pub can_start: Option<bool>,
     pub blocked_reason: Option<String>,
+    /// Why boat refuses a new sandbox, or `None` when boat allows one.
+    pub block: Option<Block>,
     /// The text of the warning line, or `None` when boat allows a start.
     pub warning: Option<String>,
     /// The boat time of the sandboxes that this machine deleted in this
@@ -93,14 +98,7 @@ pub struct Plan {
 /// Builds the plan from the two replies. `me` is `None` when `/me` failed.
 pub fn build(limits: &Limits, me: Option<&Me>, events: &[Event], clock: Clock) -> Plan {
     let inc = limits.plan_included.clone().unwrap_or_default();
-    let quota = limits
-        .subscription_quota_seconds
-        .and_then(non_negative)
-        .or_else(|| inc.vm_hours.and_then(hours_to_secs));
-    let remaining = limits
-        .subscription_remaining_seconds
-        .map(|s| non_negative(s).unwrap_or(0))
-        .or_else(|| inc.vm_hours_remaining.and_then(hours_to_secs));
+    let (quota, remaining) = quota_and_remaining(limits, &inc);
     let used = quota.zip(remaining).map(|(q, r)| q.saturating_sub(r));
     let end = inc.period_end.as_deref().and_then(parse_rfc3339);
     let start = end.and_then(month_before);
@@ -110,8 +108,10 @@ pub fn build(limits: &Limits, me: Option<&Me>, events: &[Event], clock: Clock) -
     let date = |t: u64| calendar::date_text(calendar::local_day(t, clock.tz_offset_min));
     let block = limits.block();
     Plan {
-        login: me.and_then(|m| m.login.clone()),
-        email: me.and_then(|m| m.email.clone()),
+        login: me.and_then(|m| filled(m.login.as_deref())),
+        email: me
+            .filter(|m| filled(m.login.as_deref()).is_none())
+            .and_then(|m| filled(m.email.as_deref())),
         plan_key: limits.sandbox_plan_key.clone(),
         access_tier: limits.access_tier.clone(),
         unlimited: limits.unlimited.unwrap_or(false),
@@ -133,9 +133,57 @@ pub fn build(limits: &Limits, me: Option<&Me>, events: &[Event], clock: Clock) -
         extra_starts: extra_starts(limits),
         can_start: limits.can_start,
         blocked_reason: limits.blocked_reason.clone(),
-        warning: block.map(|r| format!("boat refuses new sandboxes: {r}")),
+        warning: block.as_ref().map(warning),
+        block,
         kifune_secs: kifune,
         kifune_share_pct: used.and_then(|u| super::math::div_round(kifune * 100, u)),
+    }
+}
+
+fn filled(s: Option<&str>) -> Option<String> {
+    s.map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+}
+
+/// Takes the quota and the remaining time from one source: the
+/// subscription seconds when boat sends both, else the plan hours when
+/// boat sends both. A mix of sources gives a wrong used time.
+fn quota_and_remaining(l: &Limits, inc: &PlanIncluded) -> (Option<u64>, Option<u64>) {
+    let left = |r: Option<u64>| Some(r.unwrap_or(0));
+    if let (Some(q), Some(r)) = (
+        l.subscription_quota_seconds,
+        l.subscription_remaining_seconds,
+    ) {
+        return (non_negative(q), left(non_negative(r)));
+    }
+    if let (Some(q), Some(r)) = (inc.vm_hours, inc.vm_hours_remaining) {
+        return (hours_to_secs(q), left(hours_to_secs(r)));
+    }
+    (None, None)
+}
+
+/// The text of the warning line.
+pub fn warning(b: &Block) -> String {
+    match b {
+        Block::Billing { reason } | Block::Other { reason } => {
+            format!("boat refuses new sandboxes: {reason}")
+        }
+        Block::StartWindow {
+            window,
+            used,
+            limit,
+            resets_at,
+        } => {
+            let count = match (used, limit) {
+                (Some(u), Some(l)) => format!(" ({u}/{l})"),
+                _ => String::new(),
+            };
+            let reset = resets_at
+                .as_deref()
+                .map_or(format!("within one {window}"), |t| format!("at {t}"));
+            format!("the {window} start window is full{count}. It resets {reset}")
+        }
     }
 }
 

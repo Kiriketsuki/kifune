@@ -2,16 +2,25 @@
 //!
 //! A key of an account whose trial ended passes every other check, and
 //! then `up` fails at `create`. `GET /limits` names the block, so doctor
-//! fails on a set `blockedReason` or on `canStart: false`. A failed read
-//! is a WARN line, because a key without `account.read` still runs `up`.
+//! fails on a set `blockedReason` or on `canStart: false`. A full start
+//! window also sets `canStart: false`, but it clears on its own, so it is
+//! a WARN line. A failed read is a WARN line too, because a key without
+//! `account.read` still runs `up`.
 
 use super::{Check, FIX_BOAT_DOWN, Inputs, Outcome, info_line};
 use crate::boat::BoatApi;
+use crate::boat::account::Block;
+use crate::stats::plan::warning;
 use crate::error::{Error, redact};
 use crate::stats::render_plan::FIX_BILLING;
 
 /// The fix for a key that cannot read the plan.
 pub const FIX_ACCOUNT_READ: &str = "give the boat key the account.read scope, or ignore this line";
+
+/// The fix for a full start window. A paid account needs no billing
+/// change, because the window frees a start on its own.
+pub const FIX_START_WINDOW: &str =
+    "wait for the window to reset, or turn on extra starts with boat billing";
 
 /// The boat page that shows the plan of the signed-in account.
 pub const DASHBOARD: &str = "https://boat.dev/dashboard";
@@ -48,7 +57,11 @@ pub fn check(inp: &Inputs) -> Option<Check> {
                 "can start sandboxes, plan {}",
                 limits.sandbox_plan_key.as_deref().unwrap_or("unknown")
             )),
-            Some(reason) => {
+            Some(block @ Block::StartWindow { .. }) => Outcome::Warn {
+                detail: redact(&format!("boat refuses new starts: {}", warning(&block))),
+                fix: FIX_START_WINDOW.to_string(),
+            },
+            Some(Block::Billing { reason } | Block::Other { reason }) => {
                 let tier = limits.access_tier.as_deref().unwrap_or("unknown");
                 let who = account_name(boat.as_ref())
                     .map_or("the account of this key".to_string(), |n| {

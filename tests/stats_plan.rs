@@ -314,3 +314,66 @@ fn plan_goldens_fit_80_columns() {
         golden(name, &text);
     }
 }
+
+#[test]
+fn json_never_carries_the_email() {
+    let r = report_with(PlanSection::Live(Box::new(live())));
+    let text = serde_json::to_string(&r).unwrap();
+    assert!(!text.contains("example.com"), "{text}");
+    assert!(!text.contains("\"email\""), "{text}");
+}
+
+#[test]
+fn the_email_shows_only_without_a_login() {
+    let no_login = Me {
+        login: Some("  ".into()),
+        email: Some("octo-user@example.com".into()),
+    };
+    let p = plan::build(&limits("limits.json"), Some(&no_login), &[], CLOCK);
+    assert_eq!(p.login, None);
+    let r = report_with(PlanSection::Live(Box::new(p)));
+    let text = render::render(&r, Style::Sectioned, Charset::Ascii);
+    assert!(text.contains("account octo-user@example.com  plan box_20"), "{text}");
+    let json = serde_json::to_string(&r).unwrap();
+    assert!(!json.contains("example.com"), "{json}");
+    let both = render::render(
+        &report_with(PlanSection::Live(Box::new(live()))),
+        Style::Sectioned,
+        Charset::Ascii,
+    );
+    assert!(both.contains("account octo-user  plan box_20"), "{both}");
+    assert!(!both.contains("example.com"), "{both}");
+}
+
+#[test]
+fn quota_and_remaining_come_from_one_source() {
+    let mut l = limits("limits.json");
+    l.subscription_remaining_seconds = None;
+    let p = plan::build(&l, None, &[], CLOCK);
+    // The plan hours give both: 555.56 h and 547.53 h.
+    assert_eq!(p.quota_secs, Some(2_000_016));
+    assert_eq!(p.remaining_secs, Some(1_971_108));
+    l.plan_included = None;
+    let p = plan::build(&l, None, &[], CLOCK);
+    assert_eq!((p.quota_secs, p.remaining_secs, p.used_secs), (None, None, None));
+}
+
+#[test]
+fn a_full_start_window_warns_with_the_reset() {
+    let full: Limits = serde_json::from_str(
+        r#"{"canStart":false,"blockedReason":null,"startBlockedReason":"start_limit",
+"startWindowFull":"hour","sandboxPlanKey":"box_20",
+"starts":{"hour":{"limit":50,"used":50,"remaining":0,"resetsAt":"2026-12-01T13:00:00Z"}}}"#,
+    )
+    .unwrap();
+    let p = plan::build(&full, Some(&me()), &[], CLOCK);
+    assert_eq!(
+        p.warning.as_deref(),
+        Some("the hour start window is full (50/50). It resets at 2026-12-01T13:00:00Z")
+    );
+    let r = report_with(PlanSection::Live(Box::new(p)));
+    let text = render::render(&r, Style::Sectioned, Charset::Ascii);
+    let line = text.lines().find(|l| l.contains("WARNING")).unwrap();
+    assert!(line.ends_with("fix: wait for the reset"), "{line}");
+    assert!(line.chars().count() <= render::WIDTH, "{line}");
+}

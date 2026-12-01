@@ -15,6 +15,17 @@ All notable changes to kifune are listed here. The format follows
 - `kifune doctor` fails when boat refuses new sandboxes, and names the boat
   account of the key in an INFO line (#25).
 
+### Fixed
+
+- A full start window no longer fails `doctor` with a billing fix. It gives
+  a WARN line with the window and its reset. `stats` names the window too
+  (#33).
+- `stats` shows the boat login, and the email only when boat sends no
+  login. `--json` never prints the email (#33).
+- The plan reads the quota and the time left from one source, and a float
+  or a numeric string in a number field no longer rejects the reply. A
+  blank login falls back to the email (#33).
+
 ## [0.2.1] - 2026-12-01
 
 ### Fixed

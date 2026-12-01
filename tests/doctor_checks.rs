@@ -728,3 +728,28 @@ fn a_key_without_account_read_warns_and_never_fails() {
     );
     assert!(out.ends_with("exit=0"), "{out}");
 }
+
+#[test]
+fn a_full_start_window_warns_and_never_points_at_billing() {
+    let full: Limits = serde_json::from_str(
+        r#"{"canStart":false,"blockedReason":null,"startBlockedReason":"start_limit",
+"sandboxPlanKey":"box_20","starts":{"day":{"limit":150,"used":150,"remaining":0}}}"#,
+    )
+    .unwrap();
+    let out = Setup {
+        limits: Some(Ok(full)),
+        me: Some(Ok(octo_me())),
+        ..Setup::healthy()
+    }
+    .text();
+    let line = line_of(&out, "boat plan");
+    assert_eq!(
+        line,
+        concat!(
+            "WARN boat plan: boat refuses new starts: the day start window is full (150/150). ",
+            "It resets within one day ",
+            "fix: wait for the window to reset, or turn on extra starts with boat billing"
+        )
+    );
+    assert!(out.ends_with("exit=0"), "{out}");
+}
