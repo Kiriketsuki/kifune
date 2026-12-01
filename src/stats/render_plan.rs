@@ -3,9 +3,9 @@
 //! fits in 80 columns.
 
 use super::plan::{Forecast, Plan, PlanSection};
-use crate::boat::account::Block;
 use super::render::Charset;
 use super::render_parts::{bar, clip, dur, usd};
+use crate::boat::account::Block;
 use crate::boat::account::StartWindow;
 
 /// The fix that the warning line names. The boat CLI prints the plan, the
@@ -146,9 +146,11 @@ fn warning_line(p: &Plan, cs: Charset) -> Option<String> {
         Some(Block::StartWindow { .. }) => FIX_WAIT,
         _ => FIX_BILLING,
     };
+    // 80 columns less the indent, "WARNING " and " fix: " leave 64.
+    let room = 64 - fix.chars().count();
     p.warning
         .as_ref()
-        .map(|w| format!("WARNING {} fix: {fix}", clip(w, 60, cs)))
+        .map(|w| format!("WARNING {} fix: {fix}", clip(w, room, cs)))
 }
 
 fn sectioned_lines(p: &Plan, cs: Charset) -> Vec<String> {

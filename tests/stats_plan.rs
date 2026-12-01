@@ -333,7 +333,10 @@ fn the_email_shows_only_without_a_login() {
     assert_eq!(p.login, None);
     let r = report_with(PlanSection::Live(Box::new(p)));
     let text = render::render(&r, Style::Sectioned, Charset::Ascii);
-    assert!(text.contains("account octo-user@example.com  plan box_20"), "{text}");
+    assert!(
+        text.contains("account octo-user@example.com  plan box_20"),
+        "{text}"
+    );
     let json = serde_json::to_string(&r).unwrap();
     assert!(!json.contains("example.com"), "{json}");
     let both = render::render(
@@ -355,7 +358,10 @@ fn quota_and_remaining_come_from_one_source() {
     assert_eq!(p.remaining_secs, Some(1_971_108));
     l.plan_included = None;
     let p = plan::build(&l, None, &[], CLOCK);
-    assert_eq!((p.quota_secs, p.remaining_secs, p.used_secs), (None, None, None));
+    assert_eq!(
+        (p.quota_secs, p.remaining_secs, p.used_secs),
+        (None, None, None)
+    );
 }
 
 #[test]

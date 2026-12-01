@@ -10,8 +10,8 @@
 use super::{Check, FIX_BOAT_DOWN, Inputs, Outcome, info_line};
 use crate::boat::BoatApi;
 use crate::boat::account::Block;
-use crate::stats::plan::warning;
 use crate::error::{Error, redact};
+use crate::stats::plan::warning;
 use crate::stats::render_plan::FIX_BILLING;
 
 /// The fix for a key that cannot read the plan.

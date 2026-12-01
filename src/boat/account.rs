@@ -250,10 +250,10 @@ impl Limits {
             .as_ref()
             .and_then(Value::as_str)
             .map(|s| s.trim().to_ascii_lowercase());
-        if let Some(n) = named {
-            if let Some(name) = WINDOWS.into_iter().find(|w| *w == n) {
-                return Some((name, self.window(name).cloned().unwrap_or_default()));
-            }
+        if let Some(n) = named
+            && let Some(name) = WINDOWS.into_iter().find(|w| *w == n)
+        {
+            return Some((name, self.window(name).cloned().unwrap_or_default()));
         }
         WINDOWS.into_iter().find_map(|n| {
             self.window(n)
@@ -359,7 +359,8 @@ mod tests {
 
     #[test]
     fn a_blank_login_falls_back_to_the_email() {
-        let me: Me = serde_json::from_str(r#"{"login":" ","email":"octo-user@example.com"}"#).unwrap();
+        let me: Me =
+            serde_json::from_str(r#"{"login":" ","email":"octo-user@example.com"}"#).unwrap();
         assert_eq!(me.name(), Some("octo-user@example.com"));
         let me = Me {
             login: Some(String::new()),
