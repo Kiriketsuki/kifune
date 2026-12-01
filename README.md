@@ -23,6 +23,12 @@
 
 ## Install
 
+You need the [T3 Code](https://t3.codes) desktop app with Linked environments
+on, and a [boat.dev](https://boat.dev) account on a paid plan or a trial. See
+[Requirements](#requirements).
+
+Linux and macOS:
+
 ```sh
 curl --proto '=https' --tlsv1.2 -LsSf https://github.com/Kiriketsuki/kifune/releases/latest/download/kifune-installer.sh | sh
 ```
@@ -43,8 +49,7 @@ kifune doctor   # one line per check, with the fix command for each problem
 Then ask your agent: *"Run `cargo test` on a boat sandbox."*
 
 kifune works only on repos whose owner is in `allowed_owners`. The default is
-your own GitHub login. You need the T3 Code desktop app with Linked
-environments on, and a boat.dev account. See [Requirements](#requirements).
+your own GitHub login.
 
 ## See it run
 
