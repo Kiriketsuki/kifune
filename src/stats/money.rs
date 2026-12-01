@@ -5,9 +5,9 @@ use std::collections::BTreeMap;
 
 use serde::Serialize;
 
-use super::{calendar, math};
 use super::runs::Teardown;
 use super::scope::Context;
+use super::{calendar, math};
 
 /// The group name for a sandbox whose `up` line has no job kind.
 pub const NO_JOB_KIND: &str = "unset";

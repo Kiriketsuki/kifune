@@ -128,7 +128,10 @@ pub fn classify(peer: &str, code: Option<i32>, stdout: String, stderr: &str) -> 
             NoteCode::NotOnPath,
             format!("kifune is not on the SSH PATH of {peer}. Link it into /usr/local/bin there"),
         ),
-        Some(SSH_FAILED) => fail(NoteCode::SshFailed, format!("ssh to {peer} failed: {short}")),
+        Some(SSH_FAILED) => fail(
+            NoteCode::SshFailed,
+            format!("ssh to {peer} failed: {short}"),
+        ),
         Some(c) => fail(NoteCode::SshFailed, format!("{peer} exited {c}: {short}")),
         None => fail(NoteCode::SshFailed, format!("{peer} stopped on a signal")),
     }
@@ -234,7 +237,12 @@ fn read_one(
         Fetch::Lines(text) => {
             let notes = write_cache(&file, &text)
                 .err()
-                .map(|e| Note::new(NoteCode::CacheWrite, format!("cannot write the cache: {}", e.kind())))
+                .map(|e| {
+                    Note::new(
+                        NoteCode::CacheWrite,
+                        format!("cannot write the cache: {}", e.kind()),
+                    )
+                })
                 .into_iter()
                 .collect();
             return PeerRead {

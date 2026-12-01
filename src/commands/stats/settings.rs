@@ -65,7 +65,7 @@ pub fn from_raw(text: Option<&str>, error: &str, env_set: &dyn Fn(&str) -> bool)
         .map(|v| v.into_iter().filter(|p| config::is_valid_peer(p)).collect())
         .unwrap_or_default();
     let explicit = (!env_set("explicit_owners"))
-        .then(|| owners(&file["explicit_owners"], text.is_some()))
+        .then(|| owners(&file["explicit_owners"], file.is_object()))
         .flatten();
     let short: String = error.chars().take(ERROR_CHARS).collect();
     let short = guard::clean_reason(&short);
@@ -108,9 +108,9 @@ fn strings(v: &Value) -> Option<Vec<String>> {
 
 /// The owners of an `explicit_owners` value. A missing key in a file that
 /// parsed means no entry. Any other shape gives `None`.
-fn owners(v: &Value, file_read: bool) -> Option<Vec<String>> {
+fn owners(v: &Value, parsed: bool) -> Option<Vec<String>> {
     match v {
-        Value::Null if file_read => Some(Vec::new()),
+        Value::Null if parsed => Some(Vec::new()),
         Value::Array(items) => items
             .iter()
             .map(|i| {

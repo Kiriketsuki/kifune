@@ -67,7 +67,10 @@ fn private_repos_stay_private_through_the_merge() {
     };
     let r = report(&local, &peer, &cfg, at + 60, 480);
     let json = serde_json::to_string(&r).unwrap();
-    assert!(!json.contains("example-org") && !json.contains("peer-org"), "{json}");
+    assert!(
+        !json.contains("example-org") && !json.contains("peer-org"),
+        "{json}"
+    );
     let repos: Vec<(&str, u64)> = r
         .money
         .by_repo
@@ -132,9 +135,45 @@ fn a_peer_line_from_the_far_future_is_dropped() {
     let peer = format!(
         "{}\n{}\n",
         down(PEER, "bx_2", "octo-user/app", now + 3_600, 480, 200),
-        down(PEER, "bx_3", "octo-user/app", now + 3 * 86_400, 480, u64::MAX),
+        down(
+            PEER,
+            "bx_3",
+            "octo-user/app",
+            now + 3 * 86_400,
+            480,
+            u64::MAX
+        ),
     );
     let r = report(&[], &peer, &StatsConfig::default(), now, 480);
     assert_eq!(r.totals.sandboxes_deleted, 1);
     assert_eq!(r.peers[0].events, 1);
+}
+
+#[test]
+fn an_empty_report_still_shows_a_stale_peer() {
+    use kifune::stats::peers::{Note, NoteCode};
+    use kifune::stats::render::{self, Charset, Style};
+    let clock = Clock {
+        now: 1_794_841_200,
+        tz_offset_min: 480,
+    };
+    let r = Report {
+        peers: vec![PeerStatus {
+            name: "kiwork".into(),
+            state: PeerState::Stale,
+            age_secs: Some(3_900),
+            events: 0,
+            notes: vec![Note::new(
+                NoteCode::Timeout,
+                "kiwork did not answer in 10 s",
+            )],
+        }],
+        ..stats::compute(&[], &Filter::default(), clock)
+    };
+    let text = render::render(&r, Style::Sectioned, Charset::Unicode);
+    assert!(text.starts_with(render::EMPTY), "{text}");
+    assert!(
+        text.contains("peer kiwork: stale, cached 1h05m ago, 0 events"),
+        "{text}"
+    );
 }

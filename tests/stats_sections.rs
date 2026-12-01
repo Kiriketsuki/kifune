@@ -181,6 +181,7 @@ fn ctx(fold: bool) -> Context {
         ]),
         private_owners: ["example-org".to_string()].into(),
         fold_private: fold,
+        public_owners: None,
     }
 }
 
@@ -369,29 +370,4 @@ fn sections_render_with_no_new_fields() {
     assert!(r.worth_it.machines.is_empty());
     assert!(r.money.weekly.is_empty());
     assert!(r.health.steps.is_empty());
-}
-
-#[test]
-fn an_empty_report_still_shows_a_stale_peer() {
-    use kifune::stats::peers::{Note, NoteCode, PeerState, PeerStatus};
-    let clock = Clock {
-        now: NOW,
-        tz_offset_min: TZ,
-    };
-    let r = Report {
-        peers: vec![PeerStatus {
-            name: "kiwork".into(),
-            state: PeerState::Stale,
-            age_secs: Some(3_900),
-            events: 0,
-            notes: vec![Note::new(NoteCode::Timeout, "kiwork did not answer in 10 s")],
-        }],
-        ..stats::compute(&[], &Filter::default(), clock)
-    };
-    let text = render::render(&r, Style::Sectioned, Charset::Unicode);
-    assert!(text.starts_with(render::EMPTY), "{text}");
-    assert!(
-        text.contains("peer kiwork: stale, cached 1h05m ago, 0 events"),
-        "{text}"
-    );
 }

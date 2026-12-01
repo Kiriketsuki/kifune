@@ -34,13 +34,10 @@ struct Fake {
 impl PeerSource for Fake {
     fn fetch(&self, peer: &str) -> Fetch {
         *self.calls.lock().unwrap() += 1;
-        self.answers
-            .iter()
-            .find(|(p, _)| *p == peer)
-            .map_or(
-                Fetch::Failed(Note::new(NoteCode::SshFailed, "no answer")),
-                |(_, f)| f.clone(),
-            )
+        self.answers.iter().find(|(p, _)| *p == peer).map_or(
+            Fetch::Failed(Note::new(NoteCode::SshFailed, "no answer")),
+            |(_, f)| f.clone(),
+        )
     }
 }
 
@@ -56,10 +53,8 @@ fn temp_dir(tag: &str) -> PathBuf {
         .duration_since(SystemTime::UNIX_EPOCH)
         .unwrap()
         .as_nanos();
-    let dir = std::env::temp_dir().join(format!(
-        "kifune-peers-{tag}-{}-{nanos}",
-        std::process::id()
-    ));
+    let dir =
+        std::env::temp_dir().join(format!("kifune-peers-{tag}-{}-{nanos}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     dir
 }
@@ -81,7 +76,10 @@ fn export_drops_each_reason_and_names_the_private_owners() {
     let Body::Explicit(x) = &back[0].body else {
         panic!("the explicit line stays")
     };
-    assert_eq!((x.repo.as_str(), x.reason.as_str()), ("example-org/secret", ""));
+    assert_eq!(
+        (x.repo.as_str(), x.reason.as_str()),
+        ("example-org/secret", "")
+    );
     let read = import::read(&text, NOW);
     assert_eq!(read.private_owners, ["other-org"]);
 }
@@ -100,7 +98,11 @@ fn a_failed_config_exports_every_owner_outside_allowed_owners() {
 #[test]
 fn a_live_peer_fills_the_cache_and_a_dead_one_reads_it_stale() {
     let dir = temp_dir("cache");
-    let lines = format!("{}\n{}\n", down_line(PEER, "bx_2", 7), down_line(PEER, "bx_3", 8));
+    let lines = format!(
+        "{}\n{}\n",
+        down_line(PEER, "bx_2", 7),
+        down_line(PEER, "bx_3", 8)
+    );
     let live = fake(vec![("kiwork.example.ts.net", Fetch::Lines(lines))]);
     let peers = ["kiwork.example.ts.net".to_string()];
     let got = peers::gather(&peers, &live, &dir, SystemTime::now(), false, "laptop");
@@ -140,14 +142,25 @@ fn two_peers_with_one_short_name_keep_two_caches_and_full_names() {
         peers::cache_file(&dir, &peers[1])
     );
     let names = peers::display_names(&["laptop.ts.net".into()], "laptop");
-    assert_eq!(names, ["laptop.ts.net"], "a peer never takes this machine's name");
+    assert_eq!(
+        names,
+        ["laptop.ts.net"],
+        "a peer never takes this machine's name"
+    );
 }
 
 #[test]
 fn offline_skips_ssh_and_a_peer_with_no_cache_is_missing() {
     let dir = temp_dir("offline");
     let src = fake(vec![]);
-    let got = peers::gather(&["kiwork".to_string()], &src, &dir, SystemTime::now(), true, "laptop");
+    let got = peers::gather(
+        &["kiwork".to_string()],
+        &src,
+        &dir,
+        SystemTime::now(),
+        true,
+        "laptop",
+    );
     assert_eq!(*src.calls.lock().unwrap(), 0, "--offline makes no SSH call");
     assert_eq!(got[0].status.state, PeerState::Missing);
     assert_eq!(got[0].status.notes[0].code, NoteCode::Offline);
@@ -168,10 +181,18 @@ fn an_older_kifune_gives_a_note_not_a_failure() {
         code(peers::classify("kiwork", Some(127), String::new(), "")),
         NoteCode::NotOnPath
     );
-    let f = peers::classify("kiwork", Some(255), String::new(), "ssh: connect\u{1b}[31m: refused\n");
+    let f = peers::classify(
+        "kiwork",
+        Some(255),
+        String::new(),
+        "ssh: connect\u{1b}[31m: refused\n",
+    );
     assert_eq!(
         f,
-        Fetch::Failed(Note::new(NoteCode::SshFailed, "ssh to kiwork failed: connect: refused"))
+        Fetch::Failed(Note::new(
+            NoteCode::SshFailed,
+            "ssh to kiwork failed: connect: refused"
+        ))
     );
     let f = peers::classify("kiwork", Some(0), "x\n".into(), "");
     assert_eq!(f, Fetch::Lines("x\n".into()));
@@ -184,11 +205,17 @@ fn json_prints_only_the_note_code() {
         state: PeerState::Stale,
         age_secs: Some(5),
         events: 1,
-        notes: vec![Note::new(NoteCode::SshFailed, "ssh to 10.0.0.7 failed: /home/someone")],
+        notes: vec![Note::new(
+            NoteCode::SshFailed,
+            "ssh to 10.0.0.7 failed: /home/someone",
+        )],
     };
     let json = serde_json::to_string(&s).unwrap();
     assert!(json.contains(r#""notes":["ssh_failed"]"#), "{json}");
-    assert!(!json.contains("10.0.0.7") && !json.contains("/home"), "{json}");
+    assert!(
+        !json.contains("10.0.0.7") && !json.contains("/home"),
+        "{json}"
+    );
 }
 
 fn read(name: &str, lines: &[String], owners: &[&str]) -> PeerRead {
@@ -222,7 +249,10 @@ fn merge_counts_events_after_dropping_lines_this_machine_owns() {
     assert_eq!(ctx.machine(PEER), "kiwork");
     assert_eq!(ctx.machine(LOCAL), "laptop");
     assert!(ctx.private_owners.contains("example-org"));
-    assert!(ctx.private_owners.contains("peer-org"), "a peer names its owners");
+    assert!(
+        ctx.private_owners.contains("peer-org"),
+        "a peer names its owners"
+    );
 }
 
 #[test]

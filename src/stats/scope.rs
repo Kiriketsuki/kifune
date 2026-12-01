@@ -38,11 +38,7 @@ impl Context {
 
     /// True when the owner of `repo` is a private owner.
     pub fn is_private(&self, repo: &str) -> bool {
-        let owner = repo
-            .split('/')
-            .next()
-            .unwrap_or("")
-            .to_ascii_lowercase();
+        let owner = repo.split('/').next().unwrap_or("").to_ascii_lowercase();
         self.private_owners.contains(&owner)
             || self
                 .public_owners

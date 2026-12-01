@@ -1,0 +1,12 @@
+/home/user/work/kifune/target-main/debug/deps/rtoolbox-ecb005a286553c9a.d: /home/user/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/rtoolbox-0.0.6/src/lib.rs /home/user/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/rtoolbox-0.0.6/src/atty.rs /home/user/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/rtoolbox-0.0.6/src/fix_line_issues.rs /home/user/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/rtoolbox-0.0.6/src/print_tty.rs /home/user/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/rtoolbox-0.0.6/src/safe_string.rs /home/user/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/rtoolbox-0.0.6/src/safe_vec.rs
+
+/home/user/work/kifune/target-main/debug/deps/librtoolbox-ecb005a286553c9a.rlib: /home/user/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/rtoolbox-0.0.6/src/lib.rs /home/user/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/rtoolbox-0.0.6/src/atty.rs /home/user/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/rtoolbox-0.0.6/src/fix_line_issues.rs /home/user/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/rtoolbox-0.0.6/src/print_tty.rs /home/user/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/rtoolbox-0.0.6/src/safe_string.rs /home/user/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/rtoolbox-0.0.6/src/safe_vec.rs
+
+/home/user/work/kifune/target-main/debug/deps/librtoolbox-ecb005a286553c9a.rmeta: /home/user/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/rtoolbox-0.0.6/src/lib.rs /home/user/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/rtoolbox-0.0.6/src/atty.rs /home/user/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/rtoolbox-0.0.6/src/fix_line_issues.rs /home/user/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/rtoolbox-0.0.6/src/print_tty.rs /home/user/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/rtoolbox-0.0.6/src/safe_string.rs /home/user/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/rtoolbox-0.0.6/src/safe_vec.rs
+
+/home/user/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/rtoolbox-0.0.6/src/lib.rs:
+/home/user/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/rtoolbox-0.0.6/src/atty.rs:
+/home/user/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/rtoolbox-0.0.6/src/fix_line_issues.rs:
+/home/user/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/rtoolbox-0.0.6/src/print_tty.rs:
+/home/user/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/rtoolbox-0.0.6/src/safe_string.rs:
+/home/user/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/rtoolbox-0.0.6/src/safe_vec.rs:
