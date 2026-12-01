@@ -10,33 +10,10 @@ use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::error::redact;
 
+mod mask;
+
 /// The longest job text that an `up` line keeps, in characters.
 pub const MAX_JOB_CHARS: usize = 200;
-
-/// The text that replaces a masked value. `redact` uses the same text.
-const MASK: &str = "***";
-
-/// A word shorter than this never counts as an opaque token.
-const MIN_OPAQUE_LEN: usize = 24;
-
-/// A flag whose name holds one of these words takes a secret as its value.
-const SECRET_FLAG_HINTS: [&str; 9] = [
-    "token",
-    "password",
-    "passwd",
-    "secret",
-    "key",
-    "auth",
-    "cookie",
-    "credential",
-    "header",
-];
-
-/// Short flags that take a header or a `user:password` pair, as in curl.
-const SECRET_SHORT_FLAGS: [&str; 2] = ["-H", "-u"];
-
-/// Words after which the next word is a credential, as in an HTTP header.
-const SCHEME_WORDS: [&str; 3] = ["bearer", "basic", "token"];
 
 /// The kind of work that a sandbox ran.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -151,143 +128,10 @@ pub fn clean(raw: &str) -> Option<String> {
         .chars()
         .map(|c| if c.is_control() { ' ' } else { c })
         .collect();
-    let masked = redact(&mask_words(&flat));
+    let masked = redact(&mask::mask_words(&flat));
     let cut: String = masked.chars().take(MAX_JOB_CHARS).collect();
     let cut = cut.trim_end().to_string();
     (!cut.is_empty()).then_some(cut)
-}
-
-/// Splits on whitespace outside quotes. A quoted part stays in its word
-/// with its quotes, so `FOO="a b"` is one word. A backslash outside single
-/// quotes keeps the next character in the word.
-fn split_words(s: &str) -> Vec<String> {
-    let mut words = Vec::new();
-    let mut word = String::new();
-    let mut quote: Option<char> = None;
-    let mut chars = s.chars();
-    while let Some(c) = chars.next() {
-        match (quote, c) {
-            (None, c) if c.is_whitespace() => {
-                if !word.is_empty() {
-                    words.push(std::mem::take(&mut word));
-                }
-            }
-            (None, '"' | '\'') => {
-                quote = Some(c);
-                word.push(c);
-            }
-            (Some(q), c) if c == q => {
-                quote = None;
-                word.push(c);
-            }
-            (q, '\\') if q != Some('\'') => {
-                word.push(c);
-                if let Some(next) = chars.next() {
-                    word.push(next);
-                }
-            }
-            (_, c) => word.push(c),
-        }
-    }
-    if !word.is_empty() {
-        words.push(word);
-    }
-    words
-}
-
-/// Splits `text` into words, masks each word, and joins them with one
-/// space.
-fn mask_words(text: &str) -> String {
-    let words = split_words(text);
-    let mut out: Vec<String> = Vec::with_capacity(words.len());
-    for (i, word) in words.iter().enumerate() {
-        let prev = i.checked_sub(1).map(|p| words[p].as_str());
-        out.push(mask_word(word, prev));
-    }
-    out.join(" ")
-}
-
-/// Masks one word. `prev` is the word before it. A quoted word that holds
-/// whitespace, such as the script of `bash -c "..."`, gets the same word
-/// pass on its inside.
-fn mask_word(word: &str, prev: Option<&str>) -> String {
-    if prev.is_some_and(takes_secret) {
-        return MASK.to_string();
-    }
-    if let Some((q, inner)) = quoted_inside(word)
-        && inner.contains(char::is_whitespace)
-    {
-        return format!("{q}{}{q}", mask_words(inner));
-    }
-    if let Some(flag) = attached_secret_flag(word) {
-        return format!("{flag}{MASK}");
-    }
-    if let Some((key, _)) = word.split_once('=')
-        && !key.is_empty()
-    {
-        return format!("{key}={MASK}");
-    }
-    if let Some(masked) = mask_url_user(word) {
-        return masked;
-    }
-    if is_opaque(word) {
-        return MASK.to_string();
-    }
-    word.to_string()
-}
-
-/// Returns the quote and the inside of a word that one pair of quotes
-/// wraps.
-fn quoted_inside(word: &str) -> Option<(char, &str)> {
-    let q = word.chars().next().filter(|c| matches!(c, '"' | '\''))?;
-    let inner = word.strip_prefix(q)?.strip_suffix(q)?;
-    Some((q, inner))
-}
-
-/// Returns the flag of a short secret flag with its value attached, such
-/// as `-uuser:pw`. `-p` stays out, because cargo uses `-p<crate>`.
-fn attached_secret_flag(word: &str) -> Option<&'static str> {
-    SECRET_SHORT_FLAGS
-        .iter()
-        .copied()
-        .find(|f| word.len() > f.len() && word.starts_with(f))
-}
-
-/// True when the word after `prev` holds a secret: the value of a secret
-/// flag, a header, a `user:password` pair or an auth scheme word.
-fn takes_secret(prev: &str) -> bool {
-    let bare = prev.trim_matches(|c| c == '"' || c == '\'');
-    if SECRET_SHORT_FLAGS.contains(&bare) {
-        return true;
-    }
-    let lower = bare.to_lowercase();
-    if SCHEME_WORDS.contains(&lower.as_str()) || lower.ends_with("authorization:") {
-        return true;
-    }
-    lower.starts_with('-') && SECRET_FLAG_HINTS.iter().any(|h| lower.contains(h))
-}
-
-/// Masks the user part of `scheme://user:password@host`.
-fn mask_url_user(word: &str) -> Option<String> {
-    let (scheme, rest) = word.split_once("://")?;
-    let (user, host) = rest.split_once('@')?;
-    if user.is_empty() || user.contains('/') {
-        return None;
-    }
-    Some(format!("{scheme}://{MASK}@{host}"))
-}
-
-/// True for a long word of token characters with both letters and digits,
-/// such as a hex or base64 token or a JWT. A path holds `/` and stays
-/// readable.
-fn is_opaque(word: &str) -> bool {
-    let bare = word.trim_matches(|c| c == '"' || c == '\'');
-    bare.chars().count() >= MIN_OPAQUE_LEN
-        && bare
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '+' | '=' | '.'))
-        && bare.chars().any(|c| c.is_ascii_digit())
-        && bare.chars().any(|c| c.is_ascii_alphabetic())
 }
 
 /// Reads an optional field and gives `None` for a value of the wrong type
