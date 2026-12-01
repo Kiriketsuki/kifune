@@ -37,9 +37,19 @@ Every line carries these fields:
 Appends hold `state.lock`, so a CLI line never mixes with a reaper line.
 kifune never rewrites a past line. The reader skips a torn last line, an
 unknown version and an unknown kind. A retried `down` can write a second
-line for the same sandbox. The reader keeps the earliest line per sandbox.
+line for the same sandbox. The reader keeps one `down` line per sandbox:
+a line with a cost beats one without, any reason beats `gone`, and then
+the earliest line wins.
 
-A failed log write prints a warning and never stops a delete or an `up`.
+kifune stamps `at` inside the lock, so the line order matches the time
+order. A write after a torn line first ends that line, so the new line
+stays whole. The reader reads the file line by line and skips a line
+that is not UTF-8. The log rolls over to `events.jsonl.1` at 10 MB, and
+kifune keeps one rolled file. `kifune stats` reads both.
+
+A failed log write is tried three times, then prints a warning. It never
+stops a delete or an `up`. A crash between the delete and the write loses
+that one line.
 
 ### Reasons
 
@@ -58,12 +68,15 @@ A failed log write prints a warning and never stops a delete or an `up`.
 Just before the delete, kifune reads the cost in this order:
 
 1. `GET /sandboxes/{id}/usage`. boat counts these dollars from the sandbox
-   `createdAt`. The call has a 5 s timeout and no retry, so it delays a
-   delete by 5 s at most. `cost_source` is `usage`.
-2. The `include=cost` field of the sandbox list. `cost_source` is `list`.
+   `createdAt`. The call has a 3 s timeout and no retry. `cost_source` is
+   `usage`.
+2. The `include=cost` field of the first page of the sandbox list. kifune
+   reads it only when step 1 gives no cost or state has no entry. The call
+   has a 2 s timeout and no retry. `cost_source` is `list`.
 3. Nothing. `cost_micros` is null and `cost_source` is `none`.
 
-A `gone` sandbox always gets `none`, because boat no longer lists it.
+The two reads delay a delete by 5 s at most. A `gone` sandbox always gets
+`none` and makes no boat read, because boat no longer lists it.
 
 **The list cost has a window gap.** The probe of 2026-12-01 showed that the
 list cost carries `"since": "<today>T00:00:00Z"`. boat counts it from UTC
@@ -144,7 +157,7 @@ earliest run holds the record.
 |---|---|---|---|
 | by reason | Deleted sandboxes per reason, with the share and a bar | `down` | no rows |
 | ended by (dense only) | The share per group: you, idle reaper, ttl, other | `down` | all 0% |
-| median idle before a reap | The median seconds from the last activity to an `idle` or `never_used` delete | `down` | `-` |
+| median idle before a reap | The median seconds from the last activity to an `idle` or `never_used` delete. It is the nearest-rank p50, so an even count gives the lower of the two middle values | `down` | `-` |
 
 ### Unit economics
 

@@ -70,8 +70,13 @@ pub fn tracked_env_id(store: &Store, sandbox_id: &str) -> Result<Option<String>>
         .and_then(|e| e.environment_id))
 }
 
-/// Reads the state entry, the boat listing and the cost. A failed read
-/// goes to stderr and gives `None`, because stats must never block a delete.
+/// Reads the state entry and the cost. A failed read goes to stderr and
+/// gives `None`, because stats must never block a delete.
+///
+/// The live client bounds each boat read with a short timeout and no
+/// retry: 3 s for `/usage` and 2 s for the list. kifune reads the list only
+/// when `/usage` gives no cost or state has no entry, so the cost read
+/// delays a delete by 5 s at most. A `gone` sandbox makes no boat read.
 fn read_before(boat: &dyn BoatApi, store: &Store, sandbox_id: &str, reason: DownReason) -> Before {
     let entry = match store.load() {
         Ok(st) => st
@@ -83,32 +88,15 @@ fn read_before(boat: &dyn BoatApi, store: &Store, sandbox_id: &str, reason: Down
             None
         }
     };
-    let listed = match boat.listed_with_cost(sandbox_id) {
-        Ok(found) => found,
-        Err(e) => {
-            stats_warn("cannot read the cost", &e);
-            None
-        }
-    };
     // boat no longer lists a `gone` sandbox, so any cost read for it is a
     // guess. Stats show its cost as unknown.
-    let cost = match reason {
-        DownReason::Gone => None,
-        _ => read_cost(boat, sandbox_id, listed.as_ref()),
-    };
-    Before {
-        entry,
-        listed,
-        cost,
+    if reason == DownReason::Gone {
+        return Before {
+            entry,
+            listed: None,
+            cost: None,
+        };
     }
-}
-
-/// Reads the lifetime cost from `/usage`, else the list cost.
-fn read_cost(
-    boat: &dyn BoatApi,
-    sandbox_id: &str,
-    listed: Option<&Sandbox>,
-) -> Option<(u64, CostSource)> {
     let usage = match boat.usage(sandbox_id) {
         Ok(v) => v.as_ref().and_then(events::cost_micros),
         Err(e) => {
@@ -116,10 +104,27 @@ fn read_cost(
             None
         }
     };
-    let list = || listed?.cost.as_ref().and_then(events::cost_micros);
-    usage
+    let listed = if usage.is_none() || entry.is_none() {
+        read_listed(boat, sandbox_id)
+    } else {
+        None
+    };
+    let list_cost = || listed.as_ref()?.cost.as_ref().and_then(events::cost_micros);
+    let cost = usage
         .map(|c| (c, CostSource::Usage))
-        .or_else(|| list().map(|c| (c, CostSource::List)))
+        .or_else(|| list_cost().map(|c| (c, CostSource::List)));
+    Before {
+        entry,
+        listed,
+        cost,
+    }
+}
+
+fn read_listed(boat: &dyn BoatApi, sandbox_id: &str) -> Option<Sandbox> {
+    boat.listed_with_cost(sandbox_id).unwrap_or_else(|e| {
+        stats_warn("cannot read the boat list", &e);
+        None
+    })
 }
 
 fn stats_warn(what: &str, e: &Error) {

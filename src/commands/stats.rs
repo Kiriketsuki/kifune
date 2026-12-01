@@ -69,7 +69,7 @@ pub fn parse_style(text: &str) -> Result<Style> {
 pub fn run(o: &Options) -> Result<i32> {
     let filter = filter(o)?;
     let dir = config::data_dir()?;
-    let log = events::read(&dir.join(events::EVENTS_FILE))?;
+    let log = events::read_dir(&dir)?;
     let now = reaper::now_secs();
     let clock = Clock {
         now,

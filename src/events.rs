@@ -12,22 +12,16 @@
 //! The log stays on this machine. kifune sends nothing from it over the
 //! network.
 
-use std::fs::{self, OpenOptions};
-use std::io::{ErrorKind, Write};
-use std::path::{Path, PathBuf};
-
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::error::{Result, redact};
-use crate::state::{self, Store};
-
 mod local;
+mod log;
 
 pub use local::utc_offset_minutes;
-
-/// The log file name in the data dir, next to `state.json`.
-pub const EVENTS_FILE: &str = "events.jsonl";
+pub use log::{
+    EVENTS_FILE, OLD_EVENTS_FILE, ROTATE_AT, append, old_path, parse, path, read, read_dir, record,
+};
 
 /// The schema version of each line.
 pub const EVENT_VERSION: u32 = 1;
@@ -173,58 +167,6 @@ impl Event {
     }
 }
 
-/// Returns the log path in the data dir of `store`.
-pub fn path(store: &Store) -> PathBuf {
-    store.dir().join(EVENTS_FILE)
-}
-
-/// Appends one line under the state lock. The caller must not hold the
-/// lock, because the lock is not re-entrant.
-pub fn append(store: &Store, event: &Event) -> Result<()> {
-    let line = serde_json::to_string(event)? + "\n";
-    let file = path(store);
-    state::with_lock(&store.lock_path(), || append_line(&file, line.as_bytes()))
-}
-
-/// Appends `event` and reports a failure on stderr. A lost stats line must
-/// never stop a delete or an `up`, so this returns nothing.
-pub fn record(store: &Store, event: &Event) {
-    if let Err(e) = append(store, event) {
-        eprintln!(
-            "kifune: cannot write the stats log: {}",
-            redact(&e.to_string())
-        );
-    }
-}
-
-fn append_line(file: &Path, bytes: &[u8]) -> Result<()> {
-    let mut f = OpenOptions::new().create(true).append(true).open(file)?;
-    f.write_all(bytes)?;
-    f.flush()?;
-    Ok(())
-}
-
-/// Reads every line that this kifune understands. A missing file gives an
-/// empty list. A line that does not parse, or that has another version, is
-/// skipped, so a torn last line from a crash never blocks the stats.
-pub fn read(file: &Path) -> Result<Vec<Event>> {
-    let text = match fs::read_to_string(file) {
-        Ok(t) => t,
-        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(e) => return Err(e.into()),
-    };
-    Ok(parse(&text))
-}
-
-/// Parses log text. See `read` for the lines it skips.
-pub fn parse(text: &str) -> Vec<Event> {
-    text.lines()
-        .filter(|l| !l.trim().is_empty())
-        .filter_map(|l| serde_json::from_str::<Event>(l).ok())
-        .filter(|e| e.v == EVENT_VERSION)
-        .collect()
-}
-
 /// Converts a boat cost value to micro-USD. boat sends an object such as
 /// `{"dollars": 0.00042, "seconds": 42}`. A bare number counts as dollars.
 /// A negative or unknown value gives `None`.
@@ -242,11 +184,11 @@ pub fn cost_micros(cost: &Value) -> Option<u64> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use serde_json::json;
 
-    fn down_event() -> Event {
+    pub(crate) fn down_event() -> Event {
         Event {
             v: 1,
             install_id: "0123456789abcdef".into(),
@@ -304,21 +246,5 @@ mod tests {
             Some(DownReason::NeverUsed)
         );
         assert_eq!(DownReason::from_reaper("what"), None);
-    }
-
-    #[test]
-    fn append_then_read_round_trips() {
-        let dir = std::env::temp_dir().join(format!(
-            "kifune-events-{}-{}",
-            std::process::id(),
-            crate::reaper::now_secs()
-        ));
-        let store = Store::open(&dir);
-        fs::create_dir_all(&dir).unwrap();
-        append(&store, &down_event()).unwrap();
-        append(&store, &down_event()).unwrap();
-        assert_eq!(read(&path(&store)).unwrap().len(), 2);
-        assert!(!store.lock_path().exists(), "the lock is released");
-        fs::remove_dir_all(&dir).unwrap();
     }
 }

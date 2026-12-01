@@ -100,7 +100,10 @@ pub fn up_with_progress(
     let up = Up {
         sandbox_id: made.into_inner(),
         repo: repo.slug(),
-        git_ref: git_ref.map(str::to_string),
+        // A refused ref can hold any text, so the log keeps only a valid one.
+        git_ref: git_ref
+            .filter(|r| check_git_ref(r).is_ok())
+            .map(str::to_string),
         sandbox_type: cfg.sandbox_type.clone(),
         steps: timer.steps(),
         total_ms: timing::millis(timer.total()),

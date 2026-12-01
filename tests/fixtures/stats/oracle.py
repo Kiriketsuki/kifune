@@ -40,9 +40,10 @@ def main():
     refused = [u for u in all_ups if u["failed_step"] == "guard" and u["sandbox_id"] is None]
     ups = [u for u in all_ups if u not in refused]
     downs, dels = {}, {}
+    down_rank = lambda l: (l.get("cost_micros") is None, l.get("reason") == "gone", l["at"])
+    for l in sorted((l for l in lines if l["kind"] == "down"), key=down_rank):
+        downs.setdefault(l["sandbox_id"], l)
     for l in sorted(lines, key=lambda l: l["at"]):
-        if l["kind"] == "down":
-            downs.setdefault(l["sandbox_id"], l)
         if l["kind"] == "delegate":
             dels.setdefault(l["sandbox_id"], l)
     links = [u["total_ms"] for u in ups if u["failed_step"] is None]

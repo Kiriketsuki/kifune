@@ -21,8 +21,12 @@ const MAX_LIST_PAGES: usize = 50;
 /// The largest exec timeout that boat accepts.
 const MAX_EXEC_TIMEOUT: u32 = 600;
 
-/// The longest wait for the stats cost read before a delete.
-const USAGE_TIMEOUT: Duration = Duration::from_secs(5);
+/// The longest wait for the `/usage` read before a delete.
+pub const USAGE_TIMEOUT: Duration = Duration::from_secs(3);
+
+/// The longest wait for the list read before a delete. With
+/// `USAGE_TIMEOUT`, the stats reads delay a delete by 5 s at most.
+pub const LIST_COST_TIMEOUT: Duration = Duration::from_secs(2);
 
 const USER_AGENT: &str = concat!("kifune/", env!("CARGO_PKG_VERSION"));
 
@@ -120,10 +124,10 @@ impl HttpBoat {
 
     /// Sends one GET with a short timeout and no retry. Only the stats
     /// cost read uses it, so a slow boat delays a delete by at most
-    /// `USAGE_TIMEOUT`.
-    fn get_once(&self, path: &str) -> Result<HttpResponse> {
+    /// `timeout`.
+    fn get_once(&self, path: &str, timeout: Duration) -> Result<HttpResponse> {
         let req = HttpRequest {
-            timeout: Some(USAGE_TIMEOUT),
+            timeout: Some(timeout),
             ..self.request("GET", path, None, &[])
         };
         let resp = self.transport.send(req)?;
@@ -232,10 +236,14 @@ impl BoatApi for HttpBoat {
     }
 
     /// boat ignores `include=cost` on a single `GET` (probe of 2026-12-01),
-    /// so this reads the labelled list, which carries the cost.
+    /// so this reads the labelled list, which carries the cost. It reads
+    /// one page of 200 with a short timeout and no retry, because it runs
+    /// before a delete. A sandbox past the first page gives `None`.
     fn listed_with_cost(&self, id: &str) -> Result<Option<Sandbox>> {
-        let all = self.list_labelled(KIFUNE_LIST_LABEL)?;
-        Ok(all.into_iter().find(|s| s.id == id))
+        let path = list_path(KIFUNE_LIST_LABEL, None);
+        let resp = self.get_once(&path, LIST_COST_TIMEOUT)?;
+        let page: ListReply = parse_body(&resp, "list")?;
+        Ok(page.sandboxes.into_iter().find(|s| s.id == id))
     }
 
     /// Reads the lifetime usage. The probe of 2026-12-01 showed that
@@ -243,7 +251,7 @@ impl BoatApi for HttpBoat {
     /// cost, which counts from UTC midnight.
     fn usage(&self, id: &str) -> Result<Option<Value>> {
         let path = Self::sandbox_path(id, "/usage")?;
-        let resp = self.get_once(&path)?;
+        let resp = self.get_once(&path, USAGE_TIMEOUT)?;
         let value: Value = parse_body(&resp, "usage")?;
         Ok(Some(value))
     }

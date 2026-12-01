@@ -223,3 +223,41 @@ fn a_gone_sandbox_has_an_unknown_cost() {
     let d = &downs(&tmp)[0];
     assert_eq!((d.cost_micros, d.cost_source), (None, CostSource::None));
 }
+
+#[test]
+fn a_usage_cost_for_a_tracked_sandbox_skips_the_list_read() {
+    let ev = events();
+    let (boat, t3, tmp) = (FakeBoat::new(&ev), FakeT3::new(&ev), TempStore::new());
+    *boat.usage.lock().unwrap() = Some(json!({"dollars": 0.001}));
+    track(&tmp, SANDBOX_ID, None);
+    bootstrap::down(&boat, &t3, &tmp.store, SANDBOX_ID, &WHY).unwrap();
+    assert_eq!(
+        boat.list_cost_reads
+            .load(std::sync::atomic::Ordering::SeqCst),
+        0
+    );
+}
+
+#[test]
+fn a_gone_sandbox_makes_no_cost_read() {
+    let ev = events();
+    let (boat, t3, tmp) = (FakeBoat::new(&ev), FakeT3::new(&ev), TempStore::new());
+    track(&tmp, SANDBOX_ID, None);
+    let why = Why {
+        reason: DownReason::Gone,
+        ..WHY
+    };
+    bootstrap::down(&boat, &t3, &tmp.store, SANDBOX_ID, &why).unwrap();
+    assert_eq!(
+        boat.list_cost_reads
+            .load(std::sync::atomic::Ordering::SeqCst),
+        0
+    );
+}
+
+#[test]
+fn an_invalid_ref_is_not_logged() {
+    let rig = Rig::new(signin_off_config());
+    assert!(rig.up("octo-user/sample-repo", Some("$(id)")).is_err());
+    assert_eq!(ups(&rig.tmp)[0].git_ref, None);
+}

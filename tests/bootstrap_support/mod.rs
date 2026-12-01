@@ -95,6 +95,8 @@ pub struct FakeBoat {
     pub fail_cost: Mutex<bool>,
     /// The value that `usage` returns. `None` means no usage.
     pub usage: Mutex<Option<serde_json::Value>>,
+    /// How many times teardown read the list cost.
+    pub list_cost_reads: AtomicUsize,
 }
 
 impl FakeBoat {
@@ -123,6 +125,7 @@ impl FakeBoat {
             listed_cost: Mutex::new(None),
             fail_cost: Mutex::new(false),
             usage: Mutex::new(None),
+            list_cost_reads: AtomicUsize::new(0),
         }
     }
 
@@ -215,6 +218,7 @@ impl BoatApi for FakeBoat {
     }
 
     fn listed_with_cost(&self, id: &str) -> Result<Option<Sandbox>> {
+        self.list_cost_reads.fetch_add(1, Ordering::SeqCst);
         if *self.fail_cost.lock().unwrap() {
             return Err(Error::Http("fake cost failure".into()));
         }
