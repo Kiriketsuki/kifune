@@ -375,11 +375,14 @@ fn a_full_start_window_warns_with_the_reset() {
     let p = plan::build(&full, Some(&me()), &[], CLOCK);
     assert_eq!(
         p.warning.as_deref(),
-        Some("the hour start window is full (50/50). It resets at 2026-12-01T13:00:00Z")
+        Some("hour start window full (50/50), resets 12-01 21:00")
     );
     let r = report_with(PlanSection::Live(Box::new(p)));
     let text = render::render(&r, Style::Sectioned, Charset::Ascii);
     let line = text.lines().find(|l| l.contains("WARNING")).unwrap();
-    assert!(line.ends_with("fix: wait for the reset"), "{line}");
+    assert_eq!(
+        line,
+        "  WARNING hour start window full (50/50), resets 12-01 21:00 fix: wait"
+    );
     assert!(line.chars().count() <= render::WIDTH, "{line}");
 }

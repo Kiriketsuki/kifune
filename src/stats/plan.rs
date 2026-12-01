@@ -133,7 +133,9 @@ pub fn build(limits: &Limits, me: Option<&Me>, events: &[Event], clock: Clock) -
         extra_starts: extra_starts(limits),
         can_start: limits.can_start,
         blocked_reason: limits.blocked_reason.clone(),
-        warning: block.as_ref().map(warning),
+        warning: block
+            .as_ref()
+            .map(|b| warning(b, &|t: &str| short_time(t, clock.tz_offset_min))),
         block,
         kifune_secs: kifune,
         kifune_share_pct: used.and_then(|u| super::math::div_round(kifune * 100, u)),
@@ -163,8 +165,21 @@ fn quota_and_remaining(l: &Limits, inc: &PlanIncluded) -> (Option<u64>, Option<u
     (None, None)
 }
 
-/// The text of the warning line.
-pub fn warning(b: &Block) -> String {
+/// Formats an RFC 3339 time as a local `MM-DD HH:MM`, so the warning line
+/// fits in 80 columns. A time that does not parse stays as boat sent it.
+fn short_time(t: &str, tz_offset_min: i32) -> String {
+    let Some(at) = parse_rfc3339(t) else {
+        return t.to_string();
+    };
+    let date = calendar::date_text(calendar::local_day(at, tz_offset_min));
+    let local = i64::try_from(at).unwrap_or(0) + i64::from(tz_offset_min) * 60;
+    let mins = local.rem_euclid(86_400) / 60;
+    format!("{} {:02}:{:02}", &date[5..], mins / 60, mins % 60)
+}
+
+/// The text of the warning line. `when` formats the reset time of a full
+/// start window.
+pub fn warning(b: &Block, when: &dyn Fn(&str) -> String) -> String {
     match b {
         Block::Billing { reason } | Block::Other { reason } => {
             format!("boat refuses new sandboxes: {reason}")
@@ -181,8 +196,8 @@ pub fn warning(b: &Block) -> String {
             };
             let reset = resets_at
                 .as_deref()
-                .map_or(format!("within one {window}"), |t| format!("at {t}"));
-            format!("the {window} start window is full{count}. It resets {reset}")
+                .map_or(format!("within a {window}"), when);
+            format!("{window} start window full{count}, resets {reset}")
         }
     }
 }

@@ -13,7 +13,7 @@ use crate::boat::account::StartWindow;
 pub const FIX_BILLING: &str = "boat billing";
 
 /// The fix for a full start window. The window frees a start on its own.
-pub const FIX_WAIT: &str = "wait for the reset";
+pub const FIX_WAIT: &str = "wait";
 
 /// The cells of the quota bar.
 const BAR_WIDTH: usize = 20;

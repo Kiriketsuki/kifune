@@ -746,8 +746,8 @@ fn a_full_start_window_warns_and_never_points_at_billing() {
     assert_eq!(
         line,
         concat!(
-            "WARN boat plan: boat refuses new starts: the day start window is full (150/150). ",
-            "It resets within one day ",
+            "WARN boat plan: boat refuses new starts: day start window full (150/150), ",
+            "resets within a day ",
             "fix: wait for the window to reset, or turn on extra starts with boat billing"
         )
     );

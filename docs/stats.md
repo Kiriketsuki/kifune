@@ -237,7 +237,7 @@ key of the account.
 | `starts` | `unlimited`, and `day`, `hour`, `minute`: each null or `limit`, `used`, `remaining` | `starts` |
 | `wallet_micros` | The wallet balance in micro-USD. Below zero during a grace period | `wallet.balanceDollars` |
 | `extra_starts` | Whether the wallet pays for starts above the limits | `keepGoing.enabled`, else whether `startLimitsWithWallet` is set |
-| `can_start`, `blocked_reason`, `block`, `warning` | The block that boat reports. `block.kind` is `billing` (a set `blockedReason`, `fix: boat billing`), `start_window` (a refused start with a full start window, `fix: wait for the reset`) or `other` (`canStart: false` for another reason, `fix: boat billing`) | `canStart`, `blockedReason`, `startBlockedReason`, `startWindowFull`, `starts.*.remaining` |
+| `can_start`, `blocked_reason`, `block`, `warning` | The block that boat reports. `block.kind` is `billing` (a set `blockedReason`, `fix: boat billing`), `start_window` (a refused start with a full start window, `fix: wait`) or `other` (`canStart: false` for another reason, `fix: boat billing`) | `canStart`, `blockedReason`, `startBlockedReason`, `startWindowFull`, `starts.*.remaining` |
 | `kifune_secs`, `kifune_share_pct` | The lifetime of the sandboxes that this machine deleted in this period, and its share of `used_secs` | `down` lines |
 
 ## Cut stats

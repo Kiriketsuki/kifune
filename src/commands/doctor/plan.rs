@@ -58,7 +58,10 @@ pub fn check(inp: &Inputs) -> Option<Check> {
                 limits.sandbox_plan_key.as_deref().unwrap_or("unknown")
             )),
             Some(block @ Block::StartWindow { .. }) => Outcome::Warn {
-                detail: redact(&format!("boat refuses new starts: {}", warning(&block))),
+                detail: redact(&format!(
+                    "boat refuses new starts: {}",
+                    warning(&block, &str::to_string)
+                )),
                 fix: FIX_START_WINDOW.to_string(),
             },
             Some(Block::Billing { reason } | Block::Other { reason }) => {
