@@ -91,6 +91,8 @@ pub fn clean(e: Event) -> Event {
                 .collect(),
             failed_step: co(u.failed_step),
             job_label: co(u.job_label),
+            error_code: co(u.error_code),
+            error_message: co(u.error_message),
             ..u
         }),
         Body::Delegate(d) => Body::Delegate(events::Delegate {
