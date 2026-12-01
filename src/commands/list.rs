@@ -41,7 +41,7 @@ pub fn run(json_flag: bool) -> Result<i32> {
     let json = json_flag || std::env::var("KIFUNE_JSON").is_ok_and(|v| v == "1");
     let cfg = config::load()?;
     let boat = HttpBoat::new(cfg.api_base.clone(), config::api_key()?);
-    let store = Store::open(&config::home_dir()?);
+    let store = Store::open(&config::data_dir()?);
     let rows = rows(&boat, &store, reaper::now_secs())?;
     if json {
         println!("{}", serde_json::to_string_pretty(&rows)?);

@@ -11,6 +11,7 @@ pub mod error;
 pub mod github;
 pub mod guard;
 pub mod mcp;
+pub mod paths;
 pub mod reaper;
 pub mod secrets;
 pub mod shell;

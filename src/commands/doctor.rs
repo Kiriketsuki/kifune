@@ -9,10 +9,10 @@
 use crate::boat::{BoatApi, HttpBoat};
 use crate::commands::reap::KIFUNE_LABEL;
 use crate::config::{self, Config};
-use crate::error::{Result, redact};
+use crate::error::{Error, Result, redact};
 use crate::github::{self, GhCli, GitHubToken};
 use crate::state::Store;
-use crate::t3::{ProcessT3, T3Cli};
+use crate::t3::{ProcessT3, T3Cli, version};
 
 /// One check result. `Ok` holds the PASS detail and `Err` the FAIL detail.
 #[derive(Debug, Clone, PartialEq)]
@@ -62,7 +62,7 @@ pub fn checks(inp: &Inputs) -> Vec<Check> {
         ),
         check("boat", boat_check(inp)),
         check("t3 cli", inp.t3.as_ref().map(|_| "found".to_string())),
-        check("t3 version", with_t3(inp, |t| t.version())),
+        check("t3 version", version_check(inp)),
         check("linked environments", linked_check(inp)),
         gh_check(inp),
         check("state", state_check(inp)),
@@ -92,6 +92,17 @@ fn with_t3(
 ) -> std::result::Result<String, String> {
     let t3 = inp.t3.as_ref().map_err(|_| "needs the t3 CLI")?;
     f(t3.as_ref()).map_err(|e| e.to_string())
+}
+
+/// Fails outside the supported T3 range. The FAIL detail is the bare
+/// policy message, without the `t3 error:` prefix.
+fn version_check(inp: &Inputs) -> std::result::Result<String, String> {
+    let found = with_t3(inp, |t| t.version())?;
+    match version::check(&found) {
+        Ok(()) => Ok(found),
+        Err(Error::T3(msg)) => Err(msg),
+        Err(other) => Err(other.to_string()),
+    }
 }
 
 fn linked_check(inp: &Inputs) -> std::result::Result<String, String> {
@@ -146,7 +157,6 @@ pub fn exit_code(checks: &[Check]) -> i32 {
 mod tests {
     use super::*;
     use crate::boat::{CreateSandbox, ExecRequest, ExecResult, HostedPort, Sandbox};
-    use crate::error::Error;
     use crate::t3::LinkedEnv;
 
     /// A boat fake that answers only the list call.
@@ -183,11 +193,12 @@ mod tests {
         }
     }
 
-    struct T3(bool);
+    /// Reports linked environments on or off, and a fixed version.
+    struct T3(bool, &'static str);
 
     impl T3Cli for T3 {
         fn version(&self) -> Result<String> {
-            Ok("0.1.13".into())
+            Ok(self.1.into())
         }
         fn linked_environments_enabled(&self) -> Result<bool> {
             Ok(self.0)
@@ -234,7 +245,7 @@ mod tests {
             config: Ok(cfg),
             api_key: Ok(concat!("boat", "_doctorsecret1234").into()),
             boat: &make,
-            t3: Ok(Box::new(T3(linked))),
+            t3: Ok(Box::new(T3(linked, "0.1.13"))),
             gh: &Gh,
             gh_active: gh_active.map(str::to_string),
             store: Ok(temp_store()),
@@ -326,5 +337,45 @@ mod tests {
         assert!(out.contains("FAIL t3 version: needs the t3 CLI"), "{out}");
         assert!(out.contains("FAIL gh token: needs a valid config"), "{out}");
         assert!(out.contains("PASS state:"), "{out}");
+    }
+
+    /// Returns the rendered `t3 version` line for a local t3 that reports `v`.
+    /// Other lines can fail here, so the test reads only this one.
+    fn version_line(v: &'static str) -> String {
+        let make = |_: &Config, _: &str| -> Box<dyn BoatApi> { Box::new(ListOnly(Ok(0))) };
+        let inputs = Inputs {
+            config: Ok(Config::default()),
+            api_key: Ok(concat!("boat", "_doctorsecret1234").into()),
+            boat: &make,
+            t3: Ok(Box::new(T3(true, v))),
+            gh: &Gh,
+            gh_active: None,
+            store: Ok(temp_store()),
+        };
+        render(&checks(&inputs))
+            .lines()
+            .find(|l| l.contains("t3 version"))
+            .unwrap()
+            .to_string()
+    }
+
+    #[test]
+    fn unsupported_t3_version_fails_and_names_the_range() {
+        let line = version_line("0.0.9");
+        assert_eq!(
+            line,
+            "FAIL t3 version: T3 Code 0.0.9 is not supported. kifune supports T3 Code >=0.1.13, <0.2.0. Update T3 Code or kifune."
+        );
+        assert!(version_line("0.2.0").starts_with("FAIL t3 version: T3 Code 0.2.0 "));
+        assert!(version_line("garbage").starts_with("FAIL t3 version: "));
+    }
+
+    #[test]
+    fn supported_nightly_passes_unredacted() {
+        let line = version_line("0.1.14-nightly.20261201.5530");
+        assert!(
+            line == "PASS t3 version: 0.1.14-nightly.20261201.5530",
+            "{line}"
+        );
     }
 }

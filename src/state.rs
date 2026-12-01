@@ -1,4 +1,4 @@
-//! `~/.kifune/state.json`: the sandboxes that kifune tracks.
+//! `state.json` in the platform data dir: the sandboxes that kifune tracks.
 //!
 //! The CLI and the MCP reaper thread both write the file, so `update` holds a
 //! lock file for the whole read-modify-write. Each write goes to a temp file
@@ -14,7 +14,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::{Error, Result};
 
-const STATE_FILE: &str = "state.json";
+/// The state file name in the data dir.
+pub const STATE_FILE: &str = "state.json";
 const LOCK_FILE: &str = "state.lock";
 const SCHEMA_VERSION: u32 = 1;
 

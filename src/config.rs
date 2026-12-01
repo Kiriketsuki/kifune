@@ -1,43 +1,71 @@
-//! `~/.kifune/config.json` and the boat API key.
+//! The layered kifune config and the boat API key lookup.
 //!
-//! The public functions read the process environment. The `*_from` helpers
-//! take every input as a value, so tests never touch the real home directory
-//! and never change environment variables.
+//! The config file lives in the platform config dir (see `crate::paths`).
+//! Four layers set each key: defaults, the file, `KIFUNE_*` env variables
+//! and `--config-set` flags, in rising precedence. The `*_in` and
+//! `layers::*` functions take every input as a value, so tests never touch
+//! the real home directory and never change environment variables.
 
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+
+use serde_json::Value;
 
 use crate::error::{Error, Result};
 use crate::guard;
+use crate::paths::{self, Dirs, Env, Os};
+use crate::secrets::{self, SecretStore};
 
-const CONFIG_FILE: &str = "config.json";
+pub mod keys;
+pub mod layers;
+pub mod migrate;
+
+pub use layers::{CONFIG_VERSION, Layer, Resolved};
+
+/// The config file name in the config dir.
+pub const CONFIG_FILE: &str = "config.json";
+
+/// The v1 key file. kifune reads it last, until `kifune init` imports it.
 const KEY_FILE: &str = "api-key";
-const NO_KEY: &str = "no boat API key: set BOAT_API_KEY or write ~/.kifune/api-key";
 
-const SANDBOX_TYPES: [&str; 4] = ["small", "default", "large", "xlarge"];
-const T3_ACCESS_MODES: [&str; 5] = [
+const NO_KEY: &str =
+    "no boat API key: run kifune init, or set KIFUNE_BOAT_API_KEY for this process";
+
+/// The refusal for a command that needs a config written by `kifune init`.
+pub const NOT_SET_UP: &str = "kifune is not set up. Run: kifune init";
+
+/// The JSON Schema of the config file, from the repo root. Its `$id` is the
+/// URL that `kifune init` writes into `"$schema"`.
+pub const SCHEMA_JSON: &str = include_str!("../config.schema.json");
+
+pub const SANDBOX_TYPES: [&str; 4] = ["small", "default", "large", "xlarge"];
+pub const T3_ACCESS_MODES: [&str; 5] = [
     "read-only",
     "approval-required",
     "auto-accept-edits",
     "auto",
     "full-access",
 ];
+pub const IDLE_MINUTES_RANGE: (u64, u64) = (1, 1440);
+pub const TTL_MINUTES_RANGE: (u64, u64) = (5, 10080);
 
-/// Every field is optional in the file. `#[serde(default)]` fills a missing
-/// field from `Config::default()`. An unknown field is an error, so a typo
-/// in a key name fails loudly instead of being ignored.
+/// The merged settings. `allowed_owners` and `github_user` have no
+/// defaults: `kifune init` writes them. An unknown field is an error, so a
+/// typo in a key name fails loudly instead of being ignored.
 #[derive(Debug, Clone, PartialEq, serde::Deserialize, serde::Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
     pub allowed_owners: Vec<String>,
-    /// The one GitHub account that kifune reads a token for and signs in on
-    /// the sandbox. Every token read uses it, never the repo owner and never
-    /// the active `gh` account.
+    /// The one GitHub account that kifune reads a token for. Every token
+    /// read uses it, never the repo owner and never the active `gh` account.
     pub github_user: String,
+    /// True signs `gh` in on the sandbox as `github_user`.
+    pub gh_signin: bool,
     pub idle_minutes: u64,
     pub ttl_minutes: u64,
     pub sandbox_type: String,
-    /// The boat environment. The scoped API key works only for `kifune`.
+    /// The boat environment. The scoped API key works only for it.
     pub environment: String,
     pub t3_access: String,
     pub base_snapshot: Option<String>,
@@ -47,8 +75,9 @@ pub struct Config {
 impl Default for Config {
     fn default() -> Self {
         Config {
-            allowed_owners: vec!["Kiriketsuki".to_string()],
-            github_user: "Kiriketsuki".to_string(),
+            allowed_owners: Vec::new(),
+            github_user: String::new(),
+            gh_signin: false,
             idle_minutes: 10,
             ttl_minutes: 60,
             sandbox_type: "default".to_string(),
@@ -60,57 +89,13 @@ impl Default for Config {
     }
 }
 
-/// Returns the kifune home directory: `KIFUNE_HOME`, else `~/.kifune`.
-pub fn home_dir() -> Result<PathBuf> {
-    let user_home_var = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
-    home_dir_from(env_value("KIFUNE_HOME"), env_value(user_home_var))
-}
-
-/// Picks the kifune home from the two inputs. An empty value counts as unset.
-pub fn home_dir_from(kifune_home: Option<String>, user_home: Option<String>) -> Result<PathBuf> {
-    let non_empty = |v: Option<String>| v.filter(|s| !s.trim().is_empty());
-    if let Some(dir) = non_empty(kifune_home) {
-        return Ok(PathBuf::from(dir));
-    }
-    non_empty(user_home)
-        .map(|home| Path::new(&home).join(".kifune"))
-        .ok_or_else(|| {
-            Error::Config(
-                "home: cannot find the home directory. Set KIFUNE_HOME, or USERPROFILE on Windows and HOME elsewhere".to_string(),
-            )
-        })
-}
-
-/// Loads `config.json` from the home directory and applies the defaults.
-pub fn load() -> Result<Config> {
-    load_from(&home_dir()?)
-}
-
-/// Loads `<dir>/config.json`. A missing file gives the defaults.
-pub fn load_from(dir: &Path) -> Result<Config> {
-    let path = dir.join(CONFIG_FILE);
-    match std::fs::read_to_string(&path) {
-        Ok(text) => from_json(&text, &path),
-        Err(e) if e.kind() == ErrorKind::NotFound => Ok(Config::default()),
-        Err(e) => Err(Error::Config(format!(
-            "cannot read {}: {e}",
-            path.display()
-        ))),
-    }
-}
-
-/// Parses and validates config text. `source` names the file in errors.
-pub fn from_json(text: &str, source: &Path) -> Result<Config> {
-    let cfg: Config = serde_json::from_str(text)
-        .map_err(|e| Error::Config(format!("{}: {e}", source.display())))?;
-    validate(&cfg)?;
-    Ok(cfg)
-}
-
-/// Checks every field range and enum. The error names the field.
+/// Checks every field range and enum. The error names the field. An empty
+/// `allowed_owners` or `github_user` passes here, because `config show`
+/// and `doctor` must run before `kifune init`. `require_initialised` gates
+/// the commands that need them.
 pub fn validate(c: &Config) -> Result<()> {
-    check_range("idle_minutes", c.idle_minutes, 1, 1440)?;
-    check_range("ttl_minutes", c.ttl_minutes, 5, 10080)?;
+    check_range("idle_minutes", c.idle_minutes, IDLE_MINUTES_RANGE)?;
+    check_range("ttl_minutes", c.ttl_minutes, TTL_MINUTES_RANGE)?;
     if c.ttl_minutes <= c.idle_minutes {
         return Err(field_error(
             "ttl_minutes",
@@ -120,7 +105,7 @@ pub fn validate(c: &Config) -> Result<()> {
     check_one_of("sandbox_type", &c.sandbox_type, &SANDBOX_TYPES)?;
     check_one_of("t3_access", &c.t3_access, &T3_ACCESS_MODES)?;
     check_owners(&c.allowed_owners)?;
-    if !guard::is_valid_name(&c.github_user) {
+    if !c.github_user.is_empty() && !guard::is_valid_name(&c.github_user) {
         return Err(field_error(
             "github_user",
             &format!("{:?} must match [A-Za-z0-9_.-]+", c.github_user),
@@ -132,52 +117,171 @@ pub fn validate(c: &Config) -> Result<()> {
     check_api_base(&c.api_base)
 }
 
-/// Returns the trimmed boat API key: `BOAT_API_KEY`, else `~/.kifune/api-key`.
-pub fn api_key() -> Result<String> {
-    let from_env = env_value("BOAT_API_KEY").filter(|k| !k.trim().is_empty());
-    match from_env {
-        Some(key) => Ok(key.trim().to_string()),
-        None => api_key_from(None, &home_dir()?),
-    }
+/// Returns the URL that `kifune init` writes into `"$schema"`: the `$id`
+/// of the embedded `config.schema.json`.
+pub fn schema_url() -> &'static str {
+    static URL: OnceLock<String> = OnceLock::new();
+    URL.get_or_init(|| {
+        serde_json::from_str::<Value>(SCHEMA_JSON)
+            .ok()
+            .and_then(|v| v.get("$id")?.as_str().map(str::to_string))
+            .unwrap_or_default()
+    })
 }
 
-/// Picks the key from `env_key`, else from `<dir>/api-key`. An empty
-/// environment value falls through to the file. No error carries the key.
-pub fn api_key_from(env_key: Option<String>, dir: &Path) -> Result<String> {
-    if let Some(key) = env_key
-        .map(|k| k.trim().to_string())
-        .filter(|k| !k.is_empty())
-    {
+/// Records the `--config-set` items for this process. `main` calls it once
+/// before it runs a command. A second call has no effect.
+pub fn set_flags(items: Vec<String>) {
+    let _ = flag_items().set(items);
+}
+
+fn flag_items() -> &'static OnceLock<Vec<String>> {
+    static FLAGS: OnceLock<Vec<String>> = OnceLock::new();
+    &FLAGS
+}
+
+/// Returns the platform dirs. The first call also runs the legacy
+/// migration and prints each move to stderr, once per process.
+pub fn dirs() -> Result<Dirs> {
+    static DIRS: OnceLock<std::result::Result<Dirs, String>> = OnceLock::new();
+    DIRS.get_or_init(|| {
+        let dirs = paths::resolve(Os::current(), &paths::process_env).map_err(message)?;
+        for line in migrate::migrate_legacy(&dirs).map_err(message)? {
+            eprintln!("{line}");
+        }
+        Ok(dirs)
+    })
+    .clone()
+    .map_err(Error::Config)
+}
+
+/// Returns the config dir, which holds `config.json`.
+pub fn config_dir() -> Result<PathBuf> {
+    Ok(dirs()?.config)
+}
+
+/// Returns the data dir, which holds `state.json`.
+pub fn data_dir() -> Result<PathBuf> {
+    Ok(dirs()?.data)
+}
+
+/// The dir for `state::Store`. It now returns the data dir. New code calls
+/// `data_dir`, and this name stays until `doctor` moves over.
+pub fn home_dir() -> Result<PathBuf> {
+    data_dir()
+}
+
+/// Resolves every layer from the real environment, with no init gate.
+/// `config show` and `doctor` use it.
+pub fn resolve() -> Result<Resolved> {
+    let flags = flag_items().get().map_or(&[][..], Vec::as_slice);
+    resolve_in(&config_dir()?, &paths::process_env, flags)
+}
+
+/// Resolves every layer from the given inputs. A version 1 file is
+/// upgraded to version 2 and written back first.
+pub fn resolve_in(config_dir: &Path, env: Env, flags: &[String]) -> Result<Resolved> {
+    let path = config_dir.join(CONFIG_FILE);
+    let file = layers::read_file(&path)?;
+    let file = match migrate::upgrade_v1(&file, schema_url())? {
+        Some((upgraded, text)) => {
+            // The user chose gh sign-in off by default for new installs. A
+            // v1 install signed gh in, so the upgrade keeps that and says so.
+            let note = if file.values.contains_key("gh_signin") {
+                ""
+            } else {
+                ". It set gh_signin to true, as version 1 signed gh in. Set it to false to turn that off"
+            };
+            match migrate::write_atomic(&path, &text) {
+                Ok(()) => eprintln!("kifune: upgraded {} to version 2{note}", path.display()),
+                Err(e) => eprintln!(
+                    "kifune: cannot write the upgraded {}: {e}. kifune uses it as version 2 for this run",
+                    path.display()
+                ),
+            }
+            upgraded
+        }
+        None => file,
+    };
+    let env_values = layers::env_layer(env)?;
+    let flag_values = layers::flag_layer(flags)?;
+    layers::merge(&file, &env_values, &flag_values)
+}
+
+/// Loads the merged config for a command that needs `kifune init`. It
+/// refuses with exit code 2 before any key read or network call when
+/// kifune is not set up.
+pub fn load() -> Result<Config> {
+    let resolved = resolve()?;
+    require_initialised(&resolved)?;
+    Ok(resolved.config)
+}
+
+/// Refuses when `kifune init` has not set kifune up.
+pub fn require_initialised(r: &Resolved) -> Result<()> {
+    if r.initialised {
+        return Ok(());
+    }
+    Err(Error::Guard(NOT_SET_UP.to_string()))
+}
+
+/// True for the error that `require_initialised` returns.
+pub fn is_not_set_up(e: &Error) -> bool {
+    matches!(e, Error::Guard(m) if m == NOT_SET_UP)
+}
+
+/// Returns the trimmed boat API key: `KIFUNE_BOAT_API_KEY`, then the
+/// secret store, then `BOAT_API_KEY`, then the v1 `api-key` file. The v1
+/// file is `~/.kifune/api-key`, or `<KIFUNE_HOME>/api-key` when that is
+/// set. The store opens once per process, so its fallback warning prints
+/// at most once.
+pub fn api_key() -> Result<String> {
+    static STORE: OnceLock<Box<dyn SecretStore>> = OnceLock::new();
+    let d = dirs()?;
+    let store = STORE.get_or_init(|| secrets::open_default(&d.config));
+    if let Some(key) = secrets::boat_api_key(store.as_ref())? {
         return Ok(key);
     }
-    let path = dir.join(KEY_FILE);
-    let text = match std::fs::read_to_string(&path) {
-        Ok(text) => text,
-        Err(e) if e.kind() == ErrorKind::NotFound => return Err(Error::Config(NO_KEY.into())),
-        // The io error text names only the error kind, never the file content.
-        Err(e) => {
-            return Err(Error::Config(format!(
-                "cannot read {}: {e}",
-                path.display()
-            )));
-        }
+    let legacy = if d.overridden {
+        Some(d.config.clone())
+    } else {
+        d.legacy.clone()
     };
-    let key = text.trim();
-    if key.is_empty() {
-        return Err(Error::Config(NO_KEY.into()));
+    match legacy {
+        Some(dir) => legacy_key_file(&dir)?.ok_or_else(|| Error::Config(NO_KEY.into())),
+        None => Err(Error::Config(NO_KEY.into())),
     }
-    Ok(key.to_string())
 }
 
-fn env_value(name: &str) -> Option<String> {
-    std::env::var(name).ok()
+/// Reads `<dir>/api-key`. A missing or blank file gives `None`. No error
+/// carries the key.
+pub fn legacy_key_file(dir: &Path) -> Result<Option<String>> {
+    let path = dir.join(KEY_FILE);
+    match std::fs::read_to_string(&path) {
+        Ok(text) => Ok(Some(text.trim().to_string()).filter(|k| !k.is_empty())),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
+        // The io error text names only the error kind, never the file content.
+        Err(e) => Err(Error::Config(format!(
+            "cannot read {}: {e}",
+            path.display()
+        ))),
+    }
+}
+
+/// Returns the inner text of a config error, so a cached error does not
+/// gain a second `config error:` prefix.
+fn message(e: Error) -> String {
+    match e {
+        Error::Config(m) => m,
+        other => other.to_string(),
+    }
 }
 
 fn field_error(field: &str, why: &str) -> Error {
     Error::Config(format!("{field}: {why}"))
 }
 
-fn check_range(field: &str, value: u64, min: u64, max: u64) -> Result<()> {
+fn check_range(field: &str, value: u64, (min, max): (u64, u64)) -> Result<()> {
     if (min..=max).contains(&value) {
         return Ok(());
     }
@@ -198,9 +302,6 @@ fn check_one_of(field: &str, value: &str, allowed: &[&str]) -> Result<()> {
 }
 
 fn check_owners(owners: &[String]) -> Result<()> {
-    if owners.is_empty() {
-        return Err(field_error("allowed_owners", "must not be empty"));
-    }
     match owners.iter().find(|o| !guard::is_valid_name(o)) {
         Some(bad) => Err(field_error(
             "allowed_owners",
@@ -232,48 +333,24 @@ fn check_api_base(api_base: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::{AtomicU64, Ordering};
-
-    /// A unique temp directory that removes itself on drop.
-    struct TempDir(PathBuf);
-
-    impl TempDir {
-        fn new() -> TempDir {
-            static COUNTER: AtomicU64 = AtomicU64::new(0);
-            let n = COUNTER.fetch_add(1, Ordering::SeqCst);
-            let nanos = std::time::UNIX_EPOCH.elapsed().unwrap().as_nanos();
-            let name = format!("kifune-config-{}-{nanos}-{n}", std::process::id());
-            let dir = std::env::temp_dir().join(name);
-            std::fs::create_dir_all(&dir).unwrap();
-            TempDir(dir)
-        }
-
-        fn write(&self, file: &str, text: &str) {
-            std::fs::write(self.0.join(file), text).unwrap();
-        }
-    }
-
-    impl Drop for TempDir {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
 
     fn config_error(text: &str) -> String {
-        match from_json(text, Path::new("config.json")) {
+        let layer = layers::parse_file(text, Path::new(CONFIG_FILE)).and_then(|f| {
+            let none = layers::Values::new();
+            layers::merge(&f, &none, &none)
+        });
+        match layer {
             Err(Error::Config(m)) => m,
             other => panic!("want a config error, got {other:?}"),
         }
     }
 
-    /// The test key is built from parts, so the spec grep finds no key.
-    const FAKE_KEY: &str = concat!("boat", "_testkeyvalue1234");
-
     #[test]
     fn defaults_match_the_spec() {
         let c = Config::default();
-        assert_eq!(c.allowed_owners, vec!["Kiriketsuki".to_string()]);
-        assert_eq!(c.github_user, "Kiriketsuki");
+        assert!(c.allowed_owners.is_empty());
+        assert_eq!(c.github_user, "");
+        assert!(!c.gh_signin);
         assert_eq!(c.idle_minutes, 10);
         assert_eq!(c.ttl_minutes, 60);
         assert_eq!(c.sandbox_type, "default");
@@ -288,54 +365,7 @@ mod tests {
     fn unknown_field_is_an_error_that_names_it() {
         let m = config_error(r#"{"public_host": true}"#);
         assert!(m.contains("public_host"), "{m}");
-        assert!(m.contains("config.json"), "{m}");
-    }
-
-    #[test]
-    fn home_dir_prefers_kifune_home_then_user_home() {
-        let got = home_dir_from(Some("/k".into()), Some("/h".into())).unwrap();
-        assert_eq!(got, PathBuf::from("/k"));
-        let got = home_dir_from(Some(" ".into()), Some("/h".into())).unwrap();
-        assert_eq!(got, Path::new("/h").join(".kifune"));
-        assert!(matches!(home_dir_from(None, None), Err(Error::Config(_))));
-    }
-
-    #[test]
-    fn load_from_missing_file_gives_defaults() {
-        let dir = TempDir::new();
-        assert_eq!(load_from(&dir.0).unwrap(), Config::default());
-    }
-
-    #[test]
-    fn load_from_reads_the_file_and_fills_missing_fields() {
-        let dir = TempDir::new();
-        dir.write(
-            CONFIG_FILE,
-            r#"{"sandbox_type": "large", "ttl_minutes": 90}"#,
-        );
-        let c = load_from(&dir.0).unwrap();
-        assert_eq!(c.sandbox_type, "large");
-        assert_eq!(c.ttl_minutes, 90);
-        assert_eq!(c.idle_minutes, 10);
-    }
-
-    #[test]
-    fn github_user_is_read_from_the_file() {
-        let dir = TempDir::new();
-        dir.write(CONFIG_FILE, r#"{"github_user": "someone-else"}"#);
-        let c = load_from(&dir.0).unwrap();
-        assert_eq!(c.github_user, "someone-else");
-        assert_eq!(c.allowed_owners, vec!["Kiriketsuki".to_string()]);
-    }
-
-    #[test]
-    fn load_from_bad_json_names_the_file() {
-        let dir = TempDir::new();
-        dir.write(CONFIG_FILE, "{not json");
-        match load_from(&dir.0) {
-            Err(Error::Config(m)) => assert!(m.contains(CONFIG_FILE), "{m}"),
-            other => panic!("want a config error, got {other:?}"),
-        }
+        assert!(m.contains(CONFIG_FILE), "{m}");
     }
 
     #[test]
@@ -348,11 +378,9 @@ mod tests {
             (r#"{"idle_minutes": 30, "ttl_minutes": 30}"#, "ttl_minutes"),
             (r#"{"sandbox_type": "huge"}"#, "sandbox_type"),
             (r#"{"t3_access": "root"}"#, "t3_access"),
-            (r#"{"allowed_owners": []}"#, "allowed_owners"),
             (r#"{"allowed_owners": ["a b"]}"#, "allowed_owners"),
             (r#"{"allowed_owners": ["-x"]}"#, "allowed_owners"),
             (r#"{"environment": "a;b"}"#, "environment"),
-            (r#"{"github_user": ""}"#, "github_user"),
             (r#"{"github_user": "-x"}"#, "github_user"),
             (r#"{"github_user": "a b"}"#, "github_user"),
             (r#"{"github_user": "$(id)"}"#, "github_user"),
@@ -363,6 +391,14 @@ mod tests {
             let m = config_error(text);
             assert!(m.starts_with(field), "{text}: {m}");
         }
+    }
+
+    #[test]
+    fn wrong_type_in_the_file_names_the_key() {
+        let m = config_error(r#"{"idle_minutes": "ten"}"#);
+        assert!(m.contains("idle_minutes must be a whole number"), "{m}");
+        let m = config_error(r#"{"version": "2"}"#);
+        assert!(m.contains("version must be a whole number"), "{m}");
     }
 
     #[test]
@@ -395,26 +431,17 @@ mod tests {
     }
 
     #[test]
-    fn api_key_prefers_env_and_trims() {
-        let dir = TempDir::new();
-        dir.write(KEY_FILE, "file-key");
-        let key = api_key_from(Some(format!("  {FAKE_KEY}\n")), &dir.0).unwrap();
-        assert_eq!(key, FAKE_KEY);
+    fn schema_url_comes_from_the_schema_id() {
+        let url = schema_url();
+        assert!(url.starts_with("https://"), "{url}");
+        assert!(url.ends_with("/config.schema.json"), "{url}");
     }
 
     #[test]
-    fn api_key_empty_env_falls_through_to_file() {
-        let dir = TempDir::new();
-        dir.write(KEY_FILE, &format!("{FAKE_KEY}\r\n"));
-        assert_eq!(api_key_from(Some("  ".into()), &dir.0).unwrap(), FAKE_KEY);
-    }
-
-    #[test]
-    fn api_key_missing_or_blank_gives_the_hint() {
-        let dir = TempDir::new();
-        let want = format!("config error: {NO_KEY}");
-        assert_eq!(api_key_from(None, &dir.0).unwrap_err().to_string(), want);
-        dir.write(KEY_FILE, " \n");
-        assert_eq!(api_key_from(None, &dir.0).unwrap_err().to_string(), want);
+    fn not_set_up_is_a_guard_error_with_exit_two() {
+        let e = Error::Guard(NOT_SET_UP.into());
+        assert!(is_not_set_up(&e));
+        assert_eq!(e.exit_code(), 2);
+        assert!(!is_not_set_up(&Error::Guard("other".into())));
     }
 }

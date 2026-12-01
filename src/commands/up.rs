@@ -23,7 +23,7 @@ pub fn run(repo: &str, git_ref: Option<&str>) -> Result<i32> {
     }
     let boat = HttpBoat::new(cfg.api_base.clone(), config::api_key()?);
     let t3 = ProcessT3::discover()?;
-    let store = Store::open(&config::home_dir()?);
+    let store = Store::open(&config::data_dir()?);
     let outcome = bootstrap::up(&boat, &t3, &GhCli, &cfg, &parsed, git_ref, &store)?;
     println!("{}", serde_json::to_string(&outcome)?);
     Ok(0)

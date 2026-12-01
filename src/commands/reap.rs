@@ -39,7 +39,7 @@ pub fn run() -> Result<i32> {
     let cfg = config::load()?;
     let boat = HttpBoat::new(cfg.api_base.clone(), config::api_key()?);
     let t3 = ProcessT3::discover()?;
-    let store = Store::open(&config::home_dir()?);
+    let store = Store::open(&config::data_dir()?);
     let deps = ReapDeps {
         boat: &boat,
         t3: &t3,

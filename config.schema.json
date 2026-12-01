@@ -1,0 +1,78 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/Kiriketsuki/kifune/main/config.schema.json",
+  "title": "kifune config",
+  "description": "The kifune config file, version 2. kifune init writes it.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version"],
+  "properties": {
+    "$schema": {
+      "description": "The URL of this schema, for editors.",
+      "type": "string"
+    },
+    "version": {
+      "description": "The config format version.",
+      "const": 2
+    },
+    "allowed_owners": {
+      "description": "The GitHub owners whose repos kifune may start a sandbox for. kifune init sets it.",
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9_.][A-Za-z0-9_.-]{0,99}$"
+      }
+    },
+    "github_user": {
+      "description": "The one GitHub login that kifune reads a token for. kifune init sets it.",
+      "type": "string",
+      "pattern": "^([A-Za-z0-9_.][A-Za-z0-9_.-]{0,99})?$"
+    },
+    "gh_signin": {
+      "description": "True signs gh in on the sandbox as github_user.",
+      "type": "boolean",
+      "default": false
+    },
+    "idle_minutes": {
+      "description": "Minutes with no T3 activity before the reaper deletes a sandbox.",
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 1440,
+      "default": 10
+    },
+    "ttl_minutes": {
+      "description": "The longest life of a sandbox, in minutes. Must be greater than idle_minutes.",
+      "type": "integer",
+      "minimum": 5,
+      "maximum": 10080,
+      "default": 60
+    },
+    "sandbox_type": {
+      "description": "The boat sandbox size.",
+      "enum": ["small", "default", "large", "xlarge"],
+      "default": "default"
+    },
+    "environment": {
+      "description": "The boat environment name. The API key from kifune init works only for it.",
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_.][A-Za-z0-9_.-]{0,99}$",
+      "default": "kifune"
+    },
+    "t3_access": {
+      "description": "The access mode of the T3 environment link.",
+      "enum": ["read-only", "approval-required", "auto-accept-edits", "auto", "full-access"],
+      "default": "full-access"
+    },
+    "base_snapshot": {
+      "description": "A boat snapshot name to start each sandbox from, or null.",
+      "type": ["string", "null"],
+      "default": null
+    },
+    "api_base": {
+      "description": "The boat API base URL. https only, plain http only for a loopback host.",
+      "type": "string",
+      "pattern": "^(https://|http://(127\\.0\\.0\\.1|localhost|\\[::1\\])([:/]|$))",
+      "default": "https://boat.dev/api/v1"
+    }
+  }
+}

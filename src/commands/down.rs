@@ -22,7 +22,7 @@ pub fn run(target: &str) -> Result<i32> {
     }
     let cfg = config::load()?;
     let boat = HttpBoat::new(cfg.api_base.clone(), config::api_key()?);
-    let store = Store::open(&config::home_dir()?);
+    let store = Store::open(&config::data_dir()?);
     // A missing t3 CLI must not stop the delete, because a running sandbox
     // costs money. The stand-in fails each unlink, so state keeps the entry.
     let t3: Box<dyn T3Cli> = match ProcessT3::discover() {

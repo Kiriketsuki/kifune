@@ -119,10 +119,12 @@ pub fn down(boat: &dyn BoatApi, t3: &dyn T3Cli, store: &Store, sandbox_id: &str)
     teardown::teardown(boat, t3, store, sandbox_id, env_id.as_deref())
 }
 
-/// Returns the local T3 version, and requires linked environments on.
+/// Returns the local T3 version. It requires a version in the supported
+/// range and linked environments on.
 fn local_version(t3: &dyn T3Cli) -> Result<String> {
     let none = Secrets::default();
     let version = t3.version().map_err(|e| wrap("t3-version", e, &none))?;
+    crate::t3::version::check(&version).map_err(|e| wrap("t3-version", e, &none))?;
     let enabled = t3
         .linked_environments_enabled()
         .map_err(|e| wrap("t3-version", e, &none))?;

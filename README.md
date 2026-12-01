@@ -264,8 +264,17 @@ active local `gh` account.
 
 ## Supported T3 versions
 
-kifune supports T3 Code 0.1.13 and 0.1.14 nightlies, see the version skew
-policy. <!-- T6 confirms -->
+kifune supports T3 Code `>=0.1.13, <0.2.0`. Nightly builds of a version in
+that range work too, for example `0.1.14-nightly.20261201.5530`. Two edge
+rules apply:
+
+- `0.1.13-nightly.*` is refused, because it comes before the tested stable
+  build.
+- `0.2.0-nightly.*` is refused. The upper limit compares only
+  `major.minor.patch`.
+
+The fixtures in `tests/fixtures/t3/` come from 0.1.13 and
+0.1.14-nightly.20261201.5530. Their help text and JSON shapes match.
 
 Version skew policy: kifune holds a supported T3 range in code. `kifune up`
 and `kifune doctor` refuse a local T3 version outside that range, and the
@@ -388,7 +397,7 @@ while the thread was busy.
 
 The reaper runs `t3 thread list --json --project <path>` on the sandbox. The
 output is a JSON array, newest thread first, and `[]` when there are no
-threads. Fixtures: `tests/fixtures/t3/thread-list-*.json`.
+threads. Fixtures: `tests/fixtures/t3/0.1.13/thread-list-*.json`.
 
 - `status` is `running` while the agent works, `waiting` while it waits on a
   background task, and `completed` after the run.

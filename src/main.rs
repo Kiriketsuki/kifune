@@ -20,10 +20,13 @@ Commands:
   list [--json]            Show the managed sandboxes
   reap                     Delete idle, expired and orphan sandboxes
   doctor                   Check the local setup
+  config show [--json]     Show each config key, its value and its layer
   exec <id> -- <cmd...>    Run a command on a sandbox
   mcp                      Serve MCP over stdio
 
 Options:
+  --config-set <key=value> Set one config key for this run. Repeatable.
+                           It wins over KIFUNE_* env variables and the file
   -h, --help               Show this help
   -V, --version            Show the version";
 
@@ -44,6 +47,9 @@ enum Command {
     },
     Reap,
     Doctor,
+    ConfigShow {
+        json: bool,
+    },
     Exec {
         id: String,
         cmd: Vec<String>,
@@ -56,9 +62,19 @@ fn main() {
 }
 
 fn real_main() -> i32 {
-    let outcome = parse_args(std::env::args_os().skip(1)).and_then(dispatch);
+    let args: Vec<OsString> = std::env::args_os().skip(1).collect();
+    let outcome = split_config_set(args)
+        .and_then(|(rest, items)| {
+            config::set_flags(items);
+            parse_args(rest)
+        })
+        .and_then(dispatch);
     match outcome {
         Ok(code) => code,
+        Err(e) if config::is_not_set_up(&e) => {
+            eprintln!("{}", config::NOT_SET_UP);
+            e.exit_code()
+        }
         Err(e) => {
             // Every error string goes through redact, so a key or token in
             // an upstream message never reaches the terminal.
@@ -86,25 +102,65 @@ fn dispatch(cmd: Command) -> Result<i32> {
         Command::List { json } => commands::list::run(json),
         Command::Reap => commands::reap::run(),
         Command::Doctor => commands::doctor::run(),
+        Command::ConfigShow { json } => commands::config_show::run(json),
         Command::Exec { id, cmd } => commands::exec::run(&id, &cmd),
         Command::Mcp => run_mcp(),
     }
 }
 
-/// Builds the live dependencies and serves MCP on stdin and stdout.
+/// Builds the live dependencies and serves MCP on stdin and stdout. The
+/// config load refuses first when kifune is not set up, because a server
+/// that starts half set up confuses MCP clients.
 fn run_mcp() -> Result<i32> {
     let cfg = config::load()?;
     let key = config::api_key()?;
     let ctx = Ctx {
         boat: Box::new(HttpBoat::new(cfg.api_base.clone(), key)),
         t3: Box::new(ProcessT3::discover()?),
-        store: Store::open(&config::home_dir()?),
+        store: Store::open(&config::data_dir()?),
         cfg,
     };
     let stdin = std::io::stdin().lock();
     let stdout = std::io::stdout().lock();
     mcp::serve(stdin, stdout, &ctx)?;
     Ok(0)
+}
+
+/// The global flag that sets one config key for this run.
+const CONFIG_SET: &str = "--config-set";
+
+/// Takes every `--config-set key=value` out of the arguments and returns
+/// the rest with the items. The scan stops at a literal `--`, so the remote
+/// command of `exec` keeps its own arguments.
+fn split_config_set(args: Vec<OsString>) -> Result<(Vec<OsString>, Vec<String>)> {
+    let mut rest = Vec::new();
+    let mut items = Vec::new();
+    let mut iter = args.into_iter();
+    while let Some(arg) = iter.next() {
+        if arg == "--" {
+            rest.push(arg);
+            rest.extend(iter);
+            break;
+        }
+        let text = arg.to_str();
+        if text == Some(CONFIG_SET) {
+            let value = iter
+                .next()
+                .ok_or_else(|| Error::Usage(format!("{CONFIG_SET} needs key=value")))?;
+            items.push(utf8(value)?);
+        } else if let Some(value) = text.and_then(|t| t.strip_prefix("--config-set=")) {
+            items.push(value.to_string());
+        } else {
+            rest.push(arg);
+        }
+    }
+    Ok((rest, items))
+}
+
+fn utf8(value: OsString) -> Result<String> {
+    value
+        .into_string()
+        .map_err(|_| Error::Usage(format!("{CONFIG_SET} needs UTF-8 text")))
 }
 
 /// Parses the arguments after the binary name.
@@ -135,6 +191,7 @@ fn parse_command(name: &str, parser: &mut lexopt::Parser) -> Result<Command> {
         "list" => parse_list(parser)?,
         "reap" => Command::Reap,
         "doctor" => Command::Doctor,
+        "config" => parse_config(parser)?,
         "mcp" => Command::Mcp,
         other => return Err(Error::Usage(format!("unknown command {other:?}"))),
     };
@@ -178,6 +235,20 @@ fn parse_list(parser: &mut lexopt::Parser) -> Result<Command> {
         }
     }
     Ok(Command::List { json })
+}
+
+/// Reads `config show` and an optional `--json`.
+fn parse_config(parser: &mut lexopt::Parser) -> Result<Command> {
+    let sub = required_value(parser, "config needs a subcommand: show")?;
+    if sub != "show" {
+        return Err(Error::Usage(format!(
+            "unknown config subcommand {sub:?}. Use: config show"
+        )));
+    }
+    match parse_list(parser)? {
+        Command::List { json } => Ok(Command::ConfigShow { json }),
+        other => Err(Error::Usage(format!("config show: unexpected {other:?}"))),
+    }
 }
 
 fn parse_exec(parser: &mut lexopt::Parser) -> Result<Command> {
@@ -337,6 +408,49 @@ mod tests {
         assert!(usage_err(&[]));
         assert!(usage_err(&["fly"]));
         assert!(usage_err(&["--bogus"]));
+    }
+
+    #[test]
+    fn config_show_parses() {
+        assert_eq!(
+            parse(&["config", "show"]).unwrap(),
+            Command::ConfigShow { json: false }
+        );
+        assert_eq!(
+            parse(&["config", "show", "--json"]).unwrap(),
+            Command::ConfigShow { json: true }
+        );
+        assert!(usage_err(&["config"]));
+        assert!(usage_err(&["config", "edit"]));
+        assert!(usage_err(&["config", "show", "extra"]));
+    }
+
+    fn split(args: &[&str]) -> Result<(Vec<OsString>, Vec<String>)> {
+        split_config_set(args.iter().map(OsString::from).collect())
+    }
+
+    #[test]
+    fn config_set_is_taken_out_anywhere_before_double_dash() {
+        let (rest, items) = split(&[
+            "--config-set",
+            "idle_minutes=30",
+            "up",
+            "--config-set=sandbox_type=large",
+            "--repo",
+            "octo-user/sample-repo",
+        ])
+        .unwrap();
+        assert_eq!(items, vec!["idle_minutes=30", "sandbox_type=large"]);
+        assert_eq!(rest, vec!["up", "--repo", "octo-user/sample-repo"]);
+
+        let (rest, items) = split(&["exec", "sb1", "--", "tool", "--config-set", "x=1"]).unwrap();
+        assert!(items.is_empty());
+        assert_eq!(rest.len(), 6);
+
+        assert!(matches!(
+            split(&["list", "--config-set"]),
+            Err(Error::Usage(_))
+        ));
     }
 
     #[test]
