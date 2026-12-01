@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 
+use super::account::Block;
 use super::test_fake::*;
 use super::{BoatApi, ExecRequest};
 use crate::error::Error;
@@ -266,13 +267,23 @@ fn limits_reads_the_plan_once_with_a_short_timeout() {
 fn limits_reports_a_billing_block() {
     let (_, boat) = Fake::with(vec![reply(200, fixture!("limits-blocked.json"))]);
     let l = boat.limits().unwrap().unwrap();
-    assert_eq!(l.block().as_deref(), Some("subscription_required"));
+    assert_eq!(
+        l.block(),
+        Some(Block::Billing {
+            reason: "subscription_required".into()
+        })
+    );
     assert_eq!(l.plan_included, None);
     let only_flag = super::Limits {
         can_start: Some(false),
         ..super::Limits::default()
     };
-    assert_eq!(only_flag.block().as_deref(), Some("canStart is false"));
+    assert_eq!(
+        only_flag.block(),
+        Some(Block::Other {
+            reason: "canStart is false".into()
+        })
+    );
 }
 
 #[test]

@@ -1,6 +1,6 @@
 kifune stats: all time (UTC+08:00)
 -- Plan (live from boat) -------------------------------------------------------
-  account octo-user <octo-user@example.com>  plan box_20 (paid)
+  account octo-user  plan box_20 (paid)
   vm time 547.5h left of 555.6h  ####################  ends 2026-12-26
   burn 4.0h in the last 24h  1.5h/day average since 2026-11-26
   at the 24h rate  lasts past the period end

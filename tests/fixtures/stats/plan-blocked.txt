@@ -1,7 +1,7 @@
 kifune stats: all time (UTC+08:00)
 ── Plan (live from boat) ───────────────────────────────────────────────────────
   WARNING boat refuses new sandboxes: subscription_required fix: boat billing
-  account octo-user <octo-user@example.com>  plan trial
+  account octo-user  plan trial
   vm time - (boat sent no plan hours)
   burn - in the last 24h  -/day average since -
   at the 24h rate  -

@@ -224,7 +224,8 @@ or INFO:
   code. For example, doctor warns when the boat key expires within 14 days.
 - The `boat plan` line reads `GET /limits`. It fails when boat refuses new
   sandboxes, for example after a trial ends, and names the boat account.
-  It warns when the key cannot read the plan.
+  It warns when a start window is full, because the window resets on its
+  own. It also warns when the key cannot read the plan.
 - An INFO line only reports a fact. It has no fix and does not change the
   exit code. The INFO lines name the active local `gh` account, the boat
   account of the key, whether a private repo can get a GitHub token, and

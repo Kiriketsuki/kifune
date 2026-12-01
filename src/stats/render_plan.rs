@@ -5,11 +5,15 @@
 use super::plan::{Forecast, Plan, PlanSection};
 use super::render::Charset;
 use super::render_parts::{bar, clip, dur, usd};
+use crate::boat::account::Block;
 use crate::boat::account::StartWindow;
 
 /// The fix that the warning line names. The boat CLI prints the plan, the
 /// limits and the wallet.
 pub const FIX_BILLING: &str = "boat billing";
+
+/// The fix for a full start window. The window frees a start on its own.
+pub const FIX_WAIT: &str = "wait";
 
 /// The cells of the quota bar.
 const BAR_WIDTH: usize = 20;
@@ -45,12 +49,12 @@ fn opt(v: Option<u64>, f: impl Fn(u64) -> String) -> String {
 }
 
 fn account(p: &Plan, cs: Charset) -> String {
-    let text = match (p.login.as_deref(), p.email.as_deref()) {
-        (Some(l), Some(e)) => format!("{l} <{e}>"),
-        (Some(x), None) | (None, Some(x)) => x.to_string(),
-        (None, None) => "unknown account".to_string(),
-    };
-    clip(&text, 44, cs)
+    let text = p
+        .login
+        .as_deref()
+        .or(p.email.as_deref())
+        .unwrap_or("unknown account");
+    clip(text, 44, cs)
 }
 
 fn plan_name(p: &Plan) -> String {
@@ -138,9 +142,15 @@ fn share_line(p: &Plan) -> String {
 }
 
 fn warning_line(p: &Plan, cs: Charset) -> Option<String> {
+    let fix = match p.block {
+        Some(Block::StartWindow { .. }) => FIX_WAIT,
+        _ => FIX_BILLING,
+    };
+    // 80 columns less the indent, "WARNING " and " fix: " leave 64.
+    let room = 64 - fix.chars().count();
     p.warning
         .as_ref()
-        .map(|w| format!("WARNING {} fix: {FIX_BILLING}", clip(w, 52, cs)))
+        .map(|w| format!("WARNING {} fix: {fix}", clip(w, room, cs)))
 }
 
 fn sectioned_lines(p: &Plan, cs: Charset) -> Vec<String> {
