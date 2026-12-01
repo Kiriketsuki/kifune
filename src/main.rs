@@ -85,6 +85,18 @@ enum Command {
     Uninstall(commands::uninstall::Options),
 }
 
+impl Command {
+    /// Reports whether this command only prints a plan. Such a run must
+    /// change no file, so it also skips the legacy migration.
+    fn is_plan_only(&self) -> bool {
+        match self {
+            Command::Init(o) => o.print_plan,
+            Command::Uninstall(o) => o.print_plan,
+            _ => false,
+        }
+    }
+}
+
 fn main() {
     std::process::exit(real_main());
 }
@@ -97,6 +109,11 @@ fn real_main() -> i32 {
         .and_then(|(rest, items)| {
             config::set_flags(items);
             parse_args(rest)
+        })
+        .inspect(|cmd| {
+            if cmd.is_plan_only() {
+                config::set_plan_only();
+            }
         })
         .and_then(dispatch);
     match outcome {
@@ -676,5 +693,15 @@ mod tests {
     #[test]
     fn usage_errors_exit_two() {
         assert_eq!(parse(&["fly"]).unwrap_err().exit_code(), 2);
+    }
+
+    #[test]
+    fn only_print_plan_runs_are_plan_only() {
+        let plan_only = |args: &[&str]| parse(args).unwrap().is_plan_only();
+        assert!(plan_only(&["init", "--print-plan"]));
+        assert!(plan_only(&["uninstall", "--print-plan"]));
+        assert!(!plan_only(&["init"]));
+        assert!(!plan_only(&["uninstall", "--yes"]));
+        assert!(!plan_only(&["doctor"]));
     }
 }

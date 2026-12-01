@@ -9,6 +9,7 @@
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde_json::Value;
 
@@ -152,13 +153,28 @@ fn flag_items() -> &'static OnceLock<Vec<String>> {
     &FLAGS
 }
 
+/// Marks this process as a plan-only run. `dirs` then reports the legacy
+/// migration and moves no file. `main` calls it before the first `dirs`
+/// call, for `init --print-plan` and `uninstall --print-plan`.
+pub fn set_plan_only() {
+    PLAN_ONLY.store(true, Ordering::SeqCst);
+}
+
+static PLAN_ONLY: AtomicBool = AtomicBool::new(false);
+
 /// Returns the platform dirs. The first call also runs the legacy
-/// migration and prints each move to stderr, once per process.
+/// migration and prints each move to stderr, once per process. In a
+/// plan-only run it prints each move it would make and moves nothing.
 pub fn dirs() -> Result<Dirs> {
     static DIRS: OnceLock<std::result::Result<Dirs, String>> = OnceLock::new();
     DIRS.get_or_init(|| {
         let dirs = paths::resolve(Os::current(), &paths::process_env).map_err(message)?;
-        for line in migrate::migrate_legacy(&dirs).map_err(message)? {
+        let lines = if PLAN_ONLY.load(Ordering::SeqCst) {
+            migrate::plan_legacy(&dirs)
+        } else {
+            migrate::migrate_legacy(&dirs).map_err(message)?
+        };
+        for line in lines {
             eprintln!("{line}");
         }
         Ok(dirs)
