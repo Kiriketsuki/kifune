@@ -1,44 +1,87 @@
 # kifune
 
-Offload heavy work from T3 Code to boat.dev sandboxes. Personal repos only.
+kifune lets T3 Code agents run heavy work, such as test suites and builds, on
+short-lived boat.dev sandboxes.
 
-See `docs/specs/done/kifune-spec.md`.
+Not affiliated with or endorsed by T3 Code or boat.
 
-## Status: v1 in progress
+## What it does
 
-All commands work, and the T9 live run on boat passed. T11 (Windows
-install and an end-to-end run through a T3 orchestrator thread) and T12
-(the vault rule) remain.
+An agent in T3 Code calls the kifune MCP tool `boat_up`. kifune then does this:
 
-## Build
+1. It checks that the repo owner is in your `allowed_owners` list.
+2. It creates a sandbox in your boat environment `kifune`.
+3. It installs the same T3 Code version as your local T3 on the sandbox, and
+   starts the T3 server there.
+4. It hosts the T3 port, pairs with the server, and links the sandbox to your
+   local T3 app as a linked environment.
+5. It clones the repo from GitHub on the sandbox and adds it as a T3 project.
+6. It returns `{sandboxId, environmentId, projectId, projectPath, url}`.
+
+The agent passes `environmentId` and `projectId` as the `delegate_task` target.
+The delegated thread runs on the sandbox, so your laptop keeps its RAM. When
+the work stops, the reaper unlinks and deletes the sandbox. `boat_down` deletes
+it at once.
+
+If any step fails, kifune unlinks the sandbox, deletes it, and exits with the
+name of the failed step.
+
+The sandbox clones from GitHub, not from your disk. Push your changes first.
+
+## Requirements
+
+- The T3 Code desktop app, with Settings > Labs > Linked environments on.
+- A boat.dev account on a paid plan or a trial.
+- The GitHub CLI `gh`, signed in to the account that owns your repos.
+- The boat CLI `boat`. Only `kifune init` uses it, to sign in and to create
+  the boat environment and the API key.
+
+## Install
+
+Linux and macOS:
+
+```sh
+curl --proto '=https' --tlsv1.2 -LsSf https://github.com/Kiriketsuki/kifune/releases/latest/download/kifune-installer.sh | sh
+```
+
+Windows (PowerShell):
+
+```powershell
+powershell -ExecutionPolicy Bypass -c "irm https://github.com/Kiriketsuki/kifune/releases/latest/download/kifune-installer.ps1 | iex"
+```
+
+Release builds exist for `x86_64-pc-windows-msvc`, `x86_64-unknown-linux-gnu`
+and `aarch64-apple-darwin`.
+
+Update an installed copy with `kifune self-update`. It downloads the newest
+release for your platform, checks its SHA-256, and replaces the binary. On
+Windows it renames the running binary to `kifune.old.exe` first, and deletes
+that file on the next start.
+
+### Build from source
 
 kifune is one Rust binary crate. It needs stable Rust (edition 2024) and a C
 compiler, because the `ring` crate compiles a small amount of C and assembly.
-kifune needs no cmake and no nasm.
+It needs no cmake and no nasm.
 
-### Windows (GNU toolchain)
-
-MSVC is not required. Use the GNU host toolchain (`x86_64-pc-windows-gnu`)
-and a MinGW `gcc` on `PATH`.
-
-```sh
-export PATH="$HOME/.cargo/bin:$PATH"
-cargo build --release -j 2
-```
-
-The binary lands at `target/release/kifune.exe`.
-
-### Linux
-
-Install `gcc` or `clang`, then build:
+Linux and macOS: install `gcc` or `clang`, then run:
 
 ```sh
 cargo build --release
 ```
 
-The binary lands at `target/release/kifune`.
+The binary is at `target/release/kifune`.
 
-### Checks
+Windows: MSVC is not required. Use the GNU host toolchain
+(`x86_64-pc-windows-gnu`) and a MinGW `gcc` on `PATH`:
+
+```sh
+cargo build --release -j 2
+```
+
+The binary is at `target/release/kifune.exe`.
+
+Checks:
 
 ```sh
 cargo fmt --check
@@ -46,45 +89,260 @@ cargo clippy --all-targets -- -D warnings
 cargo test
 ```
 
-CI runs the same three checks on Ubuntu and Windows.
+## Quickstart
 
-## GitHub account
+1. Run `kifune init`.
+2. Run `kifune doctor`.
+3. Ask your agent to run the work on a boat sandbox.
 
-kifune uses one GitHub account, `github_user` in `~/.kifune/config.json`.
-The default is `Kiriketsuki`. The value must match `[A-Za-z0-9_.-]+`.
+`kifune init` asks a few questions and does the setup:
 
-- `up` reads the token with `gh auth token --user <github_user>`. It never
-  uses the repo owner or the active local `gh` account.
-- The `gh-login` step runs after `link` and before `clone`. It pipes the
-  token from the exec `env` into `gh auth login --with-token`, then runs
-  `gh auth setup-git` and `gh auth status`.
-- The same step reads the login and id with `gh api user`. A login that
-  differs from `github_user` (case-insensitive) fails the step, and `up`
-  rolls back.
-- The step sets `git config --global user.name <github_user>` and
-  `user.email <id>+<login>@users.noreply.github.com`.
-- `clone` uses `https://github.com/<owner>/<repo>.git` through the `gh`
-  credential helper. The token never appears in a command string.
+- boat: it signs you in with `boat login` if needed. It creates or reuses a
+  boat environment named `kifune`. That environment has GitHub off, agent
+  logins on, secrets off, boat credentials off, and inbound set to boat-only.
+  Then it creates an API key with the `ci` preset, limited to that
+  environment, with a 90-day TTL.
+- GitHub: it sets `github_user` to your `gh` login, and `allowed_owners` to
+  that login.
+- T3: it finds the T3 CLI, checks its version, and checks that linked
+  environments are on. If they are off, it prints the setting path and stops.
+- MCP: it registers `kifune mcp` at user scope in Claude Code and in Codex,
+  for each one it finds on `PATH`.
+- Safety: it lists the risky defaults (a public T3 port and a full-access
+  link) and asks before it writes them. It asks whether to sign `gh` in on
+  the sandbox. The default is no.
 
-Agents on the sandbox can commit, push and open PRs as `github_user`. The
-token stays in the sandbox `gh` config until boat deletes the sandbox. The
-reaper deletes an idle sandbox within minutes. The user accepted this on
-2026-12-01.
+Run `kifune init` again at any time. With the same inputs, it changes nothing,
+creates no new key, and adds no second MCP entry.
 
-`kifune doctor` prints `PASS gh token <github_user>: present` or a FAIL
-line. It also prints the active local `gh` account as an INFO line. That
-line does not change the exit code.
+For scripts, use `kifune init --non-interactive`. It takes the boat key from
+`KIFUNE_BOAT_API_KEY` or from `--boat-api-key-stdin`, the GitHub account from
+`--github-user`, and the owners from `--allow-owner` (repeat the flag for more
+than one owner).
 
-## Measured behaviour (2026-12-01)
+`kifune doctor` prints one line per check: PASS or FAIL. Each FAIL line ends
+with `fix: <command>`, the exact command that fixes it. `kifune doctor --json`
+prints `{"checks": [{"name", "status", "detail", "fix"}]}`.
 
-The T9 live run used the release binary on Windows, T3 v0.1.13 on both
-ends, boat sandbox type `default`, and repo `Kiriketsuki/kifune`. The
-reaper runs used `{"idle_minutes": 1, "ttl_minutes": 10}`.
+### The agent flow
+
+The agent sees four MCP tools: `boat_up`, `boat_list`, `boat_down` and
+`boat_exec`.
+
+```text
+agent -> boat_up {"repo": "octo-user/sample-repo", "ref": "feature/1-faster-tests"}
+      <- {"sandboxId": "bx_...", "environmentId": "...", "projectId": "...",
+          "projectPath": "/home/user/work/sample-repo", "url": "https://..."}
+
+agent -> delegate_task {target: {environmentId, projectId}, task: "Run cargo test"}
+      <- the test output from the sandbox
+
+agent -> boat_down {"sandbox_id": "bx_..."}    (or leave it to the reaper)
+```
+
+The same steps work from a shell:
+
+```sh
+kifune up --repo octo-user/sample-repo --ref feature/1-faster-tests
+kifune list
+kifune exec bx_... -- cargo test
+kifune down bx_...
+kifune down all
+```
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `kifune init` | Set up boat, GitHub, T3 and the MCP entries |
+| `kifune doctor [--json]` | Check the local setup |
+| `kifune config show` | Print each config key, its value and its layer |
+| `kifune up --repo <repo> [--ref <branch>]` | Start a sandbox and link it to T3 |
+| `kifune down <id\|all>` | Unlink and delete one sandbox, or all of them |
+| `kifune list [--json]` | Show the managed sandboxes with state, age, idle time and cost |
+| `kifune reap` | Run one reaper pass |
+| `kifune exec <id> -- <cmd...>` | Run a command on a sandbox |
+| `kifune mcp` | Serve MCP over stdio, with the reaper every 60 s |
+| `kifune self-update` | Replace the binary with the newest release |
+| `kifune uninstall [--yes]` | Remove kifune setup from this machine |
+
+`up`, `down`, `exec`, `list` and `mcp` refuse to run before `kifune init`.
+The error message names `kifune init`.
+
+A repo can be `owner/name`, `https://github.com/owner/name(.git)`, or
+`git@github.com:owner/name.git`.
+
+## Configuration
+
+kifune reads each setting from four layers. The first layer that sets a key
+wins:
+
+1. Command-line flags.
+2. `KIFUNE_*` environment variables, such as `KIFUNE_IDLE_MINUTES`.
+3. The config file.
+4. Built-in defaults.
+
+`kifune config show` prints every key, its value, and the layer it came from.
+
+### Config file location
+
+| OS | Path |
+|---|---|
+| Linux | `$XDG_CONFIG_HOME/kifune/config.json`, default `~/.config/kifune/config.json` |
+| macOS | `~/Library/Application Support/kifune/config.json` |
+| Windows | `%APPDATA%\kifune\config.json` |
+
+`KIFUNE_HOME` replaces the config directory. The state file goes to the
+platform data directory, and `KIFUNE_HOME` replaces that directory too.
+
+If an old `~/.kifune` directory exists, kifune moves it once to the new
+location and prints the move. kifune also migrates a version 1 config file
+to version 2.
+
+`kifune init` writes `"$schema"` into the file. It points at
+`config.schema.json` from this repo, so an editor can check the keys and
+values as you type.
+
+### Keys
+
+| Key | Default | Allowed values |
+|---|---|---|
+| `version` | `2` | `2` |
+| `allowed_owners` | none, set by `init` | A non-empty list of GitHub owners. Each matches `[A-Za-z0-9_.-]+` |
+| `github_user` | none, set by `init` | One GitHub login that matches `[A-Za-z0-9_.-]+` |
+| `gh_signin` | `false` | `true` signs `gh` in on the sandbox as `github_user` |
+| `idle_minutes` | `10` | 1 to 1440 |
+| `ttl_minutes` | `60` | 5 to 10080, and greater than `idle_minutes` |
+| `sandbox_type` | `"default"` | `small`, `default`, `large`, `xlarge` |
+| `environment` | `"kifune"` | A boat environment name. The API key from `init` works only for this environment |
+| `t3_access` | `"full-access"` | `read-only`, `approval-required`, `auto-accept-edits`, `auto`, `full-access` |
+| `base_snapshot` | `null` | A boat snapshot name to start each sandbox from |
+| `api_base` | `"https://boat.dev/api/v1"` | An `https://` URL. Plain `http://` only for a loopback host |
+
+An unknown key is an error, so a typo fails at once.
+
+Example:
+
+```json
+{
+  "version": 2,
+  "allowed_owners": ["octo-user"],
+  "github_user": "octo-user",
+  "gh_signin": false,
+  "idle_minutes": 10,
+  "ttl_minutes": 60,
+  "sandbox_type": "default",
+  "environment": "kifune",
+  "t3_access": "full-access",
+  "base_snapshot": null,
+  "api_base": "https://boat.dev/api/v1"
+}
+```
+
+### The boat API key
+
+kifune keeps the boat API key in the OS credential store, under service
+`kifune` and account `boat-api-key`. If no store works, it writes the key to
+a file with mode 600 in the config directory, and prints a warning.
+`KIFUNE_BOAT_API_KEY` always wins over the store. `BOAT_API_KEY` is a
+fallback.
+
+### GitHub
+
+kifune reads a GitHub token only for `github_user`, with
+`gh auth token --user <github_user>`. It never uses the repo owner or the
+active local `gh` account.
+
+- With `gh_signin` false (the default), `gh` on the sandbox stays signed out.
+  A public repo clones with no token. A private repo clones with the token in
+  the env of one boat exec only, and no token stays in `.git/config`. During
+  that clone, the token is also in the `git` process arguments.
+- With `gh_signin` true, kifune signs `gh` in on the sandbox as
+  `github_user` and sets the git identity to the GitHub noreply address.
+  Agents on the sandbox can then commit, push and open PRs. kifune rolls back
+  if `gh` signs in as a different account.
+
+## Supported T3 versions
+
+kifune supports T3 Code 0.1.13 and 0.1.14 nightlies, see the version skew
+policy. <!-- T6 confirms -->
+
+Version skew policy: kifune holds a supported T3 range in code. `kifune up`
+and `kifune doctor` refuse a local T3 version outside that range, and the
+message names the range. `up` installs the same T3 version on the sandbox as
+the local T3. CI runs the T3 output parsers against fixtures from each
+supported version.
+
+## Security
+
+kifune makes some trade-offs so that a delegated thread can run without a
+human at the sandbox:
+
+- The T3 port on the sandbox is public. A token-gated boat URL breaks T3
+  linking. A 5-minute T3 pairing credential and T3 session auth protect the
+  port.
+- The link uses full access. A narrower mode stalls on approval prompts that
+  no one sees.
+- boat injects your Claude and Codex logins into the sandbox as real tokens.
+  The paid boat credentials proxy avoids this. kifune does not turn it on.
+- `gh` sign-in on the sandbox is off by default.
+- The boat API key from `init` works only in one boat environment and expires
+  after 90 days. kifune never sends it to the sandbox.
+- The repo guard and one shell quoting helper stop command injection through
+  repo names, refs and sandbox ids.
+- One redaction helper masks boat keys, GitHub tokens, `_token=` values and
+  pairing codes in errors, log lines, `kifune exec` output and MCP tool
+  results.
+
+`kifune init` lists the risky defaults and asks before it writes them. Read
+[docs/threat-model.md](docs/threat-model.md) for the full threat model.
+
+## Costs
+
+boat bills each sandbox per second while it runs. Check the boat pricing page
+for the current rates. On 2026-12-01, the `default` sandbox type cost about
+$0.036 per hour.
+
+Three limits stop a forgotten sandbox:
+
+- The reaper deletes a sandbox after `idle_minutes` of no T3 thread activity
+  (default 10). It deletes a sandbox that never ran a thread after 3 x
+  `idle_minutes`.
+- The reaper deletes any sandbox past `ttl_minutes` (default 60). It also
+  deletes a sandbox with the label `kifune=1` that kifune does not track,
+  after a 10-minute grace period.
+- kifune creates each sandbox with a boat TTL of `ttl_minutes`, so boat stops
+  it even when no reaper runs.
+
+The reaper runs every 60 s inside `kifune mcp`, and once on each `kifune reap`.
+It does not run when no MCP session is open. `kifune list` shows the cost of
+each sandbox.
+
+## Uninstall
+
+```sh
+kifune uninstall
+```
+
+After you confirm, it does this:
+
+1. It removes the MCP entries that `kifune init` added.
+2. If you are signed in to the boat CLI, it revokes the boat API key.
+3. It deletes the key from the credential store.
+4. It deletes the kifune config and state.
+
+`kifune uninstall --yes` skips the confirmation. Delete the binary after that.
+
+## Measured behaviour
+
+These results come from live runs on 2026-12-01 with T3 Code 0.1.13 on both
+ends and the boat sandbox type `default`.
 
 ### `kifune up` step timings
 
-Each value is the step start in seconds since `up` began, from the stderr
-progress lines.
+Each value is the step start, in seconds after `up` began, from the stderr
+progress lines. These runs came before the `gh-login` step existed, so a
+current run has one more step between `link` and `clone`.
 
 | Step | Run 1 | Run 2 | Rollback run |
 |---|---|---|---|
@@ -100,65 +358,57 @@ progress lines.
 | project | 23.0 | 20.4 | (rollback at 19.3) |
 | done | 24.4 | 21.7 | exit 1 at about 21 |
 
-The T3 install (5 to 8 s) and the server start (about 4 s) take most of
-the time. A base snapshot (spec Nice-to-Have) can remove the install.
+The T3 install (5 to 8 s) and the server start (about 4 s) take most of the
+time. A `base_snapshot` with T3 already installed can remove the install.
 
-### Open question results
+### End-to-end run
 
-| Question | Result |
-|---|---|
-| Token-gated host URL | Fails. `t3 environment link` drops the `?_token=` query. A `public: true` host works, and T3 pairing auth guards it. |
-| Pairing scopes | The default scope set runs delegated threads. A narrower set is not tested. |
-| Agent CLIs | `claude` 2.1.333 and `codex` 0.172.0 are at `/usr/local/bin`. boat injects `CLAUDE_CODE_OAUTH_TOKEN` and `OPENAI_API_KEY`. |
-| Private clone | Worked in T9 with the local token passed only in the exec `env` and a token URL. Since the GitHub account pinning change, the `gh-login` step signs `gh` in and the clone uses a plain HTTPS URL. See "GitHub account". |
-| Thread list shape | See below. |
-
-### `t3 thread list --json --project <path>` shape
-
-The output is a top-level JSON array, newest thread first. A project with
-no threads prints `[]`. Fixtures: `tests/fixtures/t3/thread-list-*.json`.
-
-| Field | Meaning |
-|---|---|
-| `threadId`, `projectId`, `title`, `link` | Identity. `link` holds the environment id, not a credential. |
-| `status` | `running` while the agent works, `waiting` while it waits on a background task, `completed` after the run. No other values were seen. |
-| `updatedAt`, `createdAt` | RFC 3339 with milliseconds. `updatedAt` froze for 40 s in `waiting`, so it is not a liveness signal. It equals the run end once the thread completes, and it did not change in the next 66 s of polls. |
-| `pendingBackgroundTasks` | Array of `{taskId, kind, description, awaited}`. Not empty while the agent waits on a task. |
-| `latestRunId`, `providerInstanceId`, `model`, `runtimeMode`, `settled`, `itemCount` | Run metadata. `settled` stayed `false` after `completed`. |
-
-The reaper reads a thread as busy when `status` is a busy value (including
-`waiting`) or `pendingBackgroundTasks` is not empty. It reads an unknown
-status, such as a future `failed`, as not busy. When no thread is busy, the
-latest `updatedAt` or `createdAt` becomes `last_busy_at`, so a run that
-starts and ends between two reaper ticks still counts as use.
-
-`t3 thread start` on the sandbox needs `--provider claudeAgent --model
-<slug>`, because a new project has no default model.
-
-### Reaper timing
-
-| Binary | Thread end | Reap | Reason | Thread end to reap |
-|---|---|---|---|---|
-| Before the fix (80b197d) | 03:57:04 | 03:58:30 | `never-used` | 1 min 26 s |
-| After the fix | 04:02:31 | 04:03:42 | `idle` | 1 min 11 s |
-
-No reap ran while the thread was busy, so each run tested the sampling
-miss. The old binary reaped only because 3 x `idle_minutes` was 3 min. With
-the default of 10 min, it waits 30 min from creation. The fixed binary set
-`ever_busy` and `last_busy_at` from `updatedAt` on the first tick after the
-run, then reaped on the next tick. Both runs meet the target of
-`idle_minutes + 2` min. Times are UTC.
+An orchestrator thread in T3 Code on Windows called `boat_up`. It delegated
+`cargo test` to the sandbox, then called `boat_down`. `boat_up` took 24 s, the
+remote `cargo test` took 18 s, and the whole run took 66 s. It cost $0.0006.
+Afterwards, `boat list` showed no kifune sandbox and `t3 environment list`
+showed no kifune link.
 
 ### Rollback
 
-`kifune up --repo Kiriketsuki/kifune --ref no-such-branch-xyz` exited 1 with
-`step clone failed` and the git error "Remote branch no-such-branch-xyz not
-found in upstream origin". Afterwards `state.json` was empty, `boat list
---json` showed no sandbox, and `t3 environment list --json` showed no
-`box-node` link.
+`kifune up --repo octo-user/sample-repo --ref no-such-branch-xyz` exited 1
+with `step clone failed` and the git error "Remote branch no-such-branch-xyz
+not found in upstream origin". Afterwards the state file was empty,
+`boat list --json` showed no sandbox, and `t3 environment list --json` showed
+no link.
 
-### Cost
+### Reaper timing
 
-`kifune list --json` reported `{"dollars": 0.0014, "seconds": 140}` for the
-reaped sandbox: about $0.036 per hour on the `default` type. One full run
-(up, a short delegated thread, idle reap) costs under $0.01.
+With `{"idle_minutes": 1, "ttl_minutes": 10}`, a thread ended at 04:02:31 UTC
+and the reaper deleted the sandbox at 04:03:42 UTC, with reason `idle`. That
+is 1 min 11 s, within the target of `idle_minutes + 2` minutes. No reap ran
+while the thread was busy.
+
+### How the reaper reads T3 activity
+
+The reaper runs `t3 thread list --json --project <path>` on the sandbox. The
+output is a JSON array, newest thread first, and `[]` when there are no
+threads. Fixtures: `tests/fixtures/t3/thread-list-*.json`.
+
+- `status` is `running` while the agent works, `waiting` while it waits on a
+  background task, and `completed` after the run.
+- `pendingBackgroundTasks` is not empty while the agent waits on a task.
+- `updatedAt` does not change during `waiting`, so it is not a liveness
+  signal on its own.
+
+The reaper counts a thread as busy when `status` is a busy value (including
+`waiting`) or `pendingBackgroundTasks` is not empty. It counts an unknown
+status as not busy. When no thread is busy, the latest `updatedAt` or
+`createdAt` becomes the last busy time, so a run that starts and ends between
+two reaper passes still counts as use.
+
+### Agent CLIs on the sandbox
+
+`claude` 2.1.333 and `codex` 0.172.0 were at `/usr/local/bin`. boat injected
+`CLAUDE_CODE_OAUTH_TOKEN` and `OPENAI_API_KEY`. `t3 thread start` on the
+sandbox needs `--provider claudeAgent --model <slug>`, because a new project
+has no default model.
+
+## License
+
+MIT. See [LICENSE](LICENSE).
