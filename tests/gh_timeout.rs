@@ -73,7 +73,10 @@ fn built_fake() -> &'static Path {
     })
 }
 
-/// Copies the fake into a fresh `bin` dir, so each test owns its pid file.
+/// Links the fake into a fresh `bin` dir, so each test owns its pid file.
+/// A hard link opens no write handle. A copy does, and on Linux a fork in
+/// a parallel test can inherit that handle, so the spawn of the copy then
+/// fails with ETXTBSY.
 fn fake_bin() -> PathBuf {
     static N: AtomicUsize = AtomicUsize::new(0);
     let n = N.fetch_add(1, Ordering::SeqCst);
@@ -81,7 +84,7 @@ fn fake_bin() -> PathBuf {
         .join(format!("fake-gh-{}-{n}", std::process::id()))
         .join("bin");
     std::fs::create_dir_all(&bin).unwrap();
-    std::fs::copy(built_fake(), bin.join(exe_name("gh"))).unwrap();
+    std::fs::hard_link(built_fake(), bin.join(exe_name("gh"))).unwrap();
     bin
 }
 
