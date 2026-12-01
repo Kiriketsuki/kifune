@@ -157,8 +157,8 @@ fn a_peer_named_twice_is_read_once() {
     assert_eq!(*src.calls.lock().unwrap(), 1);
 }
 
-/// `yes` prints its arguments forever, so it stands in for a peer that
-/// prints more than the cap.
+/// A script that ignores its arguments and runs `yes` stands in for a peer
+/// that prints more than the cap.
 #[cfg(unix)]
 #[test]
 fn a_peer_over_the_cap_is_too_large_and_keeps_the_old_cache() {
@@ -167,14 +167,20 @@ fn a_peer_over_the_cap_is_too_large_and_keeps_the_old_cache() {
     let old = format!("{}
 ", down_line(PEER, "bx_old", 7));
     std::fs::write(peers::cache_file(&dir, "kiwork"), &old).unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    let script = dir.join("fake-ssh");
+    std::fs::write(&script, "#!/bin/sh
+exec yes x
+").unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
     let ssh = Ssh {
-        exe: PathBuf::from("yes"),
+        exe: script,
         timeout: Duration::from_secs(10),
         max_bytes: 1_000,
     };
     let got = peers::gather(&["kiwork".to_string()], &ssh, &dir, SystemTime::now(), false, "laptop");
     let s = &got[0].status;
-    assert_eq!(s.notes[0].code, NoteCode::TooLarge, "{s:?}");
+    assert_eq!(s.notes[0].code, NoteCode::TooLarge, "{:?}", s.notes);
     assert_eq!(s.state, PeerState::Stale);
     assert_eq!(got[0].export.events.len(), 1);
     let kept = std::fs::read_to_string(peers::cache_file(&dir, "kiwork")).unwrap();
