@@ -199,7 +199,7 @@ fn unit_line(r: &Report) -> String {
     let u = &r.unit;
     let per_box = u.cost_per_sandbox_micros.map_or("-".to_string(), usd);
     let per_min = u.cost_per_job_minute_micros.map_or("-".to_string(), usd);
-    format!("unit  {per_box} per sandbox  {per_min} per job-minute")
+    format!("unit  {per_box} per sandbox  {per_min} per job-minute (sandboxes with a job only)")
 }
 
 fn relief_line(r: &Report) -> String {

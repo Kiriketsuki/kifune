@@ -470,7 +470,7 @@ kifune stats: all time (UTC+08:00)
 ── Totals ──────────────────────────────────────────────────────────────────────
   runs 3  linked 3  no failures
   sandboxes 3  boat time 4m10s  cost $0.0024
-  unit  $0.0008 per sandbox  $0.0009 per job-minute
+  unit  $0.0008 per sandbox  $0.0009 per job-minute (sandboxes with a job only)
 ── Speed ───────────────────────────────────────────────────────────────────────
   link  p50 29.0s  p95 33.4s  max 33.4s
     20-30s    2 ████████████████████████████████████████

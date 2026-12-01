@@ -110,6 +110,7 @@ pub struct TeardownStats {
 #[derive(Serialize, Clone, Debug, PartialEq, Eq)]
 pub struct Unit {
     pub cost_per_sandbox_micros: Option<u64>,
+    /// The cost per job-minute, from the sandboxes with a job only.
     pub cost_per_job_minute_micros: Option<u64>,
 }
 

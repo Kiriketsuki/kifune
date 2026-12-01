@@ -2,7 +2,7 @@ kifune stats: all time (UTC+08:00)
 -- Totals ----------------------------------------------------------------------
   runs 68  linked 64  4 failed: clone 2, serve 2  refused 2
   sandboxes 70  boat time 13h21m  cost $0.47
-  unit  $0.0068 per sandbox  $0.0011 per job-minute
+  unit  $0.0068 per sandbox  $0.0011 per job-minute (sandboxes with a job only)
 -- Speed -----------------------------------------------------------------------
   link  p50 37.7s  p95 47.6s  max 47.7s
     30-40s   32 ########################################

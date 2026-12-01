@@ -19,7 +19,7 @@ streak 5d (longest 9d)  active days 14  busiest 2026-11-05 (6 runs)
 ended by  you 46%  idle reaper 36%  ttl 10%  other 9%
 median idle before a reap  10m37s
 laptop relief  ~6h06m of job time ran on boat (estimate)
-unit  $0.0068 per sandbox  $0.0011 per job-minute
+unit  $0.0068 per sandbox  $0.0011 per job-minute (sandboxes with a job only)
 octo-user/sample-repo                24 runs     $0.18 ████████████████████
 octo-user/other-repo                 23 runs     $0.17 ███████████████████▎
 octo-org/tool-repo                   21 runs     $0.12 █████████████████▌

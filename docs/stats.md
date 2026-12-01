@@ -151,7 +151,7 @@ earliest run holds the record.
 | Stat | Meaning | Events | Empty state |
 |---|---|---|---|
 | cost per sandbox | The total known cost over the sandboxes with a known cost | `down` | `-` |
-| cost per job-minute | The cost of the sandboxes with a job, over their summed job minutes | `down`, `delegate` | `-` |
+| cost per job-minute (sandboxes with a job only) | The cost of the sandboxes with a job only, over their summed job minutes. A sandbox with no job adds neither cost nor minutes | `down`, `delegate` | `-` |
 
 ## Cut stats
 
@@ -206,5 +206,5 @@ field raises `schema`. A new field does not.
 | `habits` | `punch_card` (7 rows of 24 counts, Monday first), `active_days`, `streaks` (`current`, `longest`), `busiest_day` (null or `date`, `runs`), `top_repos` (array of `repo`, `runs`, `cost_micros`) |
 | `teardown` | `by_reason` (object of reason to count), `median_idle_before_reap_secs` |
 | `laptop_relief_secs_estimate` | number |
-| `unit` | `cost_per_sandbox_micros`, `cost_per_job_minute_micros`: each a number or null |
+| `unit` | `cost_per_sandbox_micros` (sandboxes with a known cost), `cost_per_job_minute_micros` (sandboxes with a job only): each a number or null |
 | `cost_by_repo` | object of repo to micro-USD |
