@@ -64,9 +64,9 @@ pub fn run_captured_tree(
 }
 
 /// Runs `cmd` like `run_captured_tree`, but keeps at most `cap` bytes of
-/// stdout. The reader drains and drops the rest, so the child never
-/// blocks. The flag is true when stdout passed the cap. Stderr keeps the
-/// same cap.
+/// stdout. The reader stops at the cap and closes the pipe, so a child
+/// that keeps writing gets a broken pipe and stops. The flag is true when
+/// stdout held more than the cap. Stderr has the same cap.
 pub fn run_captured_tree_capped(
     mut cmd: Command,
     timeout: Duration,

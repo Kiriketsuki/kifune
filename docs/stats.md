@@ -367,7 +367,12 @@ ssh -o BatchMode=yes -o ConnectTimeout=5 kiwork kifune stats --export
   shows `no data`. No peer read fails the command.
 - A peer that runs a kifune before v0.3.0 exits 2 on `--export`. The note
   says to run `kifune self-update` there. Exit 127 says kifune is not on
-  the SSH `PATH` of the peer. Exit 255 quotes the first SSH error line.
+  the SSH `PATH` of the peer. Any other failure says that SSH failed.
+  Each note is a fixed phrase with the report name of the peer, and never
+  quotes the SSH error, which can name the full host.
+- Exit 0 with no output is a failed read (`empty_export`), and the old
+  cache stays. A real export always starts with its owners line, even
+  on a machine with no events.
 - `--offline` makes no SSH call and uses the caches.
 - The peers and the explicit owners come from the config without the
   `init` gate, so `KIFUNE_PEERS=kiwork kifune stats` works before

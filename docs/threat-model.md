@@ -299,9 +299,9 @@ running.
 - Each explicit-owner repo shows as `private work` in `--json` and, unless
   `--show-private` is set, in the terminal. A stats card that reads
   `--json` cannot name such a repo.
-- `--json` prints only a fixed code for each peer note. The note text,
-  which can quote 60 characters of an SSH error, shows in the terminal
-  only.
+- `--json` prints only a fixed code for each peer note. The terminal
+  prints a fixed phrase for the code with the report name of the peer.
+  No note quotes the SSH error, which can name the full host.
 
 ## Out of scope
 

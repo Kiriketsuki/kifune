@@ -179,13 +179,17 @@ fn flag_items() -> &'static OnceLock<Vec<String>> {
 
 /// The key names that the `--config-set` flags of this process set.
 pub fn config_set_keys() -> Vec<String> {
-    flag_items().get().map_or(Vec::new(), |items| {
-        items
-            .iter()
-            .filter_map(|i| i.split_once('='))
-            .map(|(k, _)| k.trim().to_string())
-            .collect()
-    })
+    set_keys(flag_items().get().map_or(&[][..], Vec::as_slice))
+}
+
+/// The key names of `--config-set key=value` items. An item with no `=`
+/// sets no key.
+pub fn set_keys(items: &[String]) -> Vec<String> {
+    items
+        .iter()
+        .filter_map(|i| i.split_once('='))
+        .map(|(k, _)| k.trim().to_string())
+        .collect()
 }
 
 /// Marks this process as a plan-only run. `dirs` then reports the legacy

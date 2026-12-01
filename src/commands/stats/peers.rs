@@ -7,13 +7,13 @@
 //! older kifune has no `--export`, and the report gives one note for it.
 //! No peer read ever fails the command.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, SystemTime};
 
 use super::import::{self, Export};
-use crate::guard::clean_reason;
 use crate::stats::peers::{Note, NoteCode, PeerState, PeerStatus};
 use crate::stats::scope::short_host;
 use crate::t3::{hide_window, run_captured_tree_capped};
@@ -31,12 +31,6 @@ const CONNECT_TIMEOUT_SECS: u32 = 5;
 /// The dir in the data dir that holds one cache file per peer.
 pub const CACHE_DIR: &str = "peers";
 
-/// The longest note text from SSH that the report keeps.
-const NOTE_CHARS: usize = 60;
-
-/// The exit code of SSH when the connection fails.
-const SSH_FAILED: i32 = 255;
-
 /// The exit code of a shell that cannot find the command.
 const NOT_FOUND: i32 = 127;
 
@@ -48,8 +42,8 @@ const USAGE: i32 = 2;
 pub enum Fetch {
     /// The peer printed its export.
     Lines(String),
-    /// The read failed.
-    Failed(Note),
+    /// The read failed. The report turns the code into a fixed phrase.
+    Failed(NoteCode),
 }
 
 /// Reads the export of one peer. Tests use a fake.
@@ -77,11 +71,10 @@ impl Default for Ssh {
 
 impl PeerSource for Ssh {
     fn fetch(&self, peer: &str) -> Fetch {
-        let name = short_host(peer);
         // The config check refuses such a name. This check keeps SSH from
         // reading a name as an option all the same.
         if peer.starts_with('-') {
-            return Fetch::Failed(Note::new(NoteCode::SshFailed, "not a host name"));
+            return Fetch::Failed(NoteCode::SshFailed);
         }
         let mut cmd = Command::new(&self.exe);
         cmd.args(["-o", "BatchMode=yes", "-o"])
@@ -92,48 +85,26 @@ impl PeerSource for Ssh {
             .stderr(Stdio::piped());
         hide_window(&mut cmd);
         match run_captured_tree_capped(cmd, self.timeout, self.max_bytes) {
-            Ok(Some((_, true))) => Fetch::Failed(Note::new(
-                NoteCode::TooLarge,
-                format!("{name} printed more than {} MiB", self.max_bytes >> 20),
-            )),
-            Ok(Some((out, false))) => classify(&name, out.status.code(), out.stdout, &out.stderr),
-            Ok(None) => Fetch::Failed(Note::new(
-                NoteCode::Timeout,
-                format!("{name} did not answer in {} s", self.timeout.as_secs()),
-            )),
-            Err(e) => Fetch::Failed(Note::new(
-                NoteCode::SshFailed,
-                format!("cannot run ssh: {}", e.kind()),
-            )),
+            Ok(Some((_, true))) => Fetch::Failed(NoteCode::TooLarge),
+            Ok(Some((out, false))) => classify(out.status.code(), out.stdout, &out.stderr),
+            Ok(None) => Fetch::Failed(NoteCode::Timeout),
+            Err(_) => Fetch::Failed(NoteCode::SshFailed),
         }
     }
 }
 
-/// Sorts one SSH result into an export or a note. kifune before v0.3.0
-/// exits 2 with a usage error for the unknown `--export` flag.
-pub fn classify(peer: &str, code: Option<i32>, stdout: String, stderr: &str) -> Fetch {
-    let first = stderr.lines().find(|l| !l.trim().is_empty()).unwrap_or("");
-    let short: String = clean_reason(first.trim().trim_start_matches("ssh: "))
-        .chars()
-        .take(NOTE_CHARS)
-        .collect();
-    let fail = |code, text: String| Fetch::Failed(Note::new(code, text));
+/// Sorts one SSH result into an export or a note code. kifune before
+/// v0.3.0 exits 2 with a usage error for the unknown `--export` flag. The
+/// stderr text never reaches a note, because it can name the full host.
+/// Empty stdout is a failed read: a real export always starts with its
+/// owners line, and a lost pipe must not wipe the cache.
+pub fn classify(code: Option<i32>, stdout: String, stderr: &str) -> Fetch {
     match code {
+        Some(0) if stdout.trim().is_empty() => Fetch::Failed(NoteCode::EmptyExport),
         Some(0) => Fetch::Lines(stdout),
-        Some(USAGE) if stderr.contains("export") => fail(
-            NoteCode::OldKifune,
-            format!("{peer} has no stats --export. Run kifune self-update there"),
-        ),
-        Some(NOT_FOUND) => fail(
-            NoteCode::NotOnPath,
-            format!("kifune is not on the SSH PATH of {peer}. Link it into /usr/local/bin there"),
-        ),
-        Some(SSH_FAILED) => fail(
-            NoteCode::SshFailed,
-            format!("ssh to {peer} failed: {short}"),
-        ),
-        Some(c) => fail(NoteCode::SshFailed, format!("{peer} exited {c}: {short}")),
-        None => fail(NoteCode::SshFailed, format!("{peer} stopped on a signal")),
+        Some(USAGE) if stderr.contains("export") => Fetch::Failed(NoteCode::OldKifune),
+        Some(NOT_FOUND) => Fetch::Failed(NoteCode::NotOnPath),
+        _ => Fetch::Failed(NoteCode::SshFailed),
     }
 }
 
@@ -158,30 +129,33 @@ pub fn dedupe(peers: &[String]) -> Vec<String> {
 /// The report name of each peer: the short host name. When other peers or
 /// this machine share that short name, each peer of the group gets the
 /// short name plus an index, in the order of the full names, such as
-/// `kiwork-2`. This machine counts as index 1 of its group. The report and
-/// `--json` never hold a full host name.
+/// `kiwork-2`. This machine counts as index 1 of its group. When a made
+/// name is already taken, the index goes up until the name is free. The
+/// report and `--json` never hold a full host name.
 pub fn display_names(peers: &[String], local_host: &str) -> Vec<String> {
-    let shorts: Vec<String> = peers.iter().map(|p| short_host(p)).collect();
-    peers
-        .iter()
-        .zip(&shorts)
-        .map(|(p, s)| {
-            let mut group: Vec<String> = peers
-                .iter()
-                .zip(&shorts)
-                .filter(|(_, x)| *x == s)
-                .map(|(q, _)| q.trim().to_ascii_lowercase())
-                .collect();
-            let local = s == local_host;
-            if group.len() == 1 && !local {
-                return s.clone();
+    let full: Vec<String> = peers.iter().map(|p| p.trim().to_ascii_lowercase()).collect();
+    let shorts: Vec<String> = full.iter().map(|p| short_host(p)).collect();
+    let clashes = |s: &String| shorts.iter().filter(|x| *x == s).count() > 1 || s == local_host;
+    let mut taken: BTreeSet<String> = shorts.iter().filter(|s| !clashes(s)).cloned().collect();
+    taken.insert(local_host.to_string());
+    let mut order: Vec<usize> = (0..peers.len()).filter(|&i| clashes(&shorts[i])).collect();
+    order.sort_by(|&a, &b| (&shorts[a], &full[a]).cmp(&(&shorts[b], &full[b])));
+    let mut names: Vec<String> = shorts.clone();
+    let mut next: BTreeMap<String, usize> = BTreeMap::new();
+    for i in order {
+        let s = &shorts[i];
+        let start = usize::from(s == local_host) + 1;
+        let idx = next.entry(s.clone()).or_insert(start);
+        let name = loop {
+            let candidate = format!("{s}-{idx}");
+            *idx += 1;
+            if taken.insert(candidate.clone()) {
+                break candidate;
             }
-            group.sort();
-            let me = p.trim().to_ascii_lowercase();
-            let rank = group.iter().position(|q| *q == me).unwrap_or(0);
-            format!("{s}-{}", rank + 1 + usize::from(local))
-        })
-        .collect()
+        };
+        names[i] = name;
+    }
+    names
 }
 
 /// Reads every peer at once on its own thread, so dead peers do not add up
@@ -207,7 +181,7 @@ pub fn gather(
             .zip(&names)
             .map(|(h, n)| {
                 h.join().unwrap_or_else(|_| {
-                    missing(n, vec![Note::new(NoteCode::SshFailed, "the read panicked")])
+                    missing(n, vec![Note::new(NoteCode::SshFailed, NoteCode::SshFailed.phrase(n))])
                 })
             })
             .collect()
@@ -251,7 +225,7 @@ fn read_one(
     offline: bool,
 ) -> PeerRead {
     let fetched = if offline {
-        Fetch::Failed(Note::new(NoteCode::Offline, "--offline skipped SSH"))
+        Fetch::Failed(NoteCode::Offline)
     } else {
         src.fetch(peer)
     };
@@ -260,12 +234,7 @@ fn read_one(
         Fetch::Lines(text) => {
             let notes = write_cache(&file, &text)
                 .err()
-                .map(|e| {
-                    Note::new(
-                        NoteCode::CacheWrite,
-                        format!("cannot write the cache: {}", e.kind()),
-                    )
-                })
+                .map(|_| Note::new(NoteCode::CacheWrite, NoteCode::CacheWrite.phrase(name)))
                 .into_iter()
                 .collect();
             return PeerRead {
@@ -273,7 +242,7 @@ fn read_one(
                 export: import::read(&text, unix(now)),
             };
         }
-        Fetch::Failed(note) => note,
+        Fetch::Failed(code) => Note::new(code, code.phrase(name)),
     };
     let Ok(text) = fs::read_to_string(&file) else {
         return missing(name, vec![note]);

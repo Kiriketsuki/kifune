@@ -42,12 +42,17 @@ pub fn load() -> StatsConfig {
                 .ok()
                 .and_then(|d| std::fs::read_to_string(d.join(CONFIG_FILE)).ok());
             let flags = config::config_set_keys();
-            let set = |k: &str| {
-                std::env::var_os(keys::env_name(k)).is_some() || flags.iter().any(|f| f == k)
-            };
+            let env = |k: &str| std::env::var_os(keys::env_name(k)).is_some();
+            let set = |k: &str| is_set(k, &env, &flags);
             from_raw(text.as_deref(), &e.to_string(), &set)
         }
     }
+}
+
+/// True when an env variable or a `--config-set` flag sets `key`.
+/// `flag_keys` holds the keys of the flags, from `config::set_keys`.
+pub fn is_set(key: &str, env_set: &dyn Fn(&str) -> bool, flag_keys: &[String]) -> bool {
+    env_set(key) || flag_keys.iter().any(|f| f == key)
 }
 
 /// The stats config of a config that loaded.
@@ -167,6 +172,24 @@ mod tests {
         let both = |_: &str| true;
         let c = from_raw(Some(text), "bad env", &both);
         assert_eq!(c.public_owners, Some(BTreeSet::new()));
+    }
+
+    #[test]
+    fn a_config_set_flag_makes_the_file_untrusted() {
+        let text = r#"{"allowed_owners": ["octo-user"], "explicit_owners": []}"#;
+        let items = |list: &[&str]| -> Vec<String> {
+            config::set_keys(&list.iter().map(|s| s.to_string()).collect::<Vec<_>>())
+        };
+        let run = |flags: Vec<String>| {
+            from_raw(Some(text), "bad", &|k: &str| is_set(k, &none, &flags))
+        };
+        let c = run(items(&["explicit_owners=example-org:example-user"]));
+        assert_eq!(c.public_owners, Some(["octo-user".to_string()].into()));
+        let c = run(items(&["explicit_owners=x:y", "allowed_owners=octo-user"]));
+        assert_eq!(c.public_owners, Some(BTreeSet::new()));
+        let c = run(items(&["idle_minutes=5", "no-equals-sign"]));
+        assert_eq!(c.public_owners, None, "an unrelated key changes nothing");
+        assert!(c.explicit_owners.is_empty());
     }
 
     #[test]

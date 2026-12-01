@@ -150,17 +150,10 @@ mod tests {
         let far = UP.replace("\"tz_offset_min\":0", "\"tz_offset_min\":2147483647");
         let east = UP.replace("\"tz_offset_min\":0", "\"tz_offset_min\":840");
         let west = UP.replace("\"tz_offset_min\":0", "\"tz_offset_min\":-841");
-        let x = read(
-            &format!(
-                "{far}
-{east}
-{west}
-"
-            ),
-            1_000,
-        );
-        assert_eq!(x.events.len(), 1);
-        assert_eq!(x.events[0].tz_offset_min, 840);
+        let edge = UP.replace("\"tz_offset_min\":0", "\"tz_offset_min\":-840");
+        let x = read(&[far, east, west, edge].join("\n"), 1_000);
+        let kept: Vec<i32> = x.events.iter().map(|e| e.tz_offset_min).collect();
+        assert_eq!(kept, [840, -840]);
     }
 
     #[test]
