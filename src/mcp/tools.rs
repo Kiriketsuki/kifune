@@ -25,9 +25,9 @@ const DEFAULT_EXEC_TIMEOUT: u64 = 120;
 const EXPLICIT_REASON_DOC: &str = "Only for an owner in explicit_owners. Quote the user's own words from the current request that ask to run this repo on a sandbox. Never infer it, never reuse an earlier request, and never write it yourself. Leave it out when the user did not ask in this request. kifune logs it for the user to audit.";
 const MAX_EXEC_TIMEOUT: u64 = 600;
 
-/// The `job` description. kifune masks secrets, but the model must still
-/// pass the command alone, with no env values.
-const JOB_DOC: &str = "The command you will run on the sandbox, such as \"cargo test --workspace\". kifune sorts it into test, build, lint, bench or other for stats. Pass the command only, with no env values or tokens.";
+/// The `job` description. kifune keeps only the kind and a short label,
+/// but the model must still pass the command alone, with no env values.
+const JOB_DOC: &str = "The command you will run on the sandbox, such as \"cargo test --workspace\". kifune sorts it into test, build, lint, bench or other, and keeps up to three leading command words for stats. It never stores the full text. Pass the command only, with no env values or tokens.";
 
 /// The `outcome` description.
 const OUTCOME_DOC: &str =

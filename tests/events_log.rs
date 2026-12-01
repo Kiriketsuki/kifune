@@ -163,17 +163,17 @@ fn up_writes_one_line_with_each_step() {
 }
 
 #[test]
-fn up_logs_the_job_kind_and_a_masked_job() {
+fn up_logs_the_job_kind_and_label_but_never_the_text() {
     let rig = Rig::new(signin_off_config());
     let token = format!("ghp_{}", "a".repeat(36));
     let job = format!("API_TOKEN=s3cret cargo test --workspace --token {token}");
     rig.up_job("octo-user/sample-repo", &job).unwrap();
     let u = &ups(&rig.tmp)[0];
     assert_eq!(u.job_kind, Some(events::JobKind::Test));
-    let text = u.job.as_deref().unwrap();
-    assert_eq!(text, "API_TOKEN=*** cargo test --workspace --token ***");
+    assert_eq!(u.job_label.as_deref(), Some("cargo test"));
     let raw = std::fs::read_to_string(events::path(&rig.tmp.store)).unwrap();
     assert!(!raw.contains("s3cret") && !raw.contains("ghp_"), "{raw}");
+    assert!(!raw.contains("--workspace"), "{raw}");
     assert!(rig.steps.borrow().iter().all(|s| !s.contains("s3cret")));
 }
 
@@ -182,9 +182,9 @@ fn up_without_a_job_leaves_the_job_fields_out() {
     let rig = Rig::new(signin_off_config());
     rig.up("octo-user/sample-repo", None).unwrap();
     let u = &ups(&rig.tmp)[0];
-    assert_eq!((u.job_kind, u.job.as_deref()), (None, None));
+    assert_eq!((u.job_kind, u.job_label.as_deref()), (None, None));
     let raw = std::fs::read_to_string(events::path(&rig.tmp.store)).unwrap();
-    assert!(!raw.contains("\"job\""), "{raw}");
+    assert!(!raw.contains("job_"), "{raw}");
 }
 
 #[test]

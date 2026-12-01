@@ -30,10 +30,35 @@ Every line carries these fields:
 
 | Kind | Written by | Fields |
 |---|---|---|
-| `up` | Every `kifune up` and `boat_up` call, when it ends | `sandbox_id` (null before `create`), `repo`, `git_ref`, `sandbox_type`, `steps` (name and ms per step, with a repeated step summed), `total_ms`, `failed_step` (null on success) |
+| `up` | Every `kifune up` and `boat_up` call, when it ends | `sandbox_id` (null before `create`), `repo`, `git_ref`, `sandbox_type`, `steps` (name and ms per step, with a repeated step summed), `total_ms`, `failed_step` (null on success). From v0.3.0, also these optional fields: `job_kind`, `job_label`, `load_1m_x100`, `free_ram_mib`, `governor_busy`, `governor_slots`. See [Job and machine fields](#job-and-machine-fields) |
 | `delegate` | Every teardown of a sandbox where the reaper saw thread activity, just before the `down` line | `sandbox_id`, `repo`, `first_activity`, `last_activity` |
-| `down` | Every successful delete: `kifune down`, `boat_down`, the reaper and the `up` rollback | `sandbox_id`, `repo`, `reason`, `cost_micros`, `cost_source`, `lifetime_secs`, `idle_secs` |
+| `down` | Every successful delete: `kifune down`, `boat_down`, the reaper and the `up` rollback | `sandbox_id`, `repo`, `reason`, `cost_micros`, `cost_source`, `lifetime_secs`, `idle_secs`, and from v0.3.0 an optional `outcome` |
 | `explicit` | Every `up` for an owner in `explicit_owners` that passed the guard, before any network call | `repo`, `github_user` (the account whose token clones the repo), `reason` (the user's request, at most 2000 characters) |
+
+### Job and machine fields
+
+kifune v0.3.0 adds these fields. Each one is left out when it has no
+value, so a v0.2.1 line still reads. An unknown word or a bad value reads
+as empty.
+
+| Field | Line | Meaning |
+|---|---|---|
+| `job_kind` | `up` | `test`, `build`, `lint`, `bench` or `other`, from `--job` or the `job` tool input |
+| `job_label` | `up` | Up to three leading command words of the job, such as `cargo test` |
+| `load_1m_x100` | `up` | The 1 minute load average times 100. Linux and macOS |
+| `free_ram_mib` | `up` | The available RAM in MiB. Linux and Windows |
+| `governor_busy` | `up` | The held slot files in `~/.local/share/agent-governor/slots`. Linux |
+| `governor_slots` | `up` | The slot files in that dir, busy or free. Linux |
+| `outcome` | `down` | `pass`, `fail` or `cancel`, from `--outcome` or the `outcome` tool input |
+
+kifune never stores the job text. It keeps the text in memory only to
+find the kind and the label. The label is an allow list. It skips env
+assignments and wrappers such as `sudo`, `time`, `env`, `nice` and
+`heavy.sh`. Then it keeps a word only when the word matches
+`^[A-Za-z0-9][A-Za-z0-9._:/+-]{0,39}$`, holds no `://`, does not look
+like a token and holds no secret word such as `token` or `key`. It stops
+at the first word that fails, at the first flag and at the first
+separator. So `mysql -phunter2 db` gives `mysql`.
 
 Appends hold `state.lock`, so a CLI line never mixes with a reaper line.
 kifune never rewrites a past line. The reader skips a torn last line, an

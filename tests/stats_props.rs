@@ -73,7 +73,7 @@ fn up() -> impl Strategy<Value = Event> {
                 total_ms: ms,
                 failed_step: failed,
                 job_kind: None,
-                job: None,
+                job_label: None,
                 load_1m_x100: None,
                 free_ram_mib: None,
                 governor_busy: None,
@@ -97,7 +97,7 @@ fn with_new_fields(body: Body, n: u8) -> Body {
     };
     Body::Up(Up {
         job_kind: Some(JobKind::Test),
-        job: Some("cargo test --workspace".into()),
+        job_label: Some("cargo test".into()),
         load_1m_x100: Some(u32::from(n) * 25),
         free_ram_mib: Some(1024 + u64::from(n)),
         governor_busy: Some(u32::from(n % 6)),

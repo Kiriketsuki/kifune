@@ -79,9 +79,10 @@ pub fn up(
 /// time of each step, or the step that failed. `explicit` is the reason
 /// for an owner in `explicit_owners`. See `guard::authorize`.
 ///
-/// The line also holds the job kind, the masked job text and the local
-/// machine state at the start. The raw `job` goes nowhere else: not into
-/// an error, a progress line or the outcome.
+/// The line also holds the job kind, the allow-list job label and the
+/// local machine state at the start. kifune never stores the raw `job`,
+/// and it goes nowhere else: not into an error, a progress line or the
+/// outcome.
 pub fn up_with_progress(
     deps: &Deps<'_>,
     cfg: &Config,
@@ -113,7 +114,7 @@ pub fn up_with_progress(
         total_ms: timing::millis(timer.total()),
         failed_step,
         job_kind: None,
-        job: None,
+        job_label: None,
         load_1m_x100: None,
         free_ram_mib: None,
         governor_busy: None,

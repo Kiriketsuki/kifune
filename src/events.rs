@@ -20,7 +20,7 @@ mod local;
 mod log;
 mod machine;
 
-pub use job::{Job, JobKind, MAX_JOB_CHARS, OUTCOME_WORDS, Outcome, classify, clean};
+pub use job::{Job, JobKind, OUTCOME_WORDS, Outcome, classify, label};
 pub use local::utc_offset_minutes;
 pub use log::{
     EVENTS_FILE, LogRead, OLD_EVENTS_FILE, ROTATE_AT, append, old_path, parse, path, read,
@@ -113,13 +113,14 @@ pub struct Up {
         skip_serializing_if = "Option::is_none"
     )]
     pub job_kind: Option<JobKind>,
-    /// The job text after `Job::new` masked and cut it.
+    /// Up to three leading command words of the job, from the allow list
+    /// in `job::label`. kifune never stores the job text itself.
     #[serde(
         default,
         deserialize_with = "job::lenient",
         skip_serializing_if = "Option::is_none"
     )]
-    pub job: Option<String>,
+    pub job_label: Option<String>,
     /// The local 1 minute load average at the start of `up`, times 100.
     #[serde(
         default,
@@ -155,7 +156,7 @@ impl Up {
     pub fn with_job(self, job: Option<&Job>) -> Up {
         Up {
             job_kind: job.map(|j| j.kind),
-            job: job.map(|j| j.text.clone()),
+            job_label: job.and_then(|j| j.label.clone()),
             ..self
         }
     }
@@ -355,7 +356,7 @@ pub(crate) mod tests {
             total_ms: 900,
             failed_step: None,
             job_kind: None,
-            job: None,
+            job_label: None,
             load_1m_x100: None,
             free_ram_mib: None,
             governor_busy: None,
@@ -396,7 +397,8 @@ pub(crate) mod tests {
         };
         let v = serde_json::to_value(&up).unwrap();
         assert_eq!(v["job_kind"], "test");
-        assert_eq!(v["job"], "FOO=*** cargo test --workspace");
+        assert_eq!(v["job_label"], "cargo test");
+        assert!(v.get("job").is_none());
         assert_eq!(v["load_1m_x100"], 123);
         assert_eq!(v["free_ram_mib"], 2048);
         assert_eq!(v["governor_busy"], 2);

@@ -1,19 +1,15 @@
 //! The job that a sandbox ran, and how the run ended.
 //!
 //! An agent passes the job as free text, for example `cargo test
-//! --workspace`. kifune sorts the text into a `JobKind` and stores a clean
-//! copy. The clean copy masks every value that can hold a secret, then cuts
-//! the text to `MAX_JOB_CHARS`. The mask runs before the cut, so a cut can
-//! never split a token below the length that the mask needs to see it.
+//! --workspace`. kifune never stores that text. It keeps the text in
+//! memory only long enough to sort it into a `JobKind` and to take a short
+//! label from its leading words. See `label` for the allow list.
 
 use serde::{Deserialize, Deserializer, Serialize};
 
-use crate::error::redact;
+mod label;
 
-mod mask;
-
-/// The longest job text that an `up` line keeps, in characters.
-pub const MAX_JOB_CHARS: usize = 200;
+pub use label::label;
 
 /// The kind of work that a sandbox ran.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -53,21 +49,24 @@ impl Outcome {
     }
 }
 
-/// The job fields of one `up` line. Only `Job::new` makes one, so no path
-/// can store a job text that skipped the mask.
+/// The job fields of one `up` line. It holds no job text, only the kind
+/// and the allow-list label.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Job {
     pub kind: JobKind,
-    pub text: String,
+    /// `None` when the first command word fails the allow list.
+    pub label: Option<String>,
 }
 
 impl Job {
-    /// Sorts and cleans `raw`. A blank job gives `None`.
+    /// Sorts `raw` and takes its label. A blank job gives `None`.
     pub fn new(raw: &str) -> Option<Job> {
-        let text = clean(raw)?;
+        if raw.trim().is_empty() {
+            return None;
+        }
         Some(Job {
             kind: classify(raw),
-            text,
+            label: label(raw),
         })
     }
 }
@@ -120,20 +119,6 @@ const BUILD_WORDS: [&str; 10] = [
     "make", "cmake", "ninja", "compile", "tsc", "bazel", "check", "msbuild", "webpack", "esbuild",
 ];
 
-/// Masks each secret in `raw`, then cuts it to `MAX_JOB_CHARS`. Control
-/// characters become spaces, and runs of space become one. A blank result
-/// gives `None`.
-pub fn clean(raw: &str) -> Option<String> {
-    let flat: String = raw
-        .chars()
-        .map(|c| if c.is_control() { ' ' } else { c })
-        .collect();
-    let masked = redact(&mask::mask_words(&flat));
-    let cut: String = masked.chars().take(MAX_JOB_CHARS).collect();
-    let cut = cut.trim_end().to_string();
-    (!cut.is_empty()).then_some(cut)
-}
-
 /// Reads an optional field and gives `None` for a value of the wrong type
 /// or an unknown word. A line from a newer kifune then still reads, so its
 /// cost still counts.
@@ -149,10 +134,6 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn c(s: &str) -> String {
-        clean(s).unwrap_or_default()
-    }
 
     #[test]
     fn kinds() {
@@ -174,101 +155,24 @@ mod tests {
     }
 
     #[test]
-    fn plain_job_stays() {
-        assert_eq!(c("cargo test --workspace"), "cargo test --workspace");
-        assert_eq!(c("go test ./src/x/..."), "go test ./src/x/...");
+    fn job_keeps_the_kind_and_the_label_only() {
+        let j = Job::new("API_TOKEN=hunter2 cargo test --workspace").unwrap();
+        assert_eq!(j.kind, JobKind::Test);
+        assert_eq!(j.label.as_deref(), Some("cargo test"));
+        let j = Job::new("--x hunter2 test").unwrap();
+        assert_eq!((j.kind, j.label), (JobKind::Test, None));
     }
 
     #[test]
     fn blank_job_is_none() {
-        assert_eq!(clean("  \n\t "), None);
+        assert_eq!(
+            Job::new(
+                "  
+	 "
+            ),
+            None
+        );
         assert_eq!(Job::new(""), None);
-    }
-
-    #[test]
-    fn env_values_are_masked() {
-        assert_eq!(c("FOO=bar cargo test"), "FOO=*** cargo test");
-        assert_eq!(c("FOO=\"a b\" cargo test"), "FOO=*** cargo test");
-        assert_eq!(c("FOO='a b c' make"), "FOO=*** make");
-        assert_eq!(c("run --password=hunter2"), "run --password=***");
-    }
-
-    #[test]
-    fn secret_flag_values_are_masked() {
-        assert_eq!(
-            c("deploy --password hunter2 now"),
-            "deploy --password *** now"
-        );
-        assert_eq!(c("tool --api-key abc now"), "tool --api-key *** now");
-        assert_eq!(c("curl -u me:pw https://x"), "curl -u *** https://x");
-        assert_eq!(
-            c("curl -H \"Authorization: Bearer abc def\" https://x"),
-            "curl -H *** https://x"
-        );
-        assert_eq!(c("echo Bearer abc"), "echo Bearer ***");
-    }
-
-    #[test]
-    fn secrets_inside_a_quoted_script_are_masked() {
-        assert_eq!(
-            c("bash -c \"tool --token abc123 && cargo test\""),
-            "bash -c \"tool --token *** && cargo test\""
-        );
-        assert_eq!(
-            c("sh -c 'curl -H \"Authorization: Bearer abc\" https://x'"),
-            "sh -c 'curl -H *** https://x'"
-        );
-        assert_eq!(c("sh -c 'FOO=bar make'"), "sh -c 'FOO=*** make'");
-    }
-
-    #[test]
-    fn attached_and_jwt_values_are_masked() {
-        assert_eq!(c("curl -uuser:pw https://x"), "curl -u*** https://x");
-        assert_eq!(c("curl -HX-Api:abc https://x"), "curl -H*** https://x");
-        assert_eq!(c("cargo test -pkifune"), "cargo test -pkifune");
-        let jwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0In0.c2lnbmF0dXJlMTIz";
-        assert_eq!(c(&format!("call {jwt}")), "call ***");
-    }
-
-    #[test]
-    fn url_user_is_masked() {
-        assert_eq!(
-            c("git clone https://user:pw@github.com/o/r"),
-            "git clone https://***@github.com/o/r"
-        );
-    }
-
-    #[test]
-    fn known_and_opaque_tokens_are_masked() {
-        let gh = format!("ghp_{}", "a".repeat(36));
-        assert!(!c(&format!("echo {gh}")).contains("ghp_a"));
-        let hex = "0123456789abcdef0123456789abcdef";
-        assert_eq!(c(&format!("use {hex}")), "use ***");
-        assert_eq!(
-            c("cargo test --all-targets --no-fail-fast"),
-            "cargo test --all-targets --no-fail-fast"
-        );
-    }
-
-    #[test]
-    fn token_across_the_cut_is_masked_first() {
-        let pad = "x ".repeat((MAX_JOB_CHARS - 10) / 2);
-        let gh = format!("ghp_{}", "b".repeat(36));
-        let out = c(&format!("{pad}{gh}"));
-        assert!(out.chars().count() <= MAX_JOB_CHARS);
-        assert!(!out.contains("ghp_b"), "{out}");
-        assert!(!out.contains("bbbb"), "{out}");
-    }
-
-    #[test]
-    fn cut_counts_chars_not_bytes() {
-        let out = c(&"é".repeat(MAX_JOB_CHARS + 50));
-        assert_eq!(out.chars().count(), MAX_JOB_CHARS);
-    }
-
-    #[test]
-    fn control_chars_become_spaces() {
-        assert_eq!(c("cargo test\n--x\u{1b}[31m"), "cargo test --x [31m");
     }
 
     #[test]

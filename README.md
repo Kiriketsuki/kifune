@@ -270,7 +270,7 @@ kifune down all
 | `kifune init` | Set up boat, GitHub, T3 and the MCP entries |
 | `kifune doctor [--json]` | Check the local setup |
 | `kifune config show` | Print each config key, its value and its layer |
-| `kifune up --repo <repo> [--ref <branch>] [--explicit <request>] [--job <cmd>]` | Start a sandbox and link it to T3. `--explicit` is for an owner in `explicit_owners`. `--job` names the work for stats, and kifune masks secrets in it |
+| `kifune up --repo <repo> [--ref <branch>] [--explicit <request>] [--job <cmd>]` | Start a sandbox and link it to T3. `--explicit` is for an owner in `explicit_owners`. `--job` names the work for stats. kifune keeps only its kind and up to three leading command words |
 | `kifune down <id\|all> [--outcome pass\|fail\|cancel]` | Unlink and delete one sandbox, or all of them. `--outcome` records how the work ended |
 | `kifune list [--json]` | Show the managed sandboxes with state, age, idle time and cost |
 | `kifune reap` | Run one reaper pass |

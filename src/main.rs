@@ -20,7 +20,8 @@ Commands:
                            An owner in explicit_owners needs --explicit
                            with the user's own words from the request.
                            --job names the work, such as \"cargo test\",
-                           for stats. kifune masks secrets in it
+                           for stats. kifune keeps only its kind and
+                           its first command words
   down <id|all> [--outcome pass|fail|cancel]
                            Unlink and delete one sandbox, or all of them.
                            --outcome records how the work ended
