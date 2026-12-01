@@ -66,6 +66,7 @@ FONT = {
     ",": [".....", ".....", ".....", ".....", ".....", ".##..", ".##..", "..#..", ".#..."],
     "~": [".....", ".....", ".....", ".##.#", "#..#.", ".....", "....."],
     "2": [".###.", "#...#", "....#", "...#.", "..#..", ".#...", "#####"],
+    "0": [".###.", "#...#", "#..##", "#.#.#", "##..#", "#...#", ".###."],
     "4": ["...#.", "..##.", ".#.#.", "#..#.", "#####", "...#.", "...#."],
     " ": ["....."],
 }
@@ -209,7 +210,7 @@ def build_layers() -> list[dict]:
                    "anims": [("o", LOOP, [(F(0), 0, 0), (F(37, 10), 1, 0), (F(19, 5), 0, 0),
                                           (F(23, 5), 1, 0), (F(19, 4), 0, 0), (LOOP, 0, 0)])]})
     # Label: the link time.
-    label = text_pixels("~24 s", PAL["S"])
+    label = text_pixels("~20 s", PAL["S"])
     layers.append({"id": "lb", "px": label, "at": (CLOUD_X + 47, CLOUD_Y + 5),
                    "anims": [("o", LOOP, window(F(27, 10), F(5)))]})
     # Tether from the cloud down to the mast top, in three segments.
@@ -360,7 +361,7 @@ def build_social() -> str:
     parts.append(f'<g transform="translate(40 52) scale(4)">{pixels_to_paths(boat)}</g>')
     parts.append(f'<g transform="translate(200 84) scale(7)">{pixels_to_paths(text_pixels("kifune", PAL["S"]))}</g>')
     line1 = text_pixels("a throwaway boat.dev sandbox for one heavy job,", PAL["st"])
-    line2 = text_pixels("linked in ~24 s", PAL["cP"])
+    line2 = text_pixels("linked in ~20 s", PAL["cP"])
     parts.append(f'<g transform="translate(46 204) scale(2)">{pixels_to_paths(line1)}</g>')
     parts.append(f'<g transform="translate(46 232) scale(2)">{pixels_to_paths(line2)}</g>')
     return ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 320" width="1280" height="640" '
