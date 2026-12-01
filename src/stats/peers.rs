@@ -52,7 +52,9 @@ impl NoteCode {
                 format!("{name} has no stats --export. Run kifune self-update there")
             }
             NoteCode::NotOnPath => {
-                format!("kifune is not on the SSH PATH of {name}. Link it into /usr/local/bin there")
+                format!(
+                    "kifune is not on the SSH PATH of {name}. Link it into /usr/local/bin there"
+                )
             }
             NoteCode::CacheWrite => format!("cannot write the cache of {name}"),
             NoteCode::TooLarge => format!("{name} printed more than the size cap"),

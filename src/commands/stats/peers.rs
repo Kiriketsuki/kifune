@@ -133,7 +133,10 @@ pub fn dedupe(peers: &[String]) -> Vec<String> {
 /// name is already taken, the index goes up until the name is free. The
 /// report and `--json` never hold a full host name.
 pub fn display_names(peers: &[String], local_host: &str) -> Vec<String> {
-    let full: Vec<String> = peers.iter().map(|p| p.trim().to_ascii_lowercase()).collect();
+    let full: Vec<String> = peers
+        .iter()
+        .map(|p| p.trim().to_ascii_lowercase())
+        .collect();
     let shorts: Vec<String> = full.iter().map(|p| short_host(p)).collect();
     let clashes = |s: &String| shorts.iter().filter(|x| *x == s).count() > 1 || s == local_host;
     let mut taken: BTreeSet<String> = shorts.iter().filter(|s| !clashes(s)).cloned().collect();
@@ -181,7 +184,13 @@ pub fn gather(
             .zip(&names)
             .map(|(h, n)| {
                 h.join().unwrap_or_else(|_| {
-                    missing(n, vec![Note::new(NoteCode::SshFailed, NoteCode::SshFailed.phrase(n))])
+                    missing(
+                        n,
+                        vec![Note::new(
+                            NoteCode::SshFailed,
+                            NoteCode::SshFailed.phrase(n),
+                        )],
+                    )
                 })
             })
             .collect()

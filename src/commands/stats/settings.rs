@@ -180,9 +180,8 @@ mod tests {
         let items = |list: &[&str]| -> Vec<String> {
             config::set_keys(&list.iter().map(|s| s.to_string()).collect::<Vec<_>>())
         };
-        let run = |flags: Vec<String>| {
-            from_raw(Some(text), "bad", &|k: &str| is_set(k, &none, &flags))
-        };
+        let run =
+            |flags: Vec<String>| from_raw(Some(text), "bad", &|k: &str| is_set(k, &none, &flags));
         let c = run(items(&["explicit_owners=example-org:example-user"]));
         assert_eq!(c.public_owners, Some(["octo-user".to_string()].into()));
         let c = run(items(&["explicit_owners=x:y", "allowed_owners=octo-user"]));

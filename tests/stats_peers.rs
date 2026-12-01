@@ -34,10 +34,10 @@ struct Fake {
 impl PeerSource for Fake {
     fn fetch(&self, peer: &str) -> Fetch {
         *self.calls.lock().unwrap() += 1;
-        self.answers.iter().find(|(p, _)| *p == peer).map_or(
-            Fetch::Failed(NoteCode::SshFailed),
-            |(_, f)| f.clone(),
-        )
+        self.answers
+            .iter()
+            .find(|(p, _)| *p == peer)
+            .map_or(Fetch::Failed(NoteCode::SshFailed), |(_, f)| f.clone())
     }
 }
 
@@ -174,18 +174,11 @@ fn a_peer_named_twice_is_read_once() {
 fn a_peer_over_the_cap_is_too_large_and_keeps_the_old_cache() {
     use kifune::commands::stats::peers::Ssh;
     let dir = temp_dir("cap");
-    let old = format!(
-        "{}\n",
-        down_line(PEER, "bx_old", 7)
-    );
+    let old = format!("{}\n", down_line(PEER, "bx_old", 7));
     std::fs::write(peers::cache_file(&dir, "kiwork"), &old).unwrap();
     use std::os::unix::fs::PermissionsExt;
     let script = dir.join("fake-ssh");
-    std::fs::write(
-        &script,
-        "#!/bin/sh\nexec yes x\n",
-    )
-    .unwrap();
+    std::fs::write(&script, "#!/bin/sh\nexec yes x\n").unwrap();
     std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
     let ssh = Ssh {
         exe: script,
@@ -253,12 +246,22 @@ fn empty_output_is_a_failed_read_and_keeps_the_cache() {
         Fetch::Failed(NoteCode::EmptyExport)
     );
     let empty_log = export(&[], &StatsConfig::default()).unwrap();
-    assert!(!empty_log.trim().is_empty(), "an empty log still exports a line");
+    assert!(
+        !empty_log.trim().is_empty(),
+        "an empty log still exports a line"
+    );
     let dir = temp_dir("empty");
     let old = format!("{}\n", down_line(PEER, "bx_old", 7));
     std::fs::write(peers::cache_file(&dir, "kiwork"), &old).unwrap();
     let src = fake(vec![("kiwork", Fetch::Failed(NoteCode::EmptyExport))]);
-    let got = peers::gather(&["kiwork".to_string()], &src, &dir, SystemTime::now(), false, "laptop");
+    let got = peers::gather(
+        &["kiwork".to_string()],
+        &src,
+        &dir,
+        SystemTime::now(),
+        false,
+        "laptop",
+    );
     assert_eq!(got[0].status.state, PeerState::Stale);
     let kept = std::fs::read_to_string(peers::cache_file(&dir, "kiwork")).unwrap();
     assert_eq!(kept, old);
@@ -267,13 +270,17 @@ fn empty_output_is_a_failed_read_and_keeps_the_cache() {
 /// The SSH error can name the full host. The note never quotes it.
 #[test]
 fn a_note_never_quotes_the_ssh_error() {
-    let stderr = "ssh: Could not resolve hostname kiwork.tail1234.ts.net: Name or service not known";
+    let stderr =
+        "ssh: Could not resolve hostname kiwork.tail1234.ts.net: Name or service not known";
     assert_eq!(
         peers::classify(Some(255), String::new(), stderr),
         Fetch::Failed(NoteCode::SshFailed)
     );
     let dir = temp_dir("leak");
-    let src = fake(vec![("kiwork.tail1234.ts.net", Fetch::Failed(NoteCode::SshFailed))]);
+    let src = fake(vec![(
+        "kiwork.tail1234.ts.net",
+        Fetch::Failed(NoteCode::SshFailed),
+    )]);
     let peers = ["kiwork.tail1234.ts.net".to_string()];
     let got = peers::gather(&peers, &src, &dir, SystemTime::now(), false, "laptop");
     let text = &got[0].status.notes[0].text;
@@ -283,7 +290,10 @@ fn a_note_never_quotes_the_ssh_error() {
 
 #[test]
 fn a_made_name_that_is_taken_moves_to_a_free_index() {
-    let peers: Vec<String> = ["box.a", "box.b", "box-2.c"].iter().map(|s| s.to_string()).collect();
+    let peers: Vec<String> = ["box.a", "box.b", "box-2.c"]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
     assert_eq!(
         peers::display_names(&peers, "laptop"),
         ["box-1", "box-3", "box-2"]
