@@ -6,6 +6,8 @@ All notable changes to kifune are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-01
+
 ### Added
 
 - `kifune stats` shows run counts, link and job times, records, a punch
@@ -13,6 +15,12 @@ All notable changes to kifune are listed here. The format follows
   schema (#9).
 - `events.jsonl` in the data dir logs each `up`, delegated job and delete,
   with the boat cost read just before the delete (#9).
+- `explicit_owners` config key. Each entry maps a repo owner to the GitHub
+  account that clones its repos. kifune serves such an owner only when
+  `kifune up --explicit "<request>"` or `boat_up` `explicit_reason` quotes
+  the user's request. kifune logs an `explicit` line to `events.jsonl`
+  before it creates the sandbox, never signs gh in for that owner, and
+  `doctor` prints one INFO line per entry (#14).
 
 ### Fixed (event log)
 
@@ -30,6 +38,9 @@ All notable changes to kifune are listed here. The format follows
   update. Restart each MCP client after the update.
 - `kifune uninstall` from an older release does not know `events.jsonl`
   or `events.jsonl.1`, and leaves them in the data dir. Delete them by hand.
+- kifune 0.1.0 refuses a config file that holds `explicit_owners`, because
+  it rejects unknown keys. Update every machine that shares the config, and
+  restart each MCP client, before you add an entry.
 
 ### Fixed
 
