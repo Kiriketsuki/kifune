@@ -1,7 +1,7 @@
 //! The live dependencies of `init`: the real store, boat CLI, `gh`, T3,
 //! MCP clients and terminal.
 
-use std::io::{BufRead, IsTerminal, Read, Write};
+use std::io::{BufRead, IsTerminal, Write};
 use std::path::Path;
 use std::time::Duration;
 
@@ -11,7 +11,7 @@ use crate::boatcli::{self, BoatCli, ProcessBoatCli};
 use crate::clients::{self, McpClient, run_tool};
 use crate::commands::reap::KIFUNE_LABEL;
 use crate::config;
-use crate::error::{Error, Result};
+use crate::error::{Error, Result, redact};
 use crate::install;
 use crate::secrets::ENV_KIFUNE_BOAT_API_KEY;
 use crate::t3::ProcessT3;
@@ -30,7 +30,13 @@ pub fn run(opts: &Options) -> Result<i32> {
         eprintln!("kifune init: --boat-api-key-stdin needs --non-interactive");
         return Ok(2);
     }
-    let (env_key, env_key_source) = given_key(opts)?;
+    let (env_key, env_key_source) = match given_key(opts) {
+        Ok(given) => given,
+        Err(e) => {
+            eprintln!("kifune init: {}", redact(&e.to_string()));
+            return Ok(1);
+        }
+    };
     let dirs = config::dirs()?;
     let verify = |base: &str, key: &str| -> Result<()> {
         HttpBoat::new(base.to_string(), key.to_string())
@@ -73,11 +79,17 @@ pub fn run(opts: &Options) -> Result<i32> {
 /// Reads the key from stdin or `KIFUNE_BOAT_API_KEY`, and names the source.
 fn given_key(opts: &Options) -> Result<(Option<String>, &'static str)> {
     if opts.boat_api_key_stdin {
-        let mut text = String::new();
-        std::io::stdin().read_to_string(&mut text)?;
-        let key = text.trim().to_string();
+        let stdin = std::io::stdin();
+        let terminal = stdin.is_terminal();
+        let key = match stdin_prompt(terminal) {
+            Some(prompt) => {
+                eprintln!("{prompt}");
+                rpassword::read_password()?.trim().to_string()
+            }
+            None => first_line(&mut stdin.lock())?,
+        };
         if key.is_empty() {
-            return Err(Error::Usage(
+            return Err(Error::Config(
                 "--boat-api-key-stdin read an empty key".into(),
             ));
         }
@@ -88,6 +100,26 @@ fn given_key(opts: &Options) -> Result<(Option<String>, &'static str)> {
         .map(|k| k.trim().to_string())
         .filter(|k| !k.is_empty());
     Ok((key, ENV_KIFUNE_BOAT_API_KEY))
+}
+
+/// The line that `--boat-api-key-stdin` prints to stderr before it reads
+/// from a terminal.
+const STDIN_PROMPT: &str = "Paste the boat API key and press Enter:";
+
+/// Returns the prompt line for `--boat-api-key-stdin`. A terminal gets
+/// one, so the read does not look hung. A pipe gets none, so a script
+/// stays quiet.
+fn stdin_prompt(is_terminal: bool) -> Option<&'static str> {
+    is_terminal.then_some(STDIN_PROMPT)
+}
+
+/// Reads the first line of `reader` and trims the whitespace around it.
+/// It never waits for the end of the input, so a terminal user ends the
+/// key with Enter.
+fn first_line(reader: &mut dyn BufRead) -> Result<String> {
+    let mut line = String::new();
+    reader.read_line(&mut line)?;
+    Ok(line.trim().to_string())
 }
 
 /// Runs `gh api user --jq .login`, which reads the active account.
@@ -129,5 +161,50 @@ impl Prompter for TerminalPrompter {
 
     fn text(&mut self, question: &str) -> Result<String> {
         self.read_line(question)
+    }
+
+    fn secret(&mut self, question: &str) -> Result<String> {
+        let mut err = std::io::stderr();
+        write!(err, "{question}")?;
+        err.flush()?;
+        Ok(rpassword::read_password()?.trim().to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Issue #12: a terminal gets the prompt line, a pipe gets none.
+    #[test]
+    fn only_a_terminal_gets_the_stdin_prompt() {
+        assert_eq!(
+            stdin_prompt(true),
+            Some("Paste the boat API key and press Enter:")
+        );
+        assert_eq!(stdin_prompt(false), None);
+    }
+
+    #[test]
+    fn a_terminal_style_single_line_is_the_key() {
+        let mut input: &[u8] = b"boat_terminalkey1234";
+        assert_eq!(first_line(&mut input).unwrap(), "boat_terminalkey1234");
+    }
+
+    #[test]
+    fn a_pipe_gives_the_trimmed_first_line() {
+        let mut input: &[u8] = b"  boat_pipedkey1234 
+next line
+";
+        assert_eq!(first_line(&mut input).unwrap(), "boat_pipedkey1234");
+        let mut input: &[u8] = b"boat_pipedkey1234
+";
+        assert_eq!(first_line(&mut input).unwrap(), "boat_pipedkey1234");
+    }
+
+    #[test]
+    fn an_empty_pipe_gives_an_empty_key() {
+        let mut input: &[u8] = b"";
+        assert_eq!(first_line(&mut input).unwrap(), "");
     }
 }

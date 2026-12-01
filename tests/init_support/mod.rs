@@ -337,6 +337,10 @@ impl Prompter for Script {
     fn text(&mut self, question: &str) -> Result<String> {
         Ok(self.next(question))
     }
+
+    fn secret(&mut self, question: &str) -> Result<String> {
+        Ok(self.next(question))
+    }
 }
 
 /// One fake machine. Each `run` builds fresh `Deps` over the same state.

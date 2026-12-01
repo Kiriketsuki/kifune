@@ -348,6 +348,66 @@ fn missing_boat_cli_prints_the_install_line() {
     assert!(w.config_bytes().is_none());
 }
 
+/// Issue #12: plain init on a machine with no boat CLI asks for the key
+/// with a hidden prompt, then verifies and stores it.
+#[test]
+fn interactive_run_without_boat_cli_asks_for_the_key() {
+    let mut w = World::new("askkey");
+    w.boat_on_path = false;
+    let key = w.boat.seed_key(7);
+    let opts = Options {
+        github_user: Some("octo-user".into()),
+        ..Options::default()
+    };
+    let r = w.run(&opts, &["n", "y", &key]);
+    assert_eq!(
+        r.code, 0,
+        "{}
+{}",
+        r.out, r.err
+    );
+    assert_eq!(r.asked[2], "Paste the boat API key and press Enter: ");
+    assert_eq!(w.store.key().as_deref(), Some(key.as_str()));
+    assert!(
+        r.out
+            .contains("init: boat key: changed (stored the key from the prompt"),
+        "{}",
+        r.out
+    );
+    assert!(
+        !r.out.contains(&key) && !r.err.contains(&key),
+        "key printed"
+    );
+    assert_eq!(w.boat.mints.get(), 0);
+}
+
+/// An empty or refused key from the prompt stops with one line and exit
+/// code 1. The prompt does not ask again.
+#[test]
+fn a_bad_prompt_key_exits_one_without_a_second_ask() {
+    let opts = Options {
+        github_user: Some("octo-user".into()),
+        ..Options::default()
+    };
+    for (tag, answer, want) in [
+        ("emptykey", "   ", "the prompt read an empty key"),
+        (
+            "badkey",
+            "boat_notvalid1234",
+            "boat refused the key from the prompt",
+        ),
+    ] {
+        let mut w = World::new(tag);
+        w.boat_on_path = false;
+        let r = w.run(&opts, &["n", "y", answer]);
+        assert_eq!(r.code, 1, "{tag}: {}", r.err);
+        assert!(r.err.contains(want), "{tag}: {}", r.err);
+        assert_eq!(r.asked.len(), 3, "{tag}: {:?}", r.asked);
+        assert!(w.store.key().is_none());
+        assert!(w.config_bytes().is_none());
+    }
+}
+
 #[test]
 fn signed_out_boat_in_a_script_exits_one_with_the_command() {
     let w = World::new("signedout");
