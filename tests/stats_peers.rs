@@ -132,7 +132,7 @@ fn an_older_kifune_gives_a_note_not_a_failure() {
     );
     assert_eq!(
         f,
-        Fetch::Failed("ssh to kiwork failed: ssh: connect: refused".into())
+        Fetch::Failed("ssh to kiwork failed: connect: refused".into())
     );
     let f = peers::classify("kiwork", Some(0), "x\n".into(), "");
     assert_eq!(f, Fetch::Lines("x\n".into()));

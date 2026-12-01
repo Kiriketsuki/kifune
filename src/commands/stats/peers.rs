@@ -99,11 +99,16 @@ impl PeerSource for Ssh {
 /// 2 with a usage error for the unknown `--export` flag.
 pub fn classify(peer: &str, code: Option<i32>, stdout: String, stderr: &str) -> Fetch {
     let first = stderr.lines().find(|l| !l.trim().is_empty()).unwrap_or("");
-    let short: String = first.trim().chars().take(NOTE_CHARS).collect();
+    let short: String = first
+        .trim()
+        .trim_start_matches("ssh: ")
+        .chars()
+        .take(NOTE_CHARS)
+        .collect();
     match code {
         Some(0) => Fetch::Lines(stdout),
         Some(USAGE) if stderr.contains("export") => Fetch::Failed(format!(
-            "{peer} runs a kifune with no stats --export. Run kifune self-update there"
+            "{peer} has no stats --export. Run kifune self-update there"
         )),
         Some(NOT_FOUND) => Fetch::Failed(format!(
             "kifune is not on the SSH PATH of {peer}. Link it into /usr/local/bin there"
