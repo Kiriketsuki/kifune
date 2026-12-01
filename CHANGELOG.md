@@ -6,6 +6,8 @@ All notable changes to kifune are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-01
+
 ### Fixed
 
 - `doctor`, `up` and `init` no longer hang when `gh` waits on a locked
