@@ -20,3 +20,6 @@ install-updater = false
 # The archive format on Linux and macOS. gzip needs no xz tool on the host, and
 # self-update can unpack it with the gzip code that ureq already pulls in.
 unix-archive = ".tar.gz"
+# Dependabot bumps the action versions in release.yml. This lets dist accept
+# that edit instead of failing the plan step.
+allow-dirty = ["ci"]
