@@ -339,8 +339,8 @@ ssh -o BatchMode=yes -o ConnectTimeout=5 kiwork kifune stats --export
 ```
 
 - The whole call stops after 10 s, and kifune keeps at most 64 MiB of
-  its output. A larger output fails the read with `too_large` and keeps
-  the old cache. A peer name must match `[A-Za-z0-9_][A-Za-z0-9_.-]*`, so
+  its output. It stops reading at the cap, fails the read with
+  `too_large`, and keeps the old cache. A peer name must match `[A-Za-z0-9_][A-Za-z0-9_.-]*`, so
   SSH never reads it as an option.
 - `--export` prints one `private_owners` line, then the local log, both
   files, as JSON lines. It reads no peer and no cache, so two peers never
@@ -357,7 +357,11 @@ ssh -o BatchMode=yes -o ConnectTimeout=5 kiwork kifune stats --export
   is the full peer name in lower case, so two peers never share a cache.
   `kifune uninstall` deletes the `peers` dir.
 - The report names a peer by its short host name. When two peers, or a
-  peer and this machine, share a short name, it uses the full name.
+  peer and this machine, share a short name, each such peer gets the short
+  name plus an index in the order of the full names, such as `kiwork-2`.
+  This machine counts as index 1. The report never holds a full host
+  name. kifune reads a peer named twice, in any case, once.
+- kifune drops a peer line whose `tz_offset_min` is outside -840 to 840.
 - A failed read uses that cache, and the `Machines` section marks the peer
   `stale` with the age of the cache and one note. With no cache the peer
   shows `no data`. No peer read fails the command.
@@ -371,7 +375,8 @@ ssh -o BatchMode=yes -o ConnectTimeout=5 kiwork kifune stats --export
 - A config that does not load never makes a private repo public. stats
   prints one note line on stderr and reads the config file as plain JSON.
   It keeps `peers` and `explicit_owners` from the file when they read
-  cleanly and no env variable sets `explicit_owners`. Otherwise every
+  cleanly and no env variable or `--config-set` flag sets
+  `explicit_owners`. Otherwise every
   repo of an owner outside `allowed_owners` is private, and with no
   readable `allowed_owners` every repo is private.
 - The local log claims its install ids first. A peer line from an install
