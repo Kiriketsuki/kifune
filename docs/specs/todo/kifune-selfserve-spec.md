@@ -51,10 +51,10 @@ Test data and docs (not behaviour, but must be neutral before the repo goes publ
 
 | # | Question | Raised By | Resolved |
 |:--|:---------|:----------|:---------|
-| 1 | Credential store: does the `keyring` crate build on the Windows GNU toolchain and on Linux without a C library such as libdbus, and is it reliable in a headless sandbox? | spec | [ ] T4 prototypes it. Default if it fails anywhere: OS store on Windows and macOS, mode-600 file on Linux, with a warning |
-| 2 | JSON Schema: hand-written file or generated with `schemars`? | spec | [ ] T2 prototypes both. Default: hand-written plus a test that checks it matches the struct |
+| 1 | Credential store: does the `keyring` crate build on the Windows GNU toolchain and on Linux without a C library such as libdbus, and is it reliable in a headless sandbox? | spec | [x] T4: keyring-core with the native Windows and macOS stores. Linux uses a mode-600 file, with no C library |
+| 2 | JSON Schema: hand-written file or generated with `schemars`? | spec | [x] T2: hand-written `config.schema.json`, with a test that checks it matches the struct |
 | 3 | Self-update on Windows while an MCP session holds the exe: does rename-then-replace work? | spec | [ ] T8 tests it live on Windows |
-| 4 | Which T3 versions does kifune support? Only 0.1.13 stable exists now, and 0.1.14 nightlies exist | spec | [ ] T6 captures fixtures from 0.1.13 and the newest 0.1.14 nightly and sets the range |
+| 4 | Which T3 versions does kifune support? Only 0.1.13 stable exists now, and 0.1.14 nightlies exist | spec | [x] T6: `>=0.1.13, <0.2.0`, nightlies included, with fixtures for 0.1.13 and 0.1.14-nightly.20261201.5530 |
 | 5 | Git history holds personal data. Rewrite `main` history, or publish a fresh squashed history? | spec | [ ] T11 audits. Any history rewrite or force push on `main` waits for the user's go |
 
 ---
@@ -185,15 +185,15 @@ Feature: kifune self-serve release
 
 | ID  | Task | Priority | Dependencies | Status |
 |:----|:-----|:---------|:-------------|:-------|
-| T1  | Neutral test data: replace every personal name, account, id and path in `src` test modules, `tests/*.rs` and `tests/fixtures/**` with neutral samples. Scrub `docs/probe-2026-12-01.md` and `docs/specs/done/*`. No behaviour change | High | None | pending |
-| T2  | Config v2: `paths.rs` platform dirs, `KIFUNE_HOME`, legacy `~/.kifune` migration, layered loading with source tracking, no identity defaults, `config show`, `config.schema.json` (prototype hand-written vs `schemars`), v1 to v2 migration, `up`/`down`/`exec`/`list`/`mcp` refuse without init | High | T1 | pending |
-| T3  | gh sign-in opt-in in bootstrap (`gh_signin`), with the v1 token-in-env clone path when off | High | T2 | pending |
-| T4  | `secrets.rs`: prototype `keyring` on Windows GNU and Linux, then implement store plus file fallback plus env override | High | T1 | pending |
-| T5  | `docs/threat-model.md`, `LICENSE` (MIT), README rewrite (install, quickstart, config, security, uninstall, disclaimer, version skew) | High | None | pending |
-| T6  | Version skew: capture T3 fixtures from 0.1.13 and the newest 0.1.14 nightly on a boat sandbox, set the range, enforce it in `doctor` and `up`, parser tests per version | High | T1 | pending |
-| T7  | `init` and `clients.rs` (MCP registration for Claude Code and Codex), interactive and `--non-interactive`, idempotency test | High | T2, T3, T4, T6 | pending |
+| T1  | Neutral test data: replace every personal name, account, id and path in `src` test modules, `tests/*.rs` and `tests/fixtures/**` with neutral samples. Scrub `docs/probe-2026-12-01.md` and `docs/specs/done/*`. No behaviour change | High | None | done |
+| T2  | Config v2: `paths.rs` platform dirs, `KIFUNE_HOME`, legacy `~/.kifune` migration, layered loading with source tracking, no identity defaults, `config show`, `config.schema.json` (prototype hand-written vs `schemars`), v1 to v2 migration, `up`/`down`/`exec`/`list`/`mcp` refuse without init | High | T1 | done |
+| T3  | gh sign-in opt-in in bootstrap (`gh_signin`), with the v1 token-in-env clone path when off | High | T2 | done |
+| T4  | `secrets.rs`: prototype `keyring` on Windows GNU and Linux, then implement store plus file fallback plus env override | High | T1 | done |
+| T5  | `docs/threat-model.md`, `LICENSE` (MIT), README rewrite (install, quickstart, config, security, uninstall, disclaimer, version skew) | High | None | done |
+| T6  | Version skew: capture T3 fixtures from 0.1.13 and the newest 0.1.14 nightly on a boat sandbox, set the range, enforce it in `doctor` and `up`, parser tests per version | High | T1 | done |
+| T7  | `init` and `clients.rs` (MCP registration for Claude Code and Codex), interactive and `--non-interactive`, idempotency test | High | T2, T3, T4, T6 | done |
 | T8  | doctor `fix:` lines and `--json`. `self-update` (rename on Windows, SHA-256 check), `uninstall` | High | T7 | pending |
-| T9  | dist setup and release workflow, CI adds macOS | High | T2 | pending |
+| T9  | dist setup and release workflow, CI adds macOS | High | T2 | done |
 | T10 | `scripts/cleanroom.sh`: fresh boat sandbox, install from an installer URL or a local binary, init non-interactive, doctor, up, down, timing. Pre-flight with a local Linux binary | High | T7, T8 | pending |
 | T11 | Open-source audit of files and reachable history. Propose the history plan to the user | High | T1, T5 | pending |
 | T12 | Release: tag, public flip (after T10 pre-flight and T11 pass), clean-room 3 of 3 against the public installer, reinstall on Windows and devbox, uninstall check | High | T9, T10, T11 | pending |
