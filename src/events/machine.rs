@@ -5,10 +5,15 @@
 //! never fail an `up`. Linux reads all three. macOS reads the load.
 //! Windows reads the free RAM.
 
-/// The governor dir under the home dir. It holds one lock file per slot,
-/// and a heavy job holds a `flock` on its slot while it runs.
+/// The governor slot dir under the home dir. `heavy.sh` takes `flock -n`
+/// on `slots/slot.<n>` while a heavy job runs. The governor dir also holds
+/// other locks, such as `browser.lock.3`, which are not heavy slots.
 #[cfg(target_os = "linux")]
-const GOVERNOR_DIR: &str = ".local/share/agent-governor";
+const GOVERNOR_SLOTS_DIR: &str = ".local/share/agent-governor/slots";
+
+/// The name of each slot file is this prefix plus a number.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+const SLOT_PREFIX: &str = "slot.";
 
 /// The machine fields of one `up` line.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -18,18 +23,22 @@ pub struct Machine {
     pub load_1m_x100: Option<u32>,
     /// The RAM that a new job can use, in MiB.
     pub free_ram_mib: Option<u64>,
-    /// The governor slots that a heavy job holds. `None` when the governor
-    /// dir does not exist or kifune cannot read the locks.
+    /// The governor slots that a heavy job holds. `None` when the slot dir
+    /// does not exist or kifune cannot read the locks.
     pub governor_busy: Option<u32>,
+    /// The governor slot files. `None` when the slot dir does not exist.
+    pub governor_slots: Option<u32>,
 }
 
 impl Machine {
     /// Reads the machine state now.
     pub fn sample() -> Machine {
+        let (governor_busy, governor_slots) = governor();
         Machine {
             load_1m_x100: load_1m_x100(),
             free_ram_mib: free_ram_mib(),
-            governor_busy: governor_busy(),
+            governor_busy,
+            governor_slots,
         }
     }
 }
@@ -85,44 +94,61 @@ fn parse_mem_available(text: &str) -> Option<u64> {
     Some(kib / 1024)
 }
 
+/// Returns the busy slots and the total slots of the governor.
 #[cfg(target_os = "linux")]
-fn governor_busy() -> Option<u32> {
-    let home = std::env::var_os("HOME")?;
-    let dir = std::path::Path::new(&home).join(GOVERNOR_DIR);
-    busy_slots(&dir)
+fn governor() -> (Option<u32>, Option<u32>) {
+    let Some(home) = std::env::var_os("HOME") else {
+        return (None, None);
+    };
+    governor_in(&std::path::Path::new(&home).join(GOVERNOR_SLOTS_DIR))
 }
 
 #[cfg(not(target_os = "linux"))]
-fn governor_busy() -> Option<u32> {
-    None
+fn governor() -> (Option<u32>, Option<u32>) {
+    (None, None)
 }
 
-/// Counts the files in `dir` that a process holds a `flock` on. It reads
-/// `/proc/locks` and takes no lock itself, so it never delays a job.
+/// Returns the busy slots and the total slots in the slot dir `dir`. Both
+/// are `None` when `dir` does not exist. The busy count is `None` when
+/// kifune cannot read `/proc/locks`. It takes no lock itself, so it never
+/// delays a job.
 #[cfg(target_os = "linux")]
-fn busy_slots(dir: &std::path::Path) -> Option<u32> {
-    if !dir.is_dir() {
-        return None;
-    }
-    let locks = std::fs::read_to_string("/proc/locks").ok()?;
-    Some(count_locked(dir, &locked_inodes(&locks)))
+fn governor_in(dir: &std::path::Path) -> (Option<u32>, Option<u32>) {
+    let Some(slots) = slot_inodes(dir) else {
+        return (None, None);
+    };
+    let total = u32::try_from(slots.len()).unwrap_or(u32::MAX);
+    let busy = std::fs::read_to_string("/proc/locks").ok().map(|text| {
+        let held = locked_inodes(&text);
+        let n = slots.iter().filter(|i| held.contains(i)).count();
+        u32::try_from(n).unwrap_or(u32::MAX)
+    });
+    (busy, Some(total))
 }
 
-/// Counts the regular files in `dir` whose inode is in `inodes`. It
-/// matches the inode only. On btrfs the device in `/proc/locks` differs
-/// from `st_dev`, so a device match would count nothing.
+/// Returns the inode of each regular file `slot.<n>` in `dir`, or `None`
+/// when kifune cannot read `dir`. It matches the inode only, because on
+/// btrfs the device in `/proc/locks` differs from `st_dev`.
 #[cfg(target_os = "linux")]
-fn count_locked(dir: &std::path::Path, inodes: &[u64]) -> u32 {
+fn slot_inodes(dir: &std::path::Path) -> Option<Vec<u64>> {
     use std::os::unix::fs::MetadataExt;
 
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return 0;
-    };
-    let n = entries
-        .filter_map(|e| e.ok()?.metadata().ok())
-        .filter(|m| m.is_file() && inodes.contains(&m.ino()))
-        .count();
-    u32::try_from(n).unwrap_or(u32::MAX)
+    let entries = std::fs::read_dir(dir).ok()?;
+    let inodes = entries
+        .filter_map(Result::ok)
+        .filter(|e| is_slot_name(&e.file_name().to_string_lossy()))
+        .filter_map(|e| e.metadata().ok())
+        .filter(|m| m.is_file())
+        .map(|m| m.ino())
+        .collect();
+    Some(inodes)
+}
+
+/// True for `slot.<n>`, where `n` is one or more ASCII digits.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn is_slot_name(name: &str) -> bool {
+    name.strip_prefix(SLOT_PREFIX)
+        .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
 }
 
 /// Returns the inode of each held `FLOCK` line in `/proc/locks` text. A
@@ -221,30 +247,61 @@ mod tests {
         let m = Machine::sample();
         if cfg!(windows) {
             assert_eq!(m.load_1m_x100, None);
-            assert_eq!(m.governor_busy, None);
+            assert_eq!((m.governor_busy, m.governor_slots), (None, None));
         }
         if cfg!(target_os = "linux") {
             assert!(m.free_ram_mib.is_some());
         }
     }
 
-    #[cfg(target_os = "linux")]
     #[test]
-    fn busy_slots_counts_held_flocks() {
+    fn slot_names() {
+        assert!(is_slot_name("slot.1"));
+        assert!(is_slot_name("slot.12"));
+        assert!(!is_slot_name("slot."));
+        assert!(!is_slot_name("slot.1.bak"));
+        assert!(!is_slot_name("browser.lock.3"));
+        assert!(!is_slot_name(".git"));
+    }
+
+    /// Takes `flock -n` on `file`, as `heavy.sh` does.
+    #[cfg(target_os = "linux")]
+    fn hold(file: &std::fs::File) {
         use std::os::unix::io::AsRawFd;
 
-        let dir = std::env::temp_dir().join(format!("kifune-gov-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let held = std::fs::File::create(dir.join("slot.0")).unwrap();
-        std::fs::File::create(dir.join("slot.1")).unwrap();
-        assert_eq!(busy_slots(&dir), Some(0));
-        // SAFETY: the fd is open for the life of `held`.
-        let rc = unsafe { libc::flock(held.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
+        // SAFETY: the fd is open for the life of `file`.
+        let rc = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
         assert_eq!(rc, 0);
-        assert_eq!(busy_slots(&dir), Some(1));
-        drop(held);
-        assert_eq!(busy_slots(&dir), Some(0));
-        std::fs::remove_dir_all(&dir).unwrap();
-        assert_eq!(busy_slots(&dir), None);
+    }
+
+    /// Builds the real layout: `slots/slot.1` to `slots/slot.5`, and a held
+    /// browser lock and dot dirs in the governor dir.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn governor_counts_only_held_slot_files() {
+        use std::fs::{File, create_dir_all, remove_dir_all};
+
+        let gov = std::env::temp_dir().join(format!("kifune-gov-{}", std::process::id()));
+        let slots = gov.join("slots");
+        create_dir_all(&slots).unwrap();
+        for d in [".git", ".codex", ".agents", ".aws"] {
+            create_dir_all(gov.join(d)).unwrap();
+        }
+        let browser = File::create(gov.join("browser.lock.3")).unwrap();
+        hold(&browser);
+        let files: Vec<File> = (1..=5)
+            .map(|i| File::create(slots.join(format!("slot.{i}"))).unwrap())
+            .collect();
+        let stray = File::create(slots.join("browser.lock.3")).unwrap();
+        hold(&stray);
+        assert_eq!(governor_in(&slots), (Some(0), Some(5)));
+        for f in &files[..3] {
+            hold(f);
+        }
+        assert_eq!(governor_in(&slots), (Some(3), Some(5)));
+        drop(files);
+        assert_eq!(governor_in(&slots), (Some(0), Some(5)));
+        remove_dir_all(&gov).unwrap();
+        assert_eq!(governor_in(&slots), (None, None));
     }
 }

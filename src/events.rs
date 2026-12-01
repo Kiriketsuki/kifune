@@ -141,6 +141,13 @@ pub struct Up {
         skip_serializing_if = "Option::is_none"
     )]
     pub governor_busy: Option<u32>,
+    /// The heavy-job governor slots in all, busy or free.
+    #[serde(
+        default,
+        deserialize_with = "job::lenient",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub governor_slots: Option<u32>,
 }
 
 impl Up {
@@ -159,6 +166,7 @@ impl Up {
             load_1m_x100: m.load_1m_x100,
             free_ram_mib: m.free_ram_mib,
             governor_busy: m.governor_busy,
+            governor_slots: m.governor_slots,
             ..self
         }
     }
@@ -351,6 +359,7 @@ pub(crate) mod tests {
             load_1m_x100: None,
             free_ram_mib: None,
             governor_busy: None,
+            governor_slots: None,
         }
     }
 
@@ -379,6 +388,7 @@ pub(crate) mod tests {
             load_1m_x100: Some(123),
             free_ram_mib: Some(2048),
             governor_busy: Some(2),
+            governor_slots: Some(5),
         };
         let up = Event {
             body: Body::Up(up_body().with_job(Some(&job)).with_machine(m)),
@@ -390,6 +400,7 @@ pub(crate) mod tests {
         assert_eq!(v["load_1m_x100"], 123);
         assert_eq!(v["free_ram_mib"], 2048);
         assert_eq!(v["governor_busy"], 2);
+        assert_eq!(v["governor_slots"], 5);
         assert_eq!(parse(&serde_json::to_string(&up).unwrap()), vec![up]);
 
         let mut down = down_event();

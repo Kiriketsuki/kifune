@@ -69,6 +69,7 @@ fn up() -> impl Strategy<Value = Event> {
                 load_1m_x100: None,
                 free_ram_mib: None,
                 governor_busy: None,
+                governor_slots: None,
             });
             event(T0 + t, tz, body)
         })

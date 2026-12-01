@@ -117,6 +117,7 @@ pub fn up_with_progress(
         load_1m_x100: None,
         free_ram_mib: None,
         governor_busy: None,
+        governor_slots: None,
     }
     .with_job(job.as_ref())
     .with_machine(machine);
