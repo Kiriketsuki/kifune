@@ -6,14 +6,21 @@
 //! The token is a secret, so no error, log or `Debug` output in this module
 //! holds it.
 
+use std::path::PathBuf;
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use crate::error::{Error, Result};
-use crate::t3::{hide_window, run_captured};
+use crate::t3::{RunOutput, hide_window, run_captured_tree};
 
-/// `gh auth token` only reads local config, so a short limit is enough.
-const GH_TIMEOUT: Duration = Duration::from_secs(30);
+/// The limit for one `gh` call. `gh auth token` waits on the OS keyring, and
+/// a locked keyring with no prompt makes it wait forever (#21).
+pub const GH_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// The second half of each timeout message. It names the common cause and
+/// both fixes.
+pub const KEYRING_HINT: &str = "A locked keyring is a common cause. Unlock it, or store the token with gh auth login --insecure-storage.";
 
 pub trait GitHubToken: Send + Sync {
     /// Returns the token of the `gh` account named `user`. The caller passes
@@ -21,26 +28,98 @@ pub trait GitHubToken: Send + Sync {
     fn token(&self, user: &str) -> Result<String>;
 }
 
-/// Runs `gh auth token --user <user>`. The struct holds no token, so the
-/// derived `Debug` cannot print one.
-#[derive(Debug, Clone, Default)]
-pub struct GhCli;
+/// Runs the local `gh` CLI. The struct holds no token, so the derived
+/// `Debug` cannot print one.
+///
+/// Each call has a limit of `GH_TIMEOUT`. A timeout kills the `gh` process
+/// tree and gives `Error::Timeout`. A latched `GhCli` also runs no more
+/// `gh` after its first timeout, so `doctor` waits once, not once per line.
+#[derive(Debug)]
+pub struct GhCli {
+    exe: PathBuf,
+    timeout: Duration,
+    latch: bool,
+    hung: AtomicBool,
+}
 
-impl GitHubToken for GhCli {
-    fn token(&self, user: &str) -> Result<String> {
-        validate_owner(user)?;
-        let mut cmd = Command::new("gh");
-        cmd.args(["auth", "token", "--user", user])
+impl Default for GhCli {
+    fn default() -> Self {
+        GhCli::at(PathBuf::from("gh"), GH_TIMEOUT)
+    }
+}
+
+impl GhCli {
+    /// A `GhCli` that runs `exe` with the limit `timeout`. Tests use it to
+    /// run a fake `gh` with a short limit.
+    pub fn at(exe: PathBuf, timeout: Duration) -> Self {
+        GhCli {
+            exe,
+            timeout,
+            latch: false,
+            hung: AtomicBool::new(false),
+        }
+    }
+
+    /// Returns this `GhCli` with the latch on. See the type doc.
+    pub fn latched(self) -> Self {
+        GhCli {
+            latch: true,
+            ..self
+        }
+    }
+
+    fn secs(&self) -> u64 {
+        self.timeout.as_secs().max(1)
+    }
+
+    /// Runs `gh` with `args`. `Ok(None)` is a timeout, and `Err` is a spawn
+    /// failure or a skip after an earlier timeout. `for_what` names the
+    /// call in the timeout message.
+    fn run(&self, args: &[&str], for_what: &str) -> Result<Option<RunOutput>> {
+        if self.hung.load(Ordering::SeqCst) {
+            return Err(Error::Timeout(format!(
+                "kifune did not run gh for {for_what}, because an earlier gh call did not return within {} s. {KEYRING_HINT}",
+                self.secs()
+            )));
+        }
+        let mut cmd = Command::new(&self.exe);
+        cmd.args(args)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         hide_window(&mut cmd);
+        let out = run_captured_tree(cmd, self.timeout)?;
+        if out.is_none() && self.latch {
+            self.hung.store(true, Ordering::SeqCst);
+        }
+        Ok(out)
+    }
+
+    /// Returns the active local `gh` account for github.com, or `None` when
+    /// gh cannot tell. `doctor` prints it as information only. kifune never
+    /// reads a token from the active account.
+    pub fn active_user(&self) -> Option<String> {
+        let args = ["config", "get", "-h", "github.com", "user"];
+        let out = self.run(&args, "the active account").ok()??;
+        let user = out.stdout.trim();
+        (out.status.success() && !user.is_empty()).then(|| user.to_string())
+    }
+}
+
+impl GitHubToken for GhCli {
+    /// Runs `gh auth token --user <user>`.
+    fn token(&self, user: &str) -> Result<String> {
+        validate_owner(user)?;
         // The error drops gh stderr and the io error text. Neither helps the
         // user more than the login hint, and neither must carry the token.
         let no_token = || Error::Config(format!("gh has no token for {user}: run gh auth login"));
-        let out = run_captured(cmd, GH_TIMEOUT)
-            .map_err(|_| no_token())?
-            .ok_or_else(no_token)?;
+        let args = ["auth", "token", "--user", user];
+        let out = match self.run(&args, user) {
+            Ok(Some(out)) => out,
+            Ok(None) => return Err(timeout_error(user, self.secs())),
+            Err(e @ Error::Timeout(_)) => return Err(e),
+            Err(_) => return Err(no_token()),
+        };
         let token = out.stdout.trim();
         if !out.status.success() || token.is_empty() {
             return Err(no_token());
@@ -49,19 +128,11 @@ impl GitHubToken for GhCli {
     }
 }
 
-/// Returns the active local `gh` account for github.com, or `None` when gh
-/// cannot tell. `doctor` prints it as information only. kifune never reads
-/// a token from the active account.
-pub fn active_user() -> Option<String> {
-    let mut cmd = Command::new("gh");
-    cmd.args(["config", "get", "-h", "github.com", "user"])
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    hide_window(&mut cmd);
-    let out = run_captured(cmd, GH_TIMEOUT).ok()??;
-    let user = out.stdout.trim();
-    (out.status.success() && !user.is_empty()).then(|| user.to_string())
+/// The error for a `gh auth token` call that outlived its limit.
+pub fn timeout_error(user: &str, secs: u64) -> Error {
+    Error::Timeout(format!(
+        "gh did not return a token for {user} within {secs} s. {KEYRING_HINT}"
+    ))
 }
 
 /// Accepts `^[A-Za-z0-9_.-]+$` only. It also refuses a leading `-`, so gh
@@ -140,7 +211,17 @@ mod tests {
 
     #[test]
     fn gh_cli_refuses_bad_owner_before_spawn() {
-        assert!(matches!(GhCli.token("a;rm"), Err(Error::Usage(_))));
+        assert!(matches!(
+            GhCli::default().token("a;rm"),
+            Err(Error::Usage(_))
+        ));
+    }
+
+    #[test]
+    fn timeout_message_matches_the_issue() {
+        let got = timeout_error("octo-user", GH_TIMEOUT.as_secs()).to_string();
+        let want = "gh did not return a token for octo-user within 10 s. A locked keyring is a common cause. Unlock it, or store the token with gh auth login --insecure-storage.";
+        assert_eq!(got, want);
     }
 
     /// Runs the real gh for the account in `KIFUNE_LIVE_GH_USER`. It asserts
@@ -149,7 +230,7 @@ mod tests {
     #[ignore]
     fn live_gh_token() {
         let user = std::env::var("KIFUNE_LIVE_GH_USER").expect("set KIFUNE_LIVE_GH_USER");
-        let token = GhCli.token(&user).expect("gh token");
+        let token = GhCli::default().token(&user).expect("gh token");
         assert!(token.len() > 10);
     }
 }

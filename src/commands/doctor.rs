@@ -26,7 +26,7 @@ use crate::boat::{BoatApi, HttpBoat};
 use crate::commands::reap::KIFUNE_LABEL;
 use crate::config::{self, CONFIG_FILE, Config};
 use crate::error::{Error, Result, redact};
-use crate::github::{self, GhCli, GitHubToken};
+use crate::github::{GhCli, GitHubToken};
 use crate::secrets;
 use crate::state::Store;
 use crate::t3::{ProcessT3, T3Cli, version};
@@ -151,14 +151,17 @@ pub fn run(as_json: bool) -> Result<i32> {
         Box::new(HttpBoat::new(cfg.api_base.clone(), key.to_string()))
     };
     let now = std::time::UNIX_EPOCH.elapsed().map_or(0, |d| d.as_secs());
+    // The latch stops doctor after the first gh timeout, so a locked
+    // keyring costs one wait, not one wait per gh line (#21).
+    let gh = GhCli::default().latched();
     let inputs = Inputs {
         config: config::load_no_write(),
         config_dir: config::config_dir(),
         api_key: config::api_key(),
         boat: &make_boat,
         t3: ProcessT3::discover().map(|t| Box::new(t) as Box<dyn T3Cli>),
-        gh: &GhCli,
-        gh_active: github::active_user(),
+        gh: &gh,
+        gh_active: gh.active_user(),
         store: config::data_dir().map(|d| Store::open(&d)),
         secret_store: config::dirs()
             .ok()
@@ -368,11 +371,28 @@ fn gh_check(inp: &Inputs) -> Option<Check> {
         );
         return Some(check("gh token", Err(f)));
     }
+    let name = format!("gh token {user}");
     let result = match inp.gh.token(user) {
         Ok(_) => Ok("present".to_string()),
+        Err(e @ Error::Timeout(_)) => return Some(gh_timeout_warn(&name, &e)),
         Err(e) => Err(fail(e, format!("gh auth login, and sign in as {user}"))),
     };
-    Some(check(&format!("gh token {user}"), result))
+    Some(check(&name, result))
+}
+
+/// The fix line for a gh call that did not answer in time.
+pub const FIX_GH_TIMEOUT: &str = "unlock the keyring, or gh auth login --insecure-storage";
+
+/// A WARN line for a gh timeout. A locked keyring is a state of the
+/// machine, not of the kifune setup, so it never fails doctor.
+fn gh_timeout_warn(name: &str, e: &Error) -> Check {
+    Check {
+        name: name.to_string(),
+        outcome: Outcome::Warn {
+            detail: redact(&e.to_string()),
+            fix: FIX_GH_TIMEOUT.to_string(),
+        },
+    }
 }
 
 /// The INFO lines. They never count as a FAIL.
@@ -411,13 +431,15 @@ fn gh_info(inp: &Inputs) -> Option<Check> {
             "github_user is empty. Public repos need no token. A private repo needs github_user and a gh login".to_string(),
         ));
     }
+    let name = format!("gh token {user}");
     let detail = match inp.gh.token(user) {
         Ok(_) => "present, used only to clone private repos".to_string(),
+        Err(e @ Error::Timeout(_)) => return Some(gh_timeout_warn(&name, &e)),
         Err(_) => {
             "missing. Public repos need no token. A private repo needs: gh auth login".to_string()
         }
     };
-    Some(info_line(&format!("gh token {user}"), detail))
+    Some(info_line(&name, detail))
 }
 
 fn state_check(inp: &Inputs) -> CheckResult {

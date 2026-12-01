@@ -44,7 +44,7 @@ pub struct Options {
 impl Default for Options {
     fn default() -> Self {
         Options {
-            gh: Box::new(GhCli),
+            gh: Box::new(GhCli::default()),
             reap_every: Some(REAP_EVERY),
         }
     }
