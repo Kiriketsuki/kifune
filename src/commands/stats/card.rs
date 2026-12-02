@@ -59,6 +59,9 @@ pub fn write_card(path: &str, data: &CardData) -> Result<()> {
     write_local(path, data, false)
 }
 
+/// Writes the SVG and the HTML page in the default theme, or in the
+/// ocean theme when `ocean` is true. The HTML page wraps the same SVG
+/// bytes, so the two files always show the same card.
 pub(super) fn write_local(path: &str, data: &CardData, ocean: bool) -> Result<()> {
     let (svg, html) = svg_path(path)?;
     let image = if ocean {
@@ -122,4 +125,38 @@ pub fn publish_with(
         )));
     }
     Ok(publish::raw_url(user, &done.gist_id))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ocean(card: Option<&str>, publish: bool) -> Options {
+        Options {
+            card: card.map(str::to_string),
+            ocean_card: true,
+            publish,
+            ..Options::default()
+        }
+    }
+
+    fn is_usage(r: Result<()>) -> bool {
+        matches!(r, Err(Error::Usage(m)) if m.contains("--card-theme"))
+    }
+
+    #[test]
+    fn the_ocean_theme_needs_a_local_card() {
+        assert!(is_usage(check_flags(&ocean(None, false))));
+    }
+
+    #[test]
+    fn the_ocean_theme_refuses_publish() {
+        assert!(is_usage(check_flags(&ocean(Some("c.svg"), true))));
+        assert!(is_usage(check_flags(&ocean(None, true))));
+    }
+
+    #[test]
+    fn the_ocean_theme_passes_with_a_local_card() {
+        assert!(check_flags(&ocean(Some("c.svg"), false)).is_ok());
+    }
 }

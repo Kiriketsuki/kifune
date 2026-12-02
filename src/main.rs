@@ -1134,4 +1134,31 @@ mod tests {
         }
         assert!(parse(&["stats", "--offline", "--offline"]).is_err());
     }
+
+    #[test]
+    fn stats_card_theme_takes_ocean_only() {
+        match parse(&["stats", "--card", "c.svg", "--card-theme", "ocean"]).unwrap() {
+            Command::Stats(o) => assert!(o.ocean_card && o.card.as_deref() == Some("c.svg")),
+            other => panic!("{other:?}"),
+        }
+        match parse(&["stats", "--card", "c.svg"]).unwrap() {
+            Command::Stats(o) => assert!(!o.ocean_card),
+            other => panic!("{other:?}"),
+        }
+        assert!(usage_err(&[
+            "stats",
+            "--card",
+            "c.svg",
+            "--card-theme",
+            "sea"
+        ]));
+        assert!(usage_err(&[
+            "stats",
+            "--card",
+            "c.svg",
+            "--card-theme",
+            "Ocean"
+        ]));
+        assert!(usage_err(&["stats", "--card", "c.svg", "--card-theme"]));
+    }
 }
