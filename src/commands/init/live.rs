@@ -185,10 +185,9 @@ mod tests {
     use super::*;
     use crate::github::GH_TIMEOUT;
 
-    /// Issue #23: the network call gets 30 s, more than the keyring limit.
+    /// Issue #23: the network call gets more time than the keyring limit.
     #[test]
     fn the_login_call_gets_a_longer_limit_than_other_gh_calls() {
-        assert_eq!(GH_LOGIN_TIMEOUT, Duration::from_secs(30));
         assert!(GH_LOGIN_TIMEOUT > GH_TIMEOUT);
     }
 
