@@ -186,11 +186,37 @@ def track_value(track: Track, t: F, period: F) -> F:
     return track[-1][1]
 
 
+def engraved_coast() -> Pixels:
+    """Copper moon, terraced headlands and fine parallel wave cuts."""
+    px = make_sky(W, SEA_Y)
+    for x in range(W):
+        coast = min(1, abs(x - 151) / 150) ** 1.8
+        for y in range(H):
+            r = math.hypot(x - 222, y - 27)
+            if r < 17:
+                px[x, y] = "#ebbc80" if y % 4 else "#d8a773"
+            elif 19.8 < r < 20.6:
+                px[x, y] = "#ab8a69"
+            if y < SEA_Y:
+                for k, color in enumerate(("#52616b", "#354e57", "#203c46")):
+                    ridge = 56 - coast * (29 - 5*k + 8*math.sin(x*.055+k) + 3*math.sin(x*.21+k))
+                    if y >= ridge:
+                        px[x, y] = "#92a09a" if y-ridge < .7 and k == 0 else color
+            else:
+                depth = (y - SEA_Y) / (H - SEA_Y)
+                wave = math.sin(x*.09 + y*.6) + .5*math.sin(x*.19 - y*.72)
+                cut = (y + (1 + 3*depth)*wave) % (2 + depth*4)
+                reflected = abs(x - 222 + 9*wave) < 6 + depth*28
+                px[x, y] = ("#e1b57e" if reflected else "#67948f") if cut < .7 else (
+                    "#315b62" if wave > .25 else "#183a46")
+    return px
+
+
 def build_layers() -> list[dict]:
     """Return the ordered scene layers. Each layer holds pixels and animations."""
     boat = load_boat()
     cloud, body = make_cloud()
-    layers = [{"id": "sky", "px": make_sky(W, SEA_Y), "anims": []}]
+    layers = [{"id": "sky", "px": engraved_coast(), "anims": []}]
 
     # Cloud appears in four dither steps, then dissolves in the same order.
     for k in range(4):
@@ -225,8 +251,10 @@ def build_layers() -> list[dict]:
                              ("y", F(1, 2), [(F(0), 0, 9), (F(1, 2), 9, 0)])]})
     layers.append({"id": "bt", "px": boat, "at": (0, BOAT_Y),
                    "anims": [("x", LOOP, BOAT_X), ("y", F(1), [(F(0), 0, 0), (F(1, 2), 1, 0), (F(1), 1, 0)])]})
-    layers.append({"id": "sea", "px": make_sea(),
-                   "anims": [("x", F(4), [(F(0), 0, 16), (F(4), -16, 0)])]})
+    # A short wake follows the wooden hull as it crosses the etched water.
+    wake = {(x, 57 + row): "#b4c8b6" for row in range(3) for x in range(-7, 25)
+            if (x + row * 5) % 13 < 5 - row}
+    layers.append({"id": "wake", "px": wake, "anims": [("x", LOOP, BOAT_X)]})
     return layers
 
 
@@ -293,7 +321,7 @@ def build_svg(layers: list[dict], freeze: F | None = None) -> str:
     return ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 80" width="1280" height="320" '
             'shape-rendering="crispEdges" role="img" aria-label="A wooden boat links to a sandbox cloud, '
             'runs one job, and the cloud dissolves.">'
-            f"<style>{''.join(css)}</style>{''.join(body)}</svg>\n")
+            f"<style>{''.join(css)}@media(prefers-reduced-motion:reduce){{g[class]{{animation:none}}}}</style>{''.join(body)}</svg>\n")
 
 
 # ---------- GIF ----------
