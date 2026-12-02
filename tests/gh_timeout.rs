@@ -35,10 +35,17 @@ fn main() {
     }
     let exe = std::env::current_exe().unwrap();
     let child = std::process::Command::new(&exe).arg("--grandchild").spawn().unwrap();
-    std::fs::write(exe.with_file_name("grandchild.pid"), child.id().to_string()).unwrap();
+    let tmp = exe.with_file_name("grandchild.pid.tmp");
+    std::fs::write(&tmp, child.id().to_string()).unwrap();
+    std::fs::rename(&tmp, exe.with_file_name("grandchild.pid")).unwrap();
     loop { std::thread::sleep(Duration::from_secs(3600)); }
 }
 "#;
+
+/// The limit for the tests that check the tree kill. The fake must start
+/// its grandchild and write the pid file before the kill. A loaded runner
+/// can take more than 1 s for that (#23).
+const TREE_LIMIT: Duration = Duration::from_secs(2);
 
 const HINT: &str = "A locked keyring is a common cause. Unlock it, or store the token with gh auth login --insecure-storage.";
 
@@ -130,7 +137,7 @@ fn assert_grandchild_dead(bin: &Path) {
 #[test]
 fn token_times_out_with_the_issue_message_and_kills_the_tree() {
     let bin = fake_bin();
-    let gh = GhCli::at(fake_gh(&bin), Duration::from_secs(1));
+    let gh = GhCli::at(fake_gh(&bin), TREE_LIMIT);
     let started = Instant::now();
     let err = gh.token("octo-user").unwrap_err();
     assert!(
@@ -139,7 +146,7 @@ fn token_times_out_with_the_issue_message_and_kills_the_tree() {
         started.elapsed()
     );
     assert!(matches!(err, Error::Timeout(_)), "{err:?}");
-    let want = format!("gh did not return a token for octo-user within 1 s. {HINT}");
+    let want = format!("gh did not return a token for octo-user within 2 s. {HINT}");
     assert_eq!(err.to_string(), want);
     assert_grandchild_dead(&bin);
 }
@@ -191,11 +198,11 @@ fn up_for_a_private_repo_fails_at_gh_token_and_rolls_back() {
         ),
     );
     let bin = fake_bin();
-    let gh = GhCli::at(fake_gh(&bin), Duration::from_secs(1));
+    let gh = GhCli::at(fake_gh(&bin), TREE_LIMIT);
     let (step, detail) = step_error(up_with_gh(&rig, &gh).unwrap_err());
     assert_eq!(step, "gh-token");
     let want = format!(
-        "gh did not return a token for octo-user within 1 s. {HINT} The repo needs a token"
+        "gh did not return a token for octo-user within 2 s. {HINT} The repo needs a token"
     );
     assert!(detail.starts_with(&want), "{detail}");
     assert!(rig.steps.borrow().contains(&"rollback".to_string()));
@@ -211,10 +218,10 @@ fn up_with_gh_signin_fails_at_gh_token_before_create() {
     };
     let rig = Rig::new(cfg);
     let bin = fake_bin();
-    let gh = GhCli::at(fake_gh(&bin), Duration::from_secs(1));
+    let gh = GhCli::at(fake_gh(&bin), TREE_LIMIT);
     let (step, detail) = step_error(up_with_gh(&rig, &gh).unwrap_err());
     assert_eq!(step, "gh-token");
-    let want = format!("gh did not return a token for octo-user within 1 s. {HINT}");
+    let want = format!("gh did not return a token for octo-user within 2 s. {HINT}");
     assert_eq!(detail, want);
     assert!(rig.deletes().is_empty(), "no sandbox was made");
     assert_grandchild_dead(&bin);
@@ -242,11 +249,8 @@ Connection: close
     format!("http://{addr}")
 }
 
-/// Runs the real `kifune doctor` with only the fake `gh` on PATH. It uses
-/// the production limit of 10 s, so this test takes about 10 s.
-#[test]
-fn doctor_ends_and_prints_every_line_when_gh_hangs() {
-    let bin = fake_bin();
+/// Builds the real `kifune doctor` command with only the fake `gh` on PATH.
+fn doctor_command(bin: &Path) -> Command {
     let home = bin.parent().unwrap().join("home");
     std::fs::create_dir_all(&home).unwrap();
     let config = format!(
@@ -270,10 +274,19 @@ fn doctor_ends_and_prints_every_line_when_gh_hangs() {
         .env("KIFUNE_HOME", &home)
         .env("BOAT_API_KEY", key)
         .env("KIFUNE_T3_CLI", &fake_t3)
-        .env("PATH", &bin)
+        .env("PATH", bin)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    cmd
+}
+
+/// Runs the real `kifune doctor` with only the fake `gh` on PATH. It uses
+/// the production limit of 10 s, so this test takes about 10 s.
+#[test]
+fn doctor_ends_and_prints_every_line_when_gh_hangs() {
+    let bin = fake_bin();
+    let mut cmd = doctor_command(&bin);
     let started = Instant::now();
     let child = cmd.spawn().unwrap();
     let (tx, rx) = mpsc::channel();
@@ -309,5 +322,48 @@ fn doctor_ends_and_prints_every_line_when_gh_hangs() {
             "no {name} line: {stdout}"
         );
     }
+    assert_grandchild_dead(&bin);
+}
+
+/// Sends SIGINT to `kifune doctor` while it waits on the hung `gh`, as a
+/// Ctrl+C in a terminal does. The `gh` leads its own process group, so the
+/// terminal SIGINT never reaches it. kifune must kill that group before it
+/// exits, or `gh` stays orphaned on the keyring (#23).
+#[cfg(unix)]
+#[test]
+fn ctrl_c_during_a_gh_wait_kills_the_gh_tree() {
+    use std::os::unix::process::{CommandExt, ExitStatusExt};
+
+    let bin = fake_bin();
+    let mut cmd = doctor_command(&bin);
+    // A runner can start the tests with SIGINT ignored, and kifune then
+    // inherits that. This resets SIGINT to the default in the child.
+    // SAFETY: `signal` is async-signal-safe and touches no Rust state.
+    unsafe {
+        cmd.pre_exec(|| {
+            libc::signal(libc::SIGINT, libc::SIG_DFL);
+            Ok(())
+        });
+    }
+    let child = cmd.spawn().unwrap();
+    let kifune_pid = child.id();
+    let pid_file = bin.join("grandchild.pid");
+    let deadline = Instant::now() + Duration::from_secs(8);
+    while !pid_file.is_file() {
+        assert!(Instant::now() < deadline, "the fake gh never started");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let sent = Command::new("kill")
+        .args(["-INT", &kifune_pid.to_string()])
+        .status()
+        .unwrap();
+    assert!(sent.success(), "kill -INT ran");
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || tx.send(child.wait_with_output()));
+    let out = rx
+        .recv_timeout(Duration::from_secs(5))
+        .expect("kifune ends within 5 s of SIGINT")
+        .unwrap();
+    assert_eq!(out.status.signal(), Some(libc::SIGINT), "{:?}", out.status);
     assert_grandchild_dead(&bin);
 }
