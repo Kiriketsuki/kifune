@@ -16,12 +16,15 @@ use crate::t3::ProcessT3;
 
 /// Returns the process exit code on success. `explicit` is the reason
 /// for an owner in `explicit_owners`, from `--explicit`. `job` is the work
-/// to run, from `--job`, for the stats log.
+/// to run, from `--job`, for the stats log. `sandbox_type` is the size
+/// from `--type`. kifune checks it against `max_sandbox_type` before it
+/// reads the key or opens a network connection.
 pub fn run(
     repo: &str,
     git_ref: Option<&str>,
     explicit: Option<&str>,
     job: Option<&str>,
+    sandbox_type: Option<&str>,
 ) -> Result<i32> {
     let cfg = config::load()?;
     let parsed = guard::parse(repo)?;
@@ -30,6 +33,7 @@ pub fn run(
     if let Some(r) = git_ref {
         bootstrap::check_git_ref(r)?;
     }
+    let cfg = config::with_sandbox_type(&cfg, sandbox_type)?;
     let boat = HttpBoat::new(cfg.api_base.clone(), config::api_key()?);
     let t3 = ProcessT3::discover()?;
     let deps = bootstrap::Deps {

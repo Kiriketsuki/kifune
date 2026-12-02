@@ -6,6 +6,20 @@ All notable changes to kifune are listed here. The format follows
 
 ## [Unreleased]
 
+### Upgrade notes
+
+- The new key `max_sandbox_type` caps the sandbox size, and its default
+  is `large`. A config with `sandbox_type` set to `xlarge` now fails to
+  load. Set `max_sandbox_type` to `xlarge` to keep it (#80).
+
+### Added
+
+- `boat_up` takes an optional `sandbox_type` input, and `kifune up` takes
+  `--type <size>`. Each picks `small`, `default`, `large` or `xlarge` for
+  one job. The config `sandbox_type` stays the default. kifune refuses a
+  size above `max_sandbox_type` before it reads the key or calls boat.
+  The stats log records the size that the job used (#80).
+
 ## [0.4.1] - 2026-12-02
 
 ### Upgrade notes

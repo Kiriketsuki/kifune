@@ -68,9 +68,14 @@
       "default": 60
     },
     "sandbox_type": {
-      "description": "The boat sandbox size.",
+      "description": "The boat sandbox size of a job that asks for no size. It must not be above max_sandbox_type.",
       "enum": ["small", "default", "large", "xlarge"],
       "default": "default"
+    },
+    "max_sandbox_type": {
+      "description": "The largest sandbox size that sandbox_type, kifune up --type or the boat_up sandbox_type input can pick.",
+      "enum": ["small", "default", "large", "xlarge"],
+      "default": "large"
     },
     "environment": {
       "description": "The boat environment name. The API key from kifune init works only for it.",

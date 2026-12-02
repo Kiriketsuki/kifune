@@ -63,6 +63,7 @@ fn every_key_reads_its_env_variable() {
         ("KIFUNE_IDLE_MINUTES", "15"),
         ("KIFUNE_TTL_MINUTES", "90"),
         ("KIFUNE_SANDBOX_TYPE", "large"),
+        ("KIFUNE_MAX_SANDBOX_TYPE", "xlarge"),
         ("KIFUNE_ENVIRONMENT", "kifune-test"),
         ("KIFUNE_T3_ACCESS", "auto"),
         ("KIFUNE_BASE_SNAPSHOT", "snap-1"),
@@ -83,6 +84,7 @@ fn every_key_reads_its_env_variable() {
     assert!(c.gh_signin);
     assert_eq!((c.idle_minutes, c.ttl_minutes), (15, 90));
     assert_eq!(c.sandbox_type, "large");
+    assert_eq!(c.max_sandbox_type, "xlarge");
     assert_eq!(c.environment, "kifune-test");
     assert_eq!(c.t3_access, "auto");
     assert_eq!(c.base_snapshot.as_deref(), Some("snap-1"));

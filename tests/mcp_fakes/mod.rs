@@ -98,8 +98,8 @@ impl FakeBoat {
 }
 
 impl BoatApi for FakeBoat {
-    fn create(&self, _req: &CreateSandbox) -> Result<Sandbox> {
-        self.record("boat.create".into());
+    fn create(&self, req: &CreateSandbox) -> Result<Sandbox> {
+        self.record(format!("boat.create {}", req.sandbox_type));
         Err(Error::Http("the fake does not create".into()))
     }
 

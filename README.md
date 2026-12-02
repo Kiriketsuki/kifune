@@ -55,10 +55,32 @@ agent -> boat_down {"sandbox_id": "bx_example1", "outcome": "pass"}
 
 | Tool | What the agent uses it for |
 |---|---|
-| `boat_up` | Start a sandbox for `repo`, with optional `ref`, `job` and `explicit_reason`. It returns the ids for the `delegate_task` target |
+| `boat_up` | Start a sandbox for `repo`, with optional `ref`, `job`, `sandbox_type` and `explicit_reason`. It returns the ids for the `delegate_task` target |
 | `boat_exec` | Run one shell `command` on a sandbox, in the repo directory, for debugging. `timeout_seconds` is 1 to 600, default 120 |
 | `boat_down` | Delete one sandbox, or every kifune sandbox with `"all"`. The agent calls it as soon as the task ends. `outcome` is `pass`, `fail` or `cancel` |
 | `boat_list` | List the sandboxes with state, age, idle time and cost |
+
+### Pick a bigger sandbox for one job
+
+A `default` sandbox has 4 vCPU and 8 GB. For a job that needs more RAM or
+cores, the agent passes `sandbox_type` to `boat_up`, or you pass `--type`
+to `kifune up`. Leave it out to use the config `sandbox_type`.
+
+| Size | vCPU | RAM | Rate |
+|---|---|---|---|
+| `small` | 2 | 4 GB | half of `default` |
+| `default` | 4 | 8 GB | 1x |
+| `large` | 8 | 16 GB | 2x |
+| `xlarge` | 16 | 32 GB | needs a boat plan of $100 or more |
+
+kifune refuses a size above `max_sandbox_type` (default `large`) before it
+calls boat. To let agents pick `xlarge`, set `"max_sandbox_type": "xlarge"`
+in the config file, then restart the agent so that its kifune MCP server
+reads the file again. For one shell run, a flag is enough:
+
+```sh
+kifune --config-set max_sandbox_type=xlarge up --repo octo-user/sample-repo --type xlarge
+```
 
 ### From your shell
 
@@ -72,7 +94,7 @@ kifune stats --since 7d
 
 | Command | Use it to |
 |---|---|
-| `kifune up --repo <repo> [--ref <branch>]` | Start a sandbox and link it to T3. It prints one JSON line with the sandbox id |
+| `kifune up --repo <repo> [--ref <branch>] [--type <size>]` | Start a sandbox and link it to T3. It prints one JSON line with the sandbox id. `--type` picks the size for this job, up to `max_sandbox_type` |
 | `kifune down <id\|all> [--outcome pass\|fail\|cancel]` | Delete one sandbox, or all of them, when the work ends |
 | `kifune list [--json]` | Show each sandbox with its state, age, idle time and cost |
 | `kifune exec <id> -- <cmd...>` | Run one command on a sandbox. It does not start in the repo directory. The repo is at `~/work/<name>` |
@@ -298,7 +320,7 @@ trevize-dev/t3boat for a throwaway sandbox per job.
 | `kifune approve --owners` | Confirm each owner that left `explicit_owners`. You type each owner name at the terminal |
 | `kifune approve --list` | Show each live grant: repo, grant id and time left |
 | `kifune approve --revoke <owner/repo\|grant-id\|all>` | Remove grants at once. It needs no terminal, because it only takes access away |
-| `kifune up --repo <repo> [--ref <branch>] [--explicit <request>] [--job <cmd>]` | Start a sandbox and link it to T3. `--explicit` is for an owner in `explicit_owners`. `--job` names the work for stats. kifune keeps only its kind and a label from a fixed list, never the text. Prefer the MCP `job` input, because a CLI argument shows in `ps` and the shell history |
+| `kifune up --repo <repo> [--ref <branch>] [--explicit <request>] [--job <cmd>] [--type <size>]` | Start a sandbox and link it to T3. `--type` picks the sandbox size for this job: `small`, `default`, `large` or `xlarge`, up to `max_sandbox_type`. `--explicit` is for an owner in `explicit_owners`. `--job` names the work for stats. kifune keeps only its kind and a label from a fixed list, never the text. Prefer the MCP `job` input, because a CLI argument shows in `ps` and the shell history |
 | `kifune down <id\|all> [--outcome pass\|fail\|cancel]` | Unlink and delete one sandbox, or all of them. `--outcome` records how the work ended |
 | `kifune list [--json]` | Show the managed sandboxes with state, age, idle time and cost |
 | `kifune reap` | Run one reaper pass |
@@ -359,7 +381,8 @@ values as you type.
 | `gh_signin` | `false` | `true` signs `gh` in on the sandbox as `github_user` |
 | `idle_minutes` | `10` | 1 to 1440 |
 | `ttl_minutes` | `60` | 5 to 10080, and greater than `idle_minutes` |
-| `sandbox_type` | `"default"` | `small`, `default`, `large`, `xlarge` |
+| `sandbox_type` | `"default"` | `small`, `default`, `large`, `xlarge`. The size of a job that asks for no size. It must not be above `max_sandbox_type` |
+| `max_sandbox_type` | `"large"` | `small`, `default`, `large`, `xlarge`. The largest size that `sandbox_type`, `kifune up --type` or the `boat_up` `sandbox_type` input can pick |
 | `environment` | `"kifune"` | A boat environment name. The API key from `init` works only for this environment |
 | `t3_access` | `"full-access"` | `read-only`, `approval-required`, `auto-accept-edits`, `auto`, `full-access` |
 | `base_snapshot` | `null` | A boat snapshot name to start each sandbox from |
@@ -381,6 +404,7 @@ Example:
   "idle_minutes": 10,
   "ttl_minutes": 60,
   "sandbox_type": "default",
+  "max_sandbox_type": "large",
   "environment": "kifune",
   "t3_access": "full-access",
   "base_snapshot": null,
