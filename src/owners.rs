@@ -99,13 +99,13 @@ fn write(store: &Store, set: &BTreeSet<String>) -> Result<()> {
     state::write_atomic_private(&path(store), &record)
 }
 
-/// Checks `owner` against the record. It first seeds a missing record and
-/// adds each owner of the merged `explicit_owners` that the record lacks.
-/// It refuses when the record names `owner` and the merged
-/// `explicit_owners` does not. It makes no network call.
-pub fn check(store: &Store, cfg: &Config, owner: &str) -> Result<()> {
+/// Seeds a missing record and adds each owner of the merged
+/// `explicit_owners` that the record lacks. It returns the record set.
+/// `config::load` calls it on every command that loads the config, so the
+/// record exists before a later file edit can change the seed.
+pub fn sync(store: &Store, cfg: &Config) -> Result<BTreeSet<String>> {
     let current = names(&cfg.explicit_owners);
-    let recorded = state::with_lock(&store.lock_path(), || {
+    state::with_lock(&store.lock_path(), || {
         let (mut set, exists) = recorded_or_seed(store, cfg)?;
         let before = set.len();
         set.extend(current.iter().cloned());
@@ -113,7 +113,15 @@ pub fn check(store: &Store, cfg: &Config, owner: &str) -> Result<()> {
             write(store, &set)?;
         }
         Ok(set)
-    })?;
+    })
+}
+
+/// Checks `owner` against the record, after `sync`. It refuses when the
+/// record names `owner` and the merged `explicit_owners` does not. It
+/// makes no network call.
+pub fn check(store: &Store, cfg: &Config, owner: &str) -> Result<()> {
+    let current = names(&cfg.explicit_owners);
+    let recorded = sync(store, cfg)?;
     let owner = owner.to_ascii_lowercase();
     if recorded.contains(&owner) && !current.contains(&owner) {
         return Err(Error::Guard(owner_left_refusal(&owner)));

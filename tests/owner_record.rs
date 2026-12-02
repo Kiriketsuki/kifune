@@ -287,14 +287,9 @@ fn the_binary_refuses_a_confirm_without_a_terminal() {
     );
 }
 
-/// The command from the issue, through the real binary: it moves the
-/// owner for one run and must still refuse, before any key read or
-/// network call.
-#[test]
-fn the_binary_refuses_the_one_run_owner_move() {
+/// Runs the real binary with a temp home, no terminal and `args`.
+fn spawn_kifune(home: &TempDir, args: &[&str]) -> std::process::Output {
     use std::process::{Command, Stdio};
-    let home = TempDir::new("own-up");
-    home.write(CONFIG_FILE, EXPLICIT_FILE);
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_kifune"));
     for (name, _) in std::env::vars_os() {
         let n = name.to_string_lossy().to_ascii_uppercase();
@@ -302,9 +297,23 @@ fn the_binary_refuses_the_one_run_owner_move() {
             cmd.env_remove(&name);
         }
     }
-    let out = cmd
-        .env("KIFUNE_HOME", home.path())
-        .args([
+    cmd.env("KIFUNE_HOME", home.path())
+        .args(args)
+        .stdin(Stdio::null())
+        .output()
+        .unwrap()
+}
+
+/// The command from the issue, through the real binary: it moves the
+/// owner for one run and must still refuse, before any key read or
+/// network call.
+#[test]
+fn the_binary_refuses_the_one_run_owner_move() {
+    let home = TempDir::new("own-up");
+    home.write(CONFIG_FILE, EXPLICIT_FILE);
+    let out = spawn_kifune(
+        &home,
+        &[
             "--config-set",
             "explicit_owners=",
             "--config-set",
@@ -312,10 +321,8 @@ fn the_binary_refuses_the_one_run_owner_move() {
             "up",
             "--repo",
             "example-org/sample-repo",
-        ])
-        .stdin(Stdio::null())
-        .output()
-        .unwrap();
+        ],
+    );
     let err = String::from_utf8_lossy(&out.stderr);
     assert_eq!(out.status.code(), Some(2), "{err}");
     assert!(err.contains("kifune approve --owners"), "{err}");
@@ -324,4 +331,25 @@ fn the_binary_refuses_the_one_run_owner_move() {
         owners::load(&store).unwrap().unwrap().explicit_owners,
         ["example-org"]
     );
+}
+
+/// Any command that loads the config writes the record. So a file edit
+/// after that first command, but before the first `up`, still refuses.
+#[test]
+fn the_first_config_load_writes_the_record_before_any_up() {
+    let home = TempDir::new("own-load");
+    home.write(CONFIG_FILE, EXPLICIT_FILE);
+    // `approve` loads the config, then refuses for want of a terminal.
+    let out = spawn_kifune(&home, &["approve", "example-org/sample-repo"]);
+    assert_eq!(out.status.code(), Some(2), "{out:?}");
+    let store = Store::open(home.path());
+    assert_eq!(
+        owners::load(&store).unwrap().unwrap().explicit_owners,
+        ["example-org"]
+    );
+    home.write(CONFIG_FILE, MOVED_FILE);
+    let out = spawn_kifune(&home, &["up", "--repo", "example-org/sample-repo"]);
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(2), "{err}");
+    assert!(err.contains("kifune approve --owners"), "{err}");
 }

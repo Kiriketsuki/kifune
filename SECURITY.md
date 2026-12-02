@@ -53,6 +53,10 @@ same OS user as kifune:
   in the same step. It can also point `KIFUNE_HOME` at a dir with its own
   config file, which gives the same result. The record raises the cost of
   an owner list change, as the grant does. It is not a boundary.
+- Every command that loads the config writes the record when it is
+  missing, and the MCP server does so at start. A file edit before the
+  first such command after the upgrade to this check is not caught,
+  because the seed then reads the edited file.
 
 The grant gates only the start of a sandbox. A sandbox that started under
 a grant keeps working after the grant expires: `boat_exec` and

@@ -386,6 +386,7 @@ const CONFIG_LOCK: &str = "config.lock";
 pub fn load() -> Result<Config> {
     let resolved = resolve()?;
     require_initialised(&resolved)?;
+    sync_owner_record(&resolved.config);
     if !resolved.config.install_id.is_empty() {
         return Ok(resolved.config);
     }
@@ -405,6 +406,20 @@ pub fn load() -> Result<Config> {
         }
     }
     Ok(resolve()?.config)
+}
+
+/// Writes the record of confirmed explicit owners when it is missing, and
+/// adds new explicit owners to it (see `crate::owners`). An early record
+/// means that a later file edit cannot change its seed. A failure only
+/// prints a note: `grant::authorize` syncs again and refuses on an error.
+fn sync_owner_record(cfg: &Config) {
+    let result = data_dir().and_then(|dir| {
+        std::fs::create_dir_all(&dir)?;
+        crate::owners::sync(&crate::state::Store::open(&dir), cfg)
+    });
+    if let Err(e) = result {
+        eprintln!("kifune: cannot update the owner record: {e}");
+    }
 }
 
 /// Loads the merged config like `load`, but never adds the install id.
