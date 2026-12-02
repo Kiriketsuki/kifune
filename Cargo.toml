@@ -23,7 +23,7 @@ ureq = "=3.5.2"
 flate2 = "=1.1.11"
 ring = { version = "=0.17.14", default-features = false }
 # init reads the boat key from a terminal with no echo.
-rpassword = "=7.4.0"
+rpassword = "=7.5.5"
 # stats colour: anstyle writes the escape codes and has no deps.
 # anstyle-query turns on virtual terminal processing for a Windows console.
 # Its windows-sys version is already in the tree.
