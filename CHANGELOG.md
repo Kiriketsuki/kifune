@@ -6,6 +6,20 @@ All notable changes to kifune are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-02
+
+### Upgrade notes
+
+- An owner that leaves `explicit_owners` now stays refused until you
+  confirm the change at a terminal. After you remove an explicit owner by
+  a config file edit, restart any running kifune MCP server first, then
+  run `kifune approve --owners` once in your own terminal. A server that
+  still holds the old list puts the owner back in the record (#62).
+- `kifune stats` now prints colour codes when stdout is a terminal. A
+  pipe stays plain. If a script reads the terminal report through a
+  pseudo terminal, pass `--color never` or set `NO_COLOR=1`. `--json`
+  never holds colour (#74).
+
 ### Added
 
 - `kifune stats` prints the terminal report in colour, in both the
@@ -27,6 +41,20 @@ All notable changes to kifune are listed here. The format follows
   the cursor, hide text or change a colour (#74).
 - The README Daily use section shows the coloured report, the `--color`
   flag and how to get the stats card (#74).
+- `kifune approve --list` shows each live grant, and `kifune approve
+  --revoke <owner/repo|grant-id|all>` removes grants with no terminal (#63).
+- `kifune approve --owners` confirms each owner that left
+  `explicit_owners`. It asks for each owner name at the terminal (#62).
+
+### Changed
+
+- An owner that leaves `explicit_owners` stays refused until you confirm
+  the change. This covers `--config-set`, `KIFUNE_*` variables and config
+  file edits. kifune records the confirmed explicit owners in
+  `owners.json` in the data dir. Breaking: after you remove an explicit
+  owner by a file edit, restart any running kifune MCP server, then run
+  `kifune approve --owners` once in your own terminal. A server that still
+  holds the old list puts the owner back in the record (#62).
 
 ### Fixed
 
@@ -94,20 +122,9 @@ All notable changes to kifune are listed here. The format follows
   stdin, and the user must type the repo name. It refuses with no
   terminal. A grant allows many runs and expires after 30 minutes by
   default, at most 8 hours (#19).
-- `kifune approve --list` shows each live grant, and `kifune approve
-  --revoke <owner/repo|grant-id|all>` removes grants with no terminal (#63).
-- `kifune approve --owners` confirms each owner that left
-  `explicit_owners`. It asks for each owner name at the terminal (#62).
 
 ### Changed
 
-- An owner that leaves `explicit_owners` stays refused until you confirm
-  the change. This covers `--config-set`, `KIFUNE_*` variables and config
-  file edits. kifune records the confirmed explicit owners in
-  `owners.json` in the data dir. Breaking: after you remove an explicit
-  owner by a file edit, restart any running kifune MCP server, then run
-  `kifune approve --owners` once in your own terminal. A server that still
-  holds the old list puts the owner back in the record (#62).
 - The reaper deletes a sandbox that never ran a T3 thread or a
   `boat_exec` call one idle window after `boat_up` returns, not three
   windows after create. With the default config that is 10 minutes, not
