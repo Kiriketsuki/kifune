@@ -9,6 +9,7 @@ pub mod bootstrap;
 pub mod clients;
 pub mod commands;
 pub mod config;
+pub mod console;
 pub mod error;
 pub mod events;
 pub mod github;

@@ -634,9 +634,12 @@ kifune stats: all time (UTC+08:00)
   value turns colour off), then `CLICOLOR_FORCE` or `FORCE_COLOR` (any
   value but `0` turns it on), then the terminal test. `--json`, `--export`,
   `--card` and `--publish` never print colour.
+- kifune removes each control and invisible character from boat and peer
+  text before it prints the report. An escape code from boat cannot move
+  the cursor, hide text or change a colour.
 - On Windows, kifune turns on virtual terminal processing for the console.
-  If that fails, `auto` prints plain text. Git Bash (mintty) sets `TERM`,
-  and kifune colours the report there. With `COLORTERM=truecolor`, or on a
+  If that fails, `auto` prints plain text. Git Bash (mintty) is not a
+  console and sets `TERM`, so kifune colours the report there too. With `COLORTERM=truecolor`, or on a
   Windows console, the colours match the card exactly. Other terminals get
   the nearest of 256 colours.
 - The `Plan` section reads the boat plan live with the stored key: the

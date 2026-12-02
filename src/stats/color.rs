@@ -47,6 +47,9 @@ pub struct Inputs<'a> {
     pub ascii: bool,
     /// True when stdout is a terminal.
     pub tty: bool,
+    /// True when stdout is a Windows console. Git Bash (mintty) gives a
+    /// pipe that is a terminal but not a console.
+    pub console: bool,
     pub windows: bool,
     pub env: &'a dyn Fn(&str) -> Option<String>,
 }
@@ -71,11 +74,14 @@ pub fn decide(i: &Inputs, enable_vt: &mut dyn FnMut() -> bool) -> Option<Depth> 
     }
     let vt = i.windows && enable_vt();
     // A forced or `always` run keeps colour when the switch fails: the
-    // user asked for escapes. An `auto` run on a Windows terminal keeps
-    // colour only when the switch worked, or when TERM names a terminal
-    // such as mintty, which reads escapes with no console switch.
+    // user asked for escapes. An `auto` run on Windows keeps colour only
+    // when the switch worked, or when stdout is not a console and TERM
+    // names a terminal, such as mintty, which reads escapes itself. A
+    // legacy console with no switch prints escapes as text, so it gets
+    // plain text.
     let auto_tty = i.choice == Choice::Auto && set("NO_COLOR").is_none() && !forced(&set);
-    if i.windows && auto_tty && !vt && !term_reads_ansi(&set) {
+    let mintty = !i.console && term_reads_ansi(&set);
+    if i.windows && auto_tty && !vt && !mintty {
         return None;
     }
     Some(depth(&set, vt))
@@ -204,6 +210,7 @@ mod tests {
             choice,
             ascii: false,
             tty,
+            console: windows && tty,
             windows,
             env: &env,
         };
@@ -271,28 +278,50 @@ mod tests {
             choice: Choice::Always,
             ascii: true,
             tty: true,
+            console: false,
             windows: false,
             env: &env,
         };
         assert_eq!(decide(&i, &mut || true), None);
     }
 
+    /// An `auto` run on a Windows terminal.
+    fn windows_auto(console: bool, vars: &[(&str, &str)], vt: bool) -> Option<Depth> {
+        let env = |k: &str| {
+            vars.iter()
+                .find(|(n, _)| *n == k)
+                .map(|(_, v)| v.to_string())
+        };
+        let i = Inputs {
+            choice: Choice::Auto,
+            ascii: false,
+            tty: true,
+            console,
+            windows: true,
+            env: &env,
+        };
+        decide(&i, &mut || vt)
+    }
+
     #[test]
-    fn a_windows_console_needs_the_switch_or_a_term() {
-        assert_eq!(
-            run(Choice::Auto, true, true, &[], true),
-            Some(Depth::Truecolor)
-        );
-        assert_eq!(run(Choice::Auto, true, true, &[], false), None);
-        let mintty = [("TERM", "xterm-256color")];
-        assert_eq!(
-            run(Choice::Auto, true, true, &mintty, false),
-            Some(Depth::Ansi256)
-        );
+    fn a_windows_console_needs_the_switch() {
+        let term = [("TERM", "xterm-256color")];
+        assert_eq!(windows_auto(true, &[], true), Some(Depth::Truecolor));
+        assert_eq!(windows_auto(true, &[], false), None);
+        // A legacy console with TERM set still prints escapes as text.
+        assert_eq!(windows_auto(true, &term, false), None);
         assert_eq!(
             run(Choice::Always, false, true, &[], false),
             Some(Depth::Ansi256)
         );
+    }
+
+    #[test]
+    fn mintty_needs_a_term() {
+        let term = [("TERM", "xterm-256color")];
+        assert_eq!(windows_auto(false, &term, false), Some(Depth::Ansi256));
+        assert_eq!(windows_auto(false, &[], false), None);
+        assert_eq!(windows_auto(false, &[("TERM", "dumb")], false), None);
     }
 
     #[test]
@@ -304,6 +333,7 @@ mod tests {
                 choice,
                 ascii: false,
                 tty: true,
+                console: windows,
                 windows,
                 env: &env,
             };

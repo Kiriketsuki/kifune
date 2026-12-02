@@ -198,6 +198,7 @@ fn colorize(text: String, choice: color::Choice, cs: Charset) -> String {
         choice,
         ascii: cs == Charset::Ascii,
         tty: std::io::stdout().is_terminal(),
+        console: crate::console::stdout_is_console(),
         windows: cfg!(windows),
         env: &paths::process_env,
     };

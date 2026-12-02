@@ -19,7 +19,12 @@ All notable changes to kifune are listed here. The format follows
   non-empty value turns colour off. `CLICOLOR_FORCE` and `FORCE_COLOR`
   turn it on for a pipe. `--json`, `--export`, `--ascii` and the card
   stay plain. On Windows, kifune turns on virtual terminal processing for
-  the console, and prints plain text when that fails (#74).
+  the console, and prints plain text when that fails. Git Bash (mintty)
+  is not a console and keeps colour (#74).
+- The terminal `kifune stats` report removes each control and invisible
+  character from boat and peer text, such as the block reason, the
+  account and the peer notes. An escape code from boat can no longer move
+  the cursor, hide text or change a colour (#74).
 - The README Daily use section shows the coloured report, the `--color`
   flag and how to get the stats card (#74).
 

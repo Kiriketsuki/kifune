@@ -174,6 +174,7 @@ fn by_section(sp: &mut Spans, line: &str, indent: usize, section: &str) {
             }
         }
         "Health" => health(sp, line),
+        "Teardown" => teardown(sp, line, indent),
         _ => repo_row(sp, line, indent),
     }
 }
@@ -261,12 +262,17 @@ fn health(sp: &mut Spans, line: &str) {
         }
         return;
     }
-    if let [(_, step), (_, runs), (fs, failed), (ps, pct), ..] = tokens.as_slice() {
+    if let [(ss, step), (_, runs), (fs, failed), (ps, pct), ..] = tokens.as_slice() {
         let numeric = |s: &str| s.chars().all(|c| c.is_ascii_digit());
         let is_step = step
             .chars()
             .all(|c| c.is_ascii_lowercase() || c == '-' || c == '_');
-        if is_step && numeric(runs) && numeric(failed) && pct.ends_with('%') && *failed != "0" {
+        if !(is_step && numeric(runs) && numeric(failed) && pct.ends_with('%')) {
+            return;
+        }
+        // A step row: the step name is a label by its place.
+        sp.add(*ss, ss + step.len(), Role::Dim);
+        if *failed != "0" {
             sp.add(*fs, fs + failed.len(), Role::Bad);
             sp.add(*ps, ps + pct.len(), Role::Bad);
         }
@@ -382,9 +388,141 @@ fn glyphs(sp: &mut Spans, line: &str) {
     }
 }
 
-/// A label word is lower-case letters, with `_` or `-` inside, or a
-/// weekday, or a percentile such as `p50`. It may sit in parentheses or
-/// end with a colon. Data that a rule marked plain keeps its look.
+/// A teardown row, `user  32  46% ███`: the reason is a label by its
+/// place.
+fn teardown(sp: &mut Spans, line: &str, indent: usize) {
+    let mut words = tokens(line);
+    if let (Some((s, reason)), Some((_, count))) = (words.next(), words.next())
+        && count.bytes().all(|b| b.is_ascii_digit())
+        && s == indent
+    {
+        sp.add(s, s + reason.len(), Role::Dim);
+    }
+}
+
+/// The label words that the report prints. Only these words go dim, so
+/// a word from boat, a peer or a repo never looks like a label.
+const LABELS: &[&str] = &[
+    "account",
+    "active",
+    "activity",
+    "after",
+    "ago",
+    "all",
+    "at",
+    "average",
+    "avg",
+    "before",
+    "boat",
+    "boxes",
+    "burn",
+    "busiest",
+    "busy",
+    "by",
+    "cached",
+    "cancel",
+    "cheapest",
+    "cost",
+    "data",
+    "day",
+    "days",
+    "delegated",
+    "deleted",
+    "end",
+    "ended",
+    "ends",
+    "estimate",
+    "events",
+    "extra",
+    "fail",
+    "failed",
+    "fastest",
+    "Fri",
+    "from",
+    "full",
+    "governor",
+    "hour",
+    "hours",
+    "idle",
+    "in",
+    "job",
+    "job-minute",
+    "jobs",
+    "kifune",
+    "kind",
+    "laptop",
+    "laptop-hour",
+    "last",
+    "lasts",
+    "left",
+    "link",
+    "linked",
+    "load",
+    "longest",
+    "machine",
+    "machines",
+    "max",
+    "median",
+    "minute",
+    "Mon",
+    "more",
+    "moved",
+    "no",
+    "none",
+    "not",
+    "of",
+    "off",
+    "on",
+    "only",
+    "other",
+    "out",
+    "outcomes",
+    "p50",
+    "p95",
+    "pass",
+    "past",
+    "per",
+    "period",
+    "plan",
+    "priciest",
+    "ran",
+    "rate",
+    "reap",
+    "reaper",
+    "relief",
+    "repo",
+    "reported",
+    "run",
+    "runs",
+    "sandbox",
+    "sandboxes",
+    "Sat",
+    "seen",
+    "sent",
+    "since",
+    "slots",
+    "starts",
+    "step",
+    "streak",
+    "Sun",
+    "the",
+    "this",
+    "Thu",
+    "time",
+    "ttl",
+    "Tue",
+    "unit",
+    "used",
+    "vm",
+    "wallet",
+    "Wed",
+    "week",
+    "with",
+    "you",
+];
+
+/// Dims each word of `LABELS`. A word may sit in parentheses or end with
+/// a colon or a comma. Data that a rule marked plain keeps its look.
 fn labels(sp: &mut Spans, line: &str) {
     for (s, w) in tokens(line).collect::<Vec<_>>() {
         let lead = w.len() - w.trim_start_matches('(').len();
@@ -396,20 +534,7 @@ fn labels(sp: &mut Spans, line: &str) {
 }
 
 fn is_label(w: &str) -> bool {
-    let mut chars = w.chars();
-    let Some(first) = chars.next() else {
-        return false;
-    };
-    if first == 'p' && w.len() > 1 && w[1..].bytes().all(|b| b.is_ascii_digit()) {
-        return true;
-    }
-    let word = first.is_ascii_alphabetic()
-        && w.len() > 1
-        && w.chars()
-            .all(|c| c.is_ascii_alphabetic() || c == '_' || c == '-')
-        && !w.ends_with('-');
-    let lower = w.chars().skip(1).all(|c| !c.is_ascii_uppercase());
-    word && lower
+    LABELS.contains(&w)
 }
 
 #[cfg(test)]
@@ -542,6 +667,6 @@ mod tests {
         assert_eq!(styled(idle, "Money", Role::Warn), ["$0.18"]);
         assert!(styled(idle, "Money", Role::Dim).contains(&"estimate".to_string()));
         assert!(is_label("p50") && is_label("Mon") && is_label("job-minute"));
-        assert!(!is_label("WARNING") && !is_label("x") && !is_label("box_20x2"));
+        assert!(!is_label("WARNING") && !is_label("x") && !is_label("paid"));
     }
 }

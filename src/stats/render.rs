@@ -7,7 +7,9 @@ use std::collections::BTreeMap;
 use super::math::Bucket;
 use super::plan::PlanSection;
 pub use super::render_parts::charset;
-use super::render_parts::{bar, clip, dur, dur_ms, heading, offset, pct, shade, sparkline, usd};
+use super::render_parts::{
+    bar, clean, clip, dur, dur_ms, heading, offset, pct, shade, sparkline, usd,
+};
 use super::render_plan;
 use super::render_sections;
 use super::{Record, Report};
@@ -56,7 +58,9 @@ pub fn render(r: &Report, style: Style, cs: Charset) -> String {
     lines.splice(at..at, plan);
     lines
         .into_iter()
-        .map(|l| l.trim_end().to_string() + "\n")
+        // A last pass cleans every line, so no control or invisible
+        // character from any data reaches the terminal.
+        .map(|l| clean(l.trim_end()).trim_end().to_string() + "\n")
         .collect()
 }
 

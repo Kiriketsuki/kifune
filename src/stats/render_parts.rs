@@ -99,6 +99,14 @@ pub fn pct(part: u64, whole: u64) -> u64 {
 }
 
 /// Cuts `text` to `max` characters, with a marker when it cuts.
+/// Cleans a string that came from boat or a peer, before it is clipped.
+/// Each control character, such as an escape, turns into a space, and
+/// each invisible character drops out. So boat text cannot move the
+/// cursor, hide text or change the colour of the report.
+pub fn clean(text: &str) -> String {
+    crate::events::prepare(text)
+}
+
 pub fn clip(text: &str, max: usize, cs: Charset) -> String {
     if text.chars().count() <= max {
         return text.to_string();
