@@ -697,6 +697,92 @@ fn a_failed_exec_reply_keeps_its_whole_output() {
     assert_eq!(reply["stdout"], long("***"));
 }
 
+/// Sandbox output that quotes a pairing code as JSON must be masked
+/// before kifune escapes it into the reply (#77).
+#[test]
+fn a_json_quoted_pairing_code_in_exec_output_is_masked() {
+    let log = Log::default();
+    let boat = FakeBoat::new(&log)
+        .with_sandbox("bx_aaaa0001", "2026-12-01T11:00:00Z")
+        .with_exec(
+            "bx_aaaa0001",
+            "{\"pairing_code\": \"AB12CD34\"}\npairing_code=\"EF56GH78\"\n",
+        );
+    let out = session(
+        boat,
+        &log,
+        &[call(
+            1,
+            "boat_exec",
+            json!({"sandbox_id": "bx_aaaa0001", "command": "ls"}),
+        )],
+    );
+    let text = text_of(&out[0]);
+    assert!(!text.contains("AB12CD34"), "{text}");
+    assert!(!text.contains("EF56GH78"), "{text}");
+    let reply: Value = serde_json::from_str(&text).unwrap();
+    assert!(
+        reply["stdout"]
+            .as_str()
+            .unwrap()
+            .contains("\"pairing_code\": \"***\""),
+        "{text}"
+    );
+}
+
+/// A marker followed by a line feed or a tab must not break the JSON
+/// escape of the reply (#78 review).
+#[test]
+fn a_marker_before_a_line_feed_or_a_tab_keeps_the_reply_valid() {
+    for (out_text, secret) in [
+        ("pairing_code:\nAB12CD34\n", "AB12CD34"),
+        ("pairing_code:\tEF56GH78\n", "EF56GH78"),
+        ("GH_token=\nfoo\n", "foo"),
+    ] {
+        let log = Log::default();
+        let boat = FakeBoat::new(&log)
+            .with_sandbox("bx_aaaa0001", "2026-12-01T11:00:00Z")
+            .with_exec("bx_aaaa0001", out_text);
+        let out = session(
+            boat,
+            &log,
+            &[call(
+                1,
+                "boat_exec",
+                json!({"sandbox_id": "bx_aaaa0001", "command": "ls"}),
+            )],
+        );
+        let text = text_of(&out[0]);
+        let reply: Value = serde_json::from_str(&text).unwrap_or_else(|e| panic!("{e}: {text}"));
+        let stdout = reply["stdout"].as_str().unwrap();
+        assert!(!stdout.contains(secret), "{stdout:?}");
+    }
+}
+
+/// An ANSI escape inside a token must not split it.
+#[test]
+fn an_escape_inside_a_token_in_exec_output_is_masked() {
+    let log = Log::default();
+    let token = format!("ghp_{}", "a".repeat(36));
+    let split = format!("{}\u{1b}[0m{}\n", &token[..14], &token[14..]);
+    let boat = FakeBoat::new(&log)
+        .with_sandbox("bx_aaaa0001", "2026-12-01T11:00:00Z")
+        .with_exec("bx_aaaa0001", &split);
+    let out = session(
+        boat,
+        &log,
+        &[call(
+            1,
+            "boat_exec",
+            json!({"sandbox_id": "bx_aaaa0001", "command": "ls"}),
+        )],
+    );
+    let text = text_of(&out[0]);
+    assert!(!text.contains(&token[14..]), "{text}");
+    let reply: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(reply["stdout"], "***\n");
+}
+
 /// An error reply can hold boat text. An invisible character must not
 /// hide a token from the mask, and a bidi mark must not reach the client
 /// (#71).
@@ -724,4 +810,24 @@ fn an_error_reply_drops_invisible_characters_before_the_mask() {
     assert!(text.contains("bad *** end"), "{text}");
     assert!(!text.contains(&token[10..]), "{text}");
     assert!(!text.contains('\u{202E}'), "{text}");
+}
+
+/// A refused id is caller input. It must still pass the mask, because the
+/// reply sink skips its own mask for `boat_exec`.
+#[test]
+fn a_refused_exec_id_is_masked() {
+    let log = Log::default();
+    let token = format!("ghp_{}", "a".repeat(36));
+    let out = session(
+        FakeBoat::new(&log),
+        &log,
+        &[call(
+            1,
+            "boat_exec",
+            json!({"sandbox_id": token, "command": "ls"}),
+        )],
+    );
+    assert_eq!(out[0]["result"]["isError"], true);
+    let text = text_of(&out[0]);
+    assert_eq!(text, "*** is not a kifune sandbox");
 }

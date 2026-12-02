@@ -142,8 +142,10 @@ fn is_value_delimiter(c: char) -> bool {
         )
 }
 
+/// A line break counts as a separator, so a key at the end of one line
+/// masks the value at the start of the next line.
 fn is_separator(c: char) -> bool {
-    matches!(c, '"' | '\'' | '=' | ':' | ' ' | '\t')
+    matches!(c, '"' | '\'' | '=' | ':' | ' ' | '\t' | '\n' | '\r')
 }
 
 fn starts_with_at(chars: &[char], at: usize, prefix: &str) -> bool {

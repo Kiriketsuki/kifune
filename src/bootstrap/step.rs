@@ -95,35 +95,21 @@ pub fn wrap(step: &str, err: Error, secrets: &Secrets) -> Error {
     }
 }
 
-/// Keeps the last `max` characters of `text`, from the start of a line.
-/// When the cut shortens the text, it drops the first, partial line. A
-/// mask key such as `pairing_code:` and its value share a line, so the
-/// window never keeps a value without its key. With no line feed in the
-/// window, nothing stays.
-fn last_whole_lines(text: &str, max: usize) -> String {
-    let count = text.chars().count();
-    if count <= max {
-        return text.to_string();
-    }
-    let kept: String = text.chars().skip(count - max).collect();
-    match kept.find('\n') {
-        Some(at) => kept[at + 1..].to_string(),
-        None => String::new(),
-    }
-}
-
 /// Cleans and scrubs the last lines of one exec output, then cuts it to
-/// `MAX_TAIL_CHARS`. The scrub runs before that cut, so the cut cannot
-/// split a secret or part a mask key from its value. The raw window before
-/// the clean keeps whole lines only, for the same reason.
+/// `MAX_TAIL_CHARS`. The clean and the scrub see the whole tail, and the
+/// cut runs last. So the cut cannot split a secret or part a mask key from
+/// its value.
 fn clean_tail(text: &str, secrets: &Secrets) -> String {
-    let window = last_whole_lines(&tail(text, TAIL_LINES), events::MAX_RAW_CHARS);
-    let masked = secrets.scrub(&events::prepare_lines(&window));
+    // The escape strip runs first, so a colour code inside a token does
+    // not turn into a space that splits it.
+    let plain = events::strip_escapes(&tail(text, TAIL_LINES));
+    let masked = secrets.scrub(&events::prepare_lines_whole(&plain));
     last_chars(masked.trim(), MAX_TAIL_CHARS)
 }
 
-/// Keeps the last `max` characters of `text`. When the cut shortens the
-/// text, it also drops the first word, so the text starts on a word.
+/// Keeps the last `max` characters of `text`. The text is already masked,
+/// so the cut is safe anywhere. When it shortens the text, it drops the
+/// first, partial word if the kept text holds any whitespace.
 fn last_chars(text: &str, max: usize) -> String {
     let count = text.chars().count();
     if count <= max {
@@ -132,7 +118,7 @@ fn last_chars(text: &str, max: usize) -> String {
     let kept: String = text.chars().skip(count - max).collect();
     match kept.find(char::is_whitespace) {
         Some(at) => kept[at..].trim_start().to_string(),
-        None => String::new(),
+        None => kept,
     }
 }
 
@@ -323,18 +309,71 @@ mod tests {
         }
     }
 
+    /// One long line with no line feed must still show its end.
     #[test]
-    fn a_raw_window_keeps_whole_lines_only() {
-        assert_eq!(last_whole_lines("ab\ncd", 10), "ab\ncd");
-        assert_eq!(last_whole_lines("key: value\nnext", 8), "next");
-        assert_eq!(last_whole_lines("key: value", 5), "");
+    fn a_long_single_line_tail_still_shows_its_end() {
+        let out = ExecResult {
+            exit_code: Some(1),
+            stderr: format!("{}final error", "x ".repeat(5000)),
+            ..ExecResult::default()
+        };
+        let detail = exec_detail(&out, Show::Both, &Secrets::default());
+        assert!(detail.ends_with("x final error"), "{detail}");
+    }
+
+    /// A line with no whitespace must still show its end.
+    #[test]
+    fn a_long_line_with_no_whitespace_still_shows_its_end() {
+        let out = ExecResult {
+            exit_code: Some(1),
+            stderr: format!("{}END", "x".repeat(6000)),
+            ..ExecResult::default()
+        };
+        let detail = exec_detail(&out, Show::Both, &Secrets::default());
+        assert!(detail.ends_with("xEND"), "{detail}");
+        assert!(detail.len() > 400, "{detail}");
+    }
+
+    /// A pairing code at each position near the old 4096 window edge must
+    /// stay masked.
+    #[test]
+    fn a_pairing_code_at_the_window_edge_stays_masked() {
+        // The 450 cut sweeps over the key and the value, so some cuts keep
+        // the value without its key. Only a mask before the cut hides it.
+        for m in 420..450 {
+            let stderr = format!(
+                "{}pairing_code: AB12CD34 {}",
+                "y ".repeat(300),
+                "z".repeat(m)
+            );
+            let out = ExecResult {
+                exit_code: Some(1),
+                stderr,
+                ..ExecResult::default()
+            };
+            let detail = exec_detail(&out, Show::Both, &Secrets::default());
+            assert!(!detail.contains("AB12CD34"), "m {m}: {detail}");
+        }
+    }
+
+    /// A colour code inside a token must not split it.
+    #[test]
+    fn a_colour_code_inside_a_token_in_a_tail_is_masked() {
+        let token = format!("ghp_{}", "a".repeat(36));
+        let out = ExecResult {
+            exit_code: Some(1),
+            stderr: format!("bad {}\u{1b}[0m{} end", &token[..14], &token[14..]),
+            ..ExecResult::default()
+        };
+        let detail = exec_detail(&out, Show::Both, &Secrets::default());
+        assert!(detail.ends_with("bad *** end"), "{detail}");
     }
 
     #[test]
     fn last_chars_drops_the_split_first_word() {
         assert_eq!(last_chars("short", 10), "short");
         assert_eq!(last_chars("secretvalue tail end", 12), "tail end");
-        assert_eq!(last_chars("nospaceatall", 4), "");
+        assert_eq!(last_chars("nospaceatall", 4), "tall");
     }
 
     #[test]

@@ -32,7 +32,8 @@ pub use log::{
 };
 pub use machine::Machine;
 pub use text::{
-    MAX_ERROR_CHARS, MAX_RAW_CHARS, clean_text, drop_invisible, prepare, prepare_lines, short_text,
+    MAX_ERROR_CHARS, MAX_RAW_CHARS, clean_text, exec_output, prepare, prepare_lines,
+    prepare_lines_whole, short_text, strip_escapes,
 };
 
 /// The schema version of each line.

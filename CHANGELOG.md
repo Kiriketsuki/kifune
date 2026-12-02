@@ -30,6 +30,17 @@ All notable changes to kifune are listed here. The format follows
 
 ### Fixed
 
+- `boat_exec` masks stdout and stderr before it builds the reply JSON,
+  and it no longer masks the JSON text a second time. A JSON-quoted
+  `"pairing_code": "..."` in sandbox output is now masked. Before the
+  mask, kifune drops ANSI escapes and each control character except
+  whitespace and NUL from the output, so neither can split a token. NUL
+  still ends a token. A mask key at the end of a line now masks the
+  value on the next line. A failed step tail is masked as a whole before
+  its cut, so a long line with no line feed or no whitespace still shows
+  its end. The tail also loses its colour codes before the mask. An
+  unterminated escape sequence no longer hides the rest of the text
+  (#77).
 - Every step error of `up`, the rollback error, the `down` and `reap`
   error lines, the final error print and each MCP error reply now get
   the clean step of #57. kifune drops each invisible character before
