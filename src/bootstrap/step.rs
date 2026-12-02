@@ -7,11 +7,17 @@ use std::collections::BTreeMap;
 
 use crate::boat::{BoatApi, ExecRequest, ExecResult};
 use crate::error::{Error, redact};
+use crate::events;
 
 /// How many lines of output a step error keeps.
 const TAIL_LINES: usize = 20;
 
 const MASK: &str = "***";
+
+/// The longest detail, in characters, that `wrap_remote` keeps. A boat
+/// message can be huge, and the full text reached the terminal and the MCP
+/// reply before this bound.
+pub const MAX_DETAIL_CHARS: usize = 1000;
 
 /// The secret values of one `up` run. The struct has no `Debug`, so the
 /// values cannot print through `{:?}`.
@@ -58,6 +64,25 @@ pub fn wrap(step: &str, err: Error, secrets: &Secrets) -> Error {
         other => other.to_string(),
     };
     fail(step, &detail, secrets)
+}
+
+/// Wraps an error whose text comes from a remote service, such as the boat
+/// create error. `events::prepare` cuts the text and drops each invisible
+/// and control character before the scrub. So an invisible character
+/// inside a secret cannot split it past the literal scrub, and a bidi mark
+/// cannot reorder the text in a terminal. The detail is then cut to
+/// `MAX_DETAIL_CHARS`. The cut runs after the scrub, so it never splits a
+/// secret before the scrub sees it.
+pub fn wrap_remote(step: &str, err: Error, secrets: &Secrets) -> Error {
+    let detail = match err {
+        Error::Step { detail, .. } => detail,
+        other => other.to_string(),
+    };
+    let masked = secrets.scrub(&events::prepare(&detail));
+    Error::Step {
+        step: step.to_string(),
+        detail: masked.trim().chars().take(MAX_DETAIL_CHARS).collect(),
+    }
 }
 
 /// Returns the last `n` lines of `text`, trimmed.
