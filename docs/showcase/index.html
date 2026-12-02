@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Kifune · Passage atlas</title>
+    <link rel="stylesheet" href="atlas.css" />
+  </head>
+  <body>
+    <main>
+      <header>
+        <a href="#fleet" id="home"><img src="boat.svg" alt="" />kifune</a
+        ><span class="mast">Marine observatory</span>
+        <div class="source">
+          <label for="source">Logbook</label
+          ><select id="source">
+            <option value="fixture">Fixture fleet</option>
+            <option value="incident">Incident folio</option></select
+          ><button id="import">Import log ↑</button>
+        </div>
+      </header>
+      <article id="chart">
+        <div class="maphead">
+          <small>Hydrographic survey &nbsp; / &nbsp; Chart 01</small>
+          <h1>The night <em>fleet</em></h1>
+          <p>Select a sail to enter its passage.</p>
+        </div>
+        <div id="map"></div>
+        <div id="legend"></div>
+      </article>
+      <article id="sea" hidden>
+        <canvas id="water" aria-label="Three-dimensional boat on a moving sea"></canvas>
+        <div class="shade"></div>
+        <div class="story">
+          <small id="plate"></small>
+          <h1 id="heading"></h1>
+          <p id="caption"></p>
+        </div>
+        <div id="signal"></div>
+        <button id="back">↖ Fleet chart</button>
+      </article>
+      <div id="toolbar">
+        <div id="phases" aria-label="Voyage phase"></div>
+        <div class="controls">
+          <label for="voyage">Passage</label
+          ><select id="voyage"></select
+          ><button id="board">Board →</button><button id="pause">Pause</button>
+        </div>
+      </div>
+      <footer id="stats"></footer>
+      <div id="drop">
+        <div>
+          <strong>Open a logbook</strong>
+          <p>Drop a Kifune events.jsonl file here.</p>
+          <button id="browse">Choose file</button> <button id="close">Cancel</button>
+        </div>
+      </div>
+      <input id="file" type="file" hidden />
+      <div role="status" id="notice"></div>
+      <output id="fps" hidden></output>
+    </main>
+    <script src="voyages.js"></script>
+    <script src="records.js"></script>
+    <script src="ocean.js"></script>
+    <script src="fleet.js"></script>
+    <script src="scene.js"></script>
+  </body>
+</html>
