@@ -16,12 +16,11 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::error::redact;
-
 mod job;
 mod local;
 mod log;
 mod machine;
+mod text;
 
 pub use job::{
     Job, JobKind, Label, OTHER_LABEL, OUTCOME_WORDS, Outcome, SUBCOMMANDS, TOOLS, classify,
@@ -32,6 +31,7 @@ pub use log::{
     read_dir, record,
 };
 pub use machine::Machine;
+pub use text::{MAX_ERROR_CHARS, MAX_RAW_CHARS, prepare, short_text};
 
 /// The schema version of each line.
 pub const EVENT_VERSION: u32 = 1;
@@ -162,8 +162,9 @@ pub struct Up {
         skip_serializing_if = "Option::is_none"
     )]
     pub error_code: Option<String>,
-    /// The boat error message when `create` failed, after `redact`, with
-    /// control characters removed and cut to `MAX_ERROR_CHARS`. It comes
+    /// The boat error message when `create` failed, after `short_text`:
+    /// cleaned of control, format and separator characters, masked, and cut
+    /// to `MAX_ERROR_CHARS`. It comes
     /// from the `message` field of a JSON error, never from a raw body.
     #[serde(
         default,
@@ -199,26 +200,11 @@ impl Up {
     pub fn with_boat_error(self, err: Option<(String, String)>) -> Up {
         let (code, message) = err.unzip();
         Up {
-            error_code: code.map(|c| short_text(&c)),
+            error_code: code.map(|c| short_text(&c)).filter(|c| !c.is_empty()),
             error_message: message.map(|m| short_text(&m)).filter(|m| !m.is_empty()),
             ..self
         }
     }
-}
-
-/// The longest error code or message that an `up` line keeps, in
-/// characters.
-pub const MAX_ERROR_CHARS: usize = 200;
-
-/// Runs `redact` on `text`, turns each control character into a space,
-/// and cuts the result to `MAX_ERROR_CHARS`. The mask runs before the cut,
-/// so a cut never splits a token below the length that `redact` matches.
-pub fn short_text(text: &str) -> String {
-    let flat: String = redact(text)
-        .chars()
-        .map(|c| if c.is_control() { ' ' } else { c })
-        .collect();
-    flat.trim().chars().take(MAX_ERROR_CHARS).collect()
 }
 
 /// The thread activity that the reaper saw on one sandbox, written just
@@ -446,6 +432,9 @@ pub(crate) mod tests {
         assert_eq!((none.error_code, none.error_message), (None, None));
         let blank = up_body().with_boat_error(Some(("unknown".into(), " ".into())));
         assert_eq!(blank.error_message, None);
+        let no_code = up_body().with_boat_error(Some((" \n\u{200B}".into(), "boom".into())));
+        assert_eq!(no_code.error_code, None);
+        assert_eq!(no_code.error_message.as_deref(), Some("boom"));
     }
 
     #[test]

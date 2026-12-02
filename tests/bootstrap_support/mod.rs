@@ -75,6 +75,15 @@ pub fn failed(code: i32, stdout: &str, stderr: &str) -> ExecResult {
     }
 }
 
+/// The error that a failing fake boat call returns.
+#[derive(Debug, Clone)]
+pub enum FakeError {
+    /// A JSON boat error with a code and a message.
+    Boat { code: String, message: String },
+    /// A body that is not JSON.
+    Http(String),
+}
+
 /// Replies to each exec by the first script entry whose substring the
 /// command holds. A command with no match succeeds with empty output.
 pub struct FakeBoat {
@@ -82,6 +91,9 @@ pub struct FakeBoat {
     pub calls: Mutex<Vec<Call>>,
     pub script: Mutex<Vec<(String, ExecResult)>>,
     pub fail_method: Mutex<Option<String>>,
+    /// The error that the failing method returns. `None` gives the default
+    /// JSON boat error with the code `internal`.
+    pub fail_error: Mutex<Option<FakeError>>,
     /// Makes an exec whose command holds this text fail with a boat error.
     pub fail_exec_on: Mutex<Option<String>>,
     /// The `kifune=1` sandboxes that `list_labelled` returns: the id and
@@ -120,6 +132,7 @@ impl FakeBoat {
             calls: Mutex::new(Vec::new()),
             script: Mutex::new(script),
             fail_method: Mutex::new(None),
+            fail_error: Mutex::new(None),
             fail_exec_on: Mutex::new(None),
             labelled: Mutex::new(Vec::new()),
             listed_cost: Mutex::new(None),
@@ -141,6 +154,12 @@ impl FakeBoat {
         *self.fail_method.lock().unwrap() = Some(method.to_string());
     }
 
+    /// Makes `method` fail with `err`.
+    pub fn fail_with(&self, method: &str, err: FakeError) {
+        self.fail(method);
+        *self.fail_error.lock().unwrap() = Some(err);
+    }
+
     pub fn calls(&self) -> Vec<Call> {
         self.calls.lock().unwrap().clone()
     }
@@ -159,10 +178,18 @@ impl FakeBoat {
         self.events.lock().unwrap().push(format!("boat.{name}"));
         self.calls.lock().unwrap().push(call);
         if self.fail_method.lock().unwrap().as_deref() == Some(name) {
-            return Err(Error::Boat {
-                status: 500,
-                code: "internal".into(),
-                message: format!("fake {name} failure"),
+            return Err(match self.fail_error.lock().unwrap().clone() {
+                Some(FakeError::Boat { code, message }) => Error::Boat {
+                    status: 500,
+                    code,
+                    message,
+                },
+                Some(FakeError::Http(body)) => Error::Http(body),
+                None => Error::Boat {
+                    status: 500,
+                    code: "internal".into(),
+                    message: format!("fake {name} failure"),
+                },
             });
         }
         Ok(())
@@ -342,11 +369,13 @@ impl T3Cli for FakeT3 {
 }
 
 /// Hands out `GH_TOKEN` for any user and records each user it was asked
-/// for. With `fail` set, it refuses like `gh` with no login.
+/// for. With `fail` set, it refuses like `gh` with no login. With `token`
+/// set, it hands out that token in place of `GH_TOKEN`.
 #[derive(Default)]
 pub struct FakeGitHub {
     pub asked: Mutex<Vec<String>>,
     pub fail: bool,
+    pub token: Option<String>,
 }
 
 impl FakeGitHub {
@@ -363,7 +392,7 @@ impl GitHubToken for FakeGitHub {
                 "gh has no token for {user}: run gh auth login"
             )));
         }
-        Ok(GH_TOKEN.into())
+        Ok(self.token.clone().unwrap_or_else(|| GH_TOKEN.into()))
     }
 }
 

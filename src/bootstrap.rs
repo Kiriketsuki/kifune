@@ -185,8 +185,12 @@ fn up_steps(
         .map_err(|e| {
             // Only a JSON boat error has a code and a message. A body that
             // is not JSON is an `Http` error, and the stats line skips it.
+            // `prepare` cuts and cleans each text before the scrub, so a
+            // huge message costs little and a hidden character cannot
+            // split a secret.
             if let Error::Boat { code, message, .. } = &e {
-                let pair = (secrets.scrub(code), secrets.scrub(message));
+                let clean = |t: &str| secrets.scrub(&events::prepare(t));
+                let pair = (clean(code), clean(message));
                 seen.create_error.replace(Some(pair));
             }
             wrap("create", e, &secrets)

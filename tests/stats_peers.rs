@@ -348,6 +348,10 @@ fn merge_counts_events_after_dropping_lines_this_machine_owns() {
     assert_eq!(all.len(), 3, "the peer copy of a local line is dropped");
     assert_eq!(statuses[0].events, 1);
     assert_eq!(statuses[0].notes[0].code, NoteCode::SharedInstallId);
+    assert_eq!(
+        statuses[0].notes[0].text,
+        "kiwork shares an install id with another machine. kifune dropped 1 lines"
+    );
     assert_eq!(ctx.machine(PEER), "kiwork");
     assert_eq!(ctx.machine(LOCAL), "laptop");
     assert!(ctx.private_owners.contains("example-org"));

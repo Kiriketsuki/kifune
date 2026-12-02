@@ -1,0 +1,186 @@
+//! Cleans the boat error text that an `up` line keeps.
+//!
+//! A boat message can be huge, and it can hold characters that reorder or
+//! hide text in a terminal. `prepare` cuts it to a safe upper bound and
+//! cleans it before any mask runs. `short_text` then masks and cuts it to
+//! the length that the log keeps.
+
+use crate::error::redact;
+
+/// The longest error code or message that an `up` line keeps, in
+/// characters.
+pub const MAX_ERROR_CHARS: usize = 200;
+
+/// The most characters of a raw boat text that kifune cleans and masks.
+/// The bound keeps the scrub and redact passes small for a huge message.
+pub const MAX_RAW_CHARS: usize = 4096;
+
+/// The format (Cf) characters of Unicode 16.0.0, from
+/// `extracted/DerivedGeneralCategory.txt`. Each pair is an inclusive range.
+/// They are invisible, and some of them, such as U+202E, reorder text.
+const FORMAT_RANGES: [(u32, u32); 21] = [
+    (0x00AD, 0x00AD),
+    (0x0600, 0x0605),
+    (0x061C, 0x061C),
+    (0x06DD, 0x06DD),
+    (0x070F, 0x070F),
+    (0x0890, 0x0891),
+    (0x08E2, 0x08E2),
+    (0x180E, 0x180E),
+    (0x200B, 0x200F),
+    (0x202A, 0x202E),
+    (0x2060, 0x2064),
+    (0x2066, 0x206F),
+    (0xFEFF, 0xFEFF),
+    (0xFFF9, 0xFFFB),
+    (0x110BD, 0x110BD),
+    (0x110CD, 0x110CD),
+    (0x13430, 0x1343F),
+    (0x1BCA0, 0x1BCA3),
+    (0x1D173, 0x1D17A),
+    (0xE0001, 0xE0001),
+    (0xE0020, 0xE007F),
+];
+
+/// The line separator (Zl) and the paragraph separator (Zp).
+const LINE_BREAKS: [char; 2] = ['\u{2028}', '\u{2029}'];
+
+fn is_format(c: char) -> bool {
+    let n = u32::from(c);
+    FORMAT_RANGES.iter().any(|&(lo, hi)| (lo..=hi).contains(&n))
+}
+
+/// Cuts `text` to `MAX_RAW_CHARS`, turns each control character (Cc), line
+/// separator (Zl) and paragraph separator (Zp) into a space, and drops
+/// each format character (Cf). Call it before any mask.
+///
+/// The drop runs before the mask, so a format character inside a token
+/// cannot hide the token from the mask. When the cut shortens the text,
+/// `prepare` also drops the last word. That word can be the head of a
+/// token that the cut split, and no mask matches a split token. A secret
+/// never holds whitespace, so a whole token always ends before that word.
+pub fn prepare(text: &str) -> String {
+    let (head, cut) = match text.char_indices().nth(MAX_RAW_CHARS) {
+        Some((at, _)) => (&text[..at], true),
+        None => (text, false),
+    };
+    let clean: String = head
+        .chars()
+        .filter(|&c| !is_format(c))
+        .map(|c| {
+            if c.is_control() || LINE_BREAKS.contains(&c) {
+                ' '
+            } else {
+                c
+            }
+        })
+        .collect();
+    if !cut {
+        return clean;
+    }
+    match clean.rfind(char::is_whitespace) {
+        Some(at) => clean[..at].to_string(),
+        None => String::new(),
+    }
+}
+
+/// Runs `prepare`, then `redact`, then trims the text and cuts it to
+/// `MAX_ERROR_CHARS`. The mask runs before the final cut, so that cut
+/// never splits a token below the length that `redact` matches.
+pub fn short_text(text: &str) -> String {
+    let masked = redact(&prepare(text));
+    masked.trim().chars().take(MAX_ERROR_CHARS).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A fake GitHub token that `redact` masks.
+    fn fake_token() -> String {
+        format!("ghp_{}", "a".repeat(36))
+    }
+
+    #[test]
+    fn format_and_separator_characters_do_not_pass() {
+        let text = "a\u{2028}b\u{2029}c\u{202E}d\u{200B}e\u{2066}f\u{FEFF}g\u{E0041}h\u{AD}i";
+        assert_eq!(short_text(text), "a b cdefghi");
+    }
+
+    #[test]
+    fn control_characters_become_spaces() {
+        assert_eq!(short_text("a\nb\tc\u{1b}[31md"), "a b c [31md");
+    }
+
+    #[test]
+    fn plain_text_passes_unchanged() {
+        assert_eq!(
+            short_text("quota reached: café ünïcode"),
+            "quota reached: café ünïcode"
+        );
+    }
+
+    #[test]
+    fn a_format_character_cannot_hide_a_token_from_the_mask() {
+        let token = fake_token();
+        let hidden = format!("{}\u{200B}{}", &token[..10], &token[10..]);
+        let got = short_text(&format!("bad key {hidden} end"));
+        assert_eq!(got, "bad key *** end");
+    }
+
+    #[test]
+    fn a_short_text_is_not_cut_by_prepare() {
+        let text = "x".repeat(MAX_RAW_CHARS);
+        assert_eq!(prepare(&text), text);
+    }
+
+    #[test]
+    fn the_raw_cut_drops_the_split_word() {
+        let text = format!("{} {}", "w".repeat(MAX_RAW_CHARS - 10), "y".repeat(20));
+        let got = prepare(&text);
+        assert_eq!(got, "w".repeat(MAX_RAW_CHARS - 10));
+    }
+
+    #[test]
+    fn a_long_text_with_no_space_is_dropped() {
+        assert_eq!(prepare(&"z".repeat(MAX_RAW_CHARS + 1)), "");
+    }
+
+    /// Leading blanks shrink to nothing under `trim`. The split token head
+    /// would then land inside the kept 200 characters.
+    #[test]
+    fn a_token_split_after_blank_lead_does_not_leak() {
+        let token = fake_token();
+        let lead = "\n".repeat(MAX_RAW_CHARS - 12);
+        let got = short_text(&format!("{lead}{token} tail"));
+        assert!(!got.contains("ghp_"), "{got:?}");
+        assert!(!got.contains("aaaa"), "{got:?}");
+    }
+
+    /// Each masked token shrinks to `***`. The split token head would then
+    /// move inside the kept 200 characters.
+    #[test]
+    fn a_token_split_after_many_masks_does_not_leak() {
+        let split_at = MAX_RAW_CHARS - 12;
+        let mut text = String::new();
+        while text.len() < split_at - 300 {
+            text.push_str(&format!("ghp_{} ", "a".repeat(200)));
+        }
+        let fill = split_at - text.len() - "ghp_ ".len();
+        text.push_str(&format!("ghp_{} ", "a".repeat(fill)));
+        assert_eq!(text.len(), split_at);
+        text.push_str(&fake_token());
+        let got = short_text(&text);
+        assert!(!got.contains("ghp_"), "{got:?}");
+        assert!(!got.contains('a'), "{got:?}");
+    }
+
+    #[test]
+    fn a_huge_message_is_cut_and_masked() {
+        let token = fake_token();
+        let text = format!("{token} {}", "word ".repeat(100_000));
+        let got = short_text(&text);
+        assert!(got.starts_with("*** word"), "{got}");
+        assert_eq!(got.chars().count(), MAX_ERROR_CHARS);
+    }
+}

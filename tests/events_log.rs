@@ -5,6 +5,7 @@ mod bootstrap_support;
 
 use bootstrap_support::*;
 use kifune::bootstrap::{self, DownReason, Why};
+use kifune::config::Config;
 use kifune::events::{self, Body, CostSource, Down, Event, Up};
 use kifune::state::{self, Entry};
 use serde_json::json;
@@ -235,6 +236,110 @@ fn failed_create_logs_the_boat_error_code_and_message() {
     assert_eq!(u.failed_step.as_deref(), Some("create"));
     assert_eq!(u.error_code.as_deref(), Some("internal"));
     assert_eq!(u.error_message.as_deref(), Some("fake create failure"));
+}
+
+#[test]
+fn a_non_json_create_failure_logs_no_boat_error() {
+    let rig = Rig::new(signin_off_config());
+    rig.boat
+        .fail_with("create", FakeError::Http("<html>bad gateway</html>".into()));
+    assert!(rig.up("octo-user/sample-repo", None).is_err());
+    let u = &ups(&rig.tmp)[0];
+    assert_eq!(u.failed_step.as_deref(), Some("create"));
+    assert_eq!(
+        (u.error_code.as_deref(), u.error_message.as_deref()),
+        (None, None)
+    );
+    assert!(!raw_log(&rig.tmp).contains("bad gateway"));
+}
+
+/// A fake sign-in token that no `redact` rule matches, so only the literal
+/// scrub of the sign-in token can mask it.
+const PLAIN_TOKEN: &str = "plain-fake-signin-value-77";
+
+fn signin_rig(token: &str) -> Rig {
+    let mut rig = Rig::new(Config {
+        gh_signin: true,
+        ..signin_off_config()
+    });
+    rig.gh.token = Some(token.into());
+    rig
+}
+
+fn fail_create(rig: &Rig, code: &str, message: &str) -> Up {
+    rig.boat.fail_with(
+        "create",
+        FakeError::Boat {
+            code: code.into(),
+            message: message.into(),
+        },
+    );
+    assert!(rig.up("octo-user/sample-repo", None).is_err());
+    ups(&rig.tmp).remove(0)
+}
+
+fn raw_log(tmp: &TempStore) -> String {
+    std::fs::read_to_string(events::path(&tmp.store)).unwrap()
+}
+
+#[test]
+fn the_signin_token_in_a_boat_message_is_masked() {
+    for token in [GH_TOKEN, PLAIN_TOKEN] {
+        let rig = signin_rig(token);
+        let u = fail_create(
+            &rig,
+            "bad_request",
+            &format!("token {token} is not allowed"),
+        );
+        assert_eq!(
+            u.error_message.as_deref(),
+            Some("token *** is not allowed"),
+            "{token}"
+        );
+        assert!(!raw_log(&rig.tmp).contains(token), "{token}");
+    }
+}
+
+#[test]
+fn the_signin_token_in_a_boat_code_is_masked() {
+    let rig = signin_rig(PLAIN_TOKEN);
+    let u = fail_create(&rig, &format!("code_{PLAIN_TOKEN}"), "boom");
+    assert_eq!(u.error_code.as_deref(), Some("code_***"));
+    assert!(!raw_log(&rig.tmp).contains(PLAIN_TOKEN));
+}
+
+/// A format character inside the token must not hide it from the literal
+/// scrub. The clean step drops it before the scrub runs.
+#[test]
+fn a_format_character_cannot_hide_the_signin_token() {
+    let rig = signin_rig(PLAIN_TOKEN);
+    let (head, tail) = PLAIN_TOKEN.split_at(8);
+    let u = fail_create(
+        &rig,
+        "bad_request",
+        &format!("bad {head}\u{200B}{tail} end"),
+    );
+    assert_eq!(u.error_message.as_deref(), Some("bad *** end"));
+    assert!(!raw_log(&rig.tmp).contains(tail));
+}
+
+/// The pre-cut splits the token. The split head must not reach the log,
+/// even after the leading blanks shrink away under `trim`.
+#[test]
+fn a_huge_message_cannot_leak_a_split_signin_token() {
+    let rig = signin_rig(PLAIN_TOKEN);
+    let lead = "\n".repeat(events::MAX_RAW_CHARS - 10);
+    let u = fail_create(&rig, "bad_request", &format!("{lead}{PLAIN_TOKEN} tail"));
+    assert_eq!(u.error_message, None);
+    assert!(!raw_log(&rig.tmp).contains(&PLAIN_TOKEN[..10]));
+}
+
+#[test]
+fn a_blank_boat_code_is_not_logged() {
+    let rig = Rig::new(signin_off_config());
+    let u = fail_create(&rig, " \t ", "quota reached");
+    assert_eq!(u.error_code, None);
+    assert_eq!(u.error_message.as_deref(), Some("quota reached"));
 }
 
 #[test]
