@@ -32,6 +32,34 @@ const LINE_BREAKS: [char; 2] = ['\u{2028}', '\u{2029}'];
 /// token that the cut split, and no mask matches a split token. A secret
 /// never holds whitespace, so a whole token always ends before that word.
 pub fn prepare(text: &str) -> String {
+    clean(text, false)
+}
+
+/// Runs `prepare`, but keeps each line feed, so a multi-line error such
+/// as an exec stderr tail stays readable. Each other control character
+/// still turns into a space, so a carriage return cannot overwrite a
+/// line in a terminal.
+pub fn prepare_lines(text: &str) -> String {
+    clean(text, true)
+}
+
+/// Runs `prepare_lines`, then `redact`, then trims the text. kifune uses
+/// it for an error line that it prints or returns as a whole.
+pub fn clean_text(text: &str) -> String {
+    redact(&prepare_lines(text)).trim().to_string()
+}
+
+/// Drops each character that `guard::is_invisible` names, except the
+/// control characters, which JSON escapes. It does not cut the text.
+/// kifune uses it for exec output, which must keep its form, its line
+/// feeds and its length.
+pub fn drop_invisible(text: &str) -> String {
+    text.chars()
+        .filter(|c| c.is_control() || !is_invisible(*c))
+        .collect()
+}
+
+fn clean(text: &str, keep_lf: bool) -> String {
     let (head, cut) = match text.char_indices().nth(MAX_RAW_CHARS) {
         Some((at, _)) => (&text[..at], true),
         None => (text, false),
@@ -39,7 +67,9 @@ pub fn prepare(text: &str) -> String {
     let clean: String = head
         .chars()
         .filter_map(|c| {
-            if c.is_control() || LINE_BREAKS.contains(&c) {
+            if keep_lf && c == '\n' {
+                Some(c)
+            } else if c.is_control() || LINE_BREAKS.contains(&c) {
                 Some(' ')
             } else if is_invisible(c) {
                 None
@@ -99,6 +129,23 @@ mod tests {
             let got = short_text(&format!("a{c}b"));
             assert_eq!(got, "ab", "U+{:04X}", u32::from(c));
         }
+    }
+
+    #[test]
+    fn prepare_lines_keeps_only_the_line_feed() {
+        assert_eq!(prepare_lines("a\nb\rc\u{2028}d\u{202E}e"), "a\nb c de");
+    }
+
+    #[test]
+    fn clean_text_masks_a_split_token_and_trims() {
+        let token = fake_token();
+        let hidden = format!("{}\u{034F}{}", &token[..10], &token[10..]);
+        assert_eq!(clean_text(&format!("  bad {hidden}\n")), "bad ***");
+    }
+
+    #[test]
+    fn drop_invisible_keeps_controls_and_drops_format_characters() {
+        assert_eq!(drop_invisible("a\n\tb\u{200B}c\u{202E}d"), "a\n\tbcd");
     }
 
     #[test]

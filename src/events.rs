@@ -31,7 +31,9 @@ pub use log::{
     read_dir, record,
 };
 pub use machine::Machine;
-pub use text::{MAX_ERROR_CHARS, MAX_RAW_CHARS, prepare, short_text};
+pub use text::{
+    MAX_ERROR_CHARS, MAX_RAW_CHARS, clean_text, drop_invisible, prepare, prepare_lines, short_text,
+};
 
 /// The schema version of each line.
 pub const EVENT_VERSION: u32 = 1;

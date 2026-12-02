@@ -24,7 +24,7 @@ mod step;
 mod teardown;
 mod timing;
 
-use step::{Secrets, wrap, wrap_remote};
+use step::{Secrets, wrap};
 use timing::StepTimer;
 
 pub use events::DownReason;
@@ -102,7 +102,7 @@ pub fn print_outcome(
         crate::stderr_line!(
             "kifune: cannot delete {} after the failed write: {}",
             outcome.sandbox_id,
-            crate::error::redact(&down.to_string())
+            events::clean_text(&down.to_string())
         );
     }
     Err(Error::Io(e))
@@ -254,7 +254,7 @@ fn up_steps(
                 let pair = (clean(code), clean(message));
                 seen.create_error.replace(Some(pair));
             }
-            wrap_remote("create", e, &secrets)
+            wrap("create", e, &secrets)
         })?;
     seen.sandbox_id.replace(Some(sandbox.id.clone()));
     let mut run = provision::Run {
@@ -300,7 +300,9 @@ fn log_explicit(
 /// ANSI escapes, then cuts it to `MAX_REASON_CHARS`. The mask runs before
 /// the cut, so a cut cannot leave part of a token unmasked.
 fn log_safe_reason(reason: &str) -> String {
-    guard::clean_reason(&crate::error::redact(reason))
+    // The clean step runs first, so an invisible character inside a token
+    // cannot hide it from `redact`.
+    crate::error::redact(&guard::clean_reason(reason))
         .chars()
         .take(events::MAX_REASON_CHARS)
         .collect()
@@ -386,6 +388,15 @@ pub fn check_sandbox_id(id: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The clean step must run before `redact`, so a split token is still
+    /// a token when the mask looks at it.
+    #[test]
+    fn a_split_token_in_the_reason_is_masked() {
+        let token = format!("ghp_{}", "a".repeat(36));
+        let reason = format!("run {}\u{200B}{} now", &token[..10], &token[10..]);
+        assert_eq!(log_safe_reason(&reason), "run *** now");
+    }
 
     #[test]
     fn git_ref_rule() {

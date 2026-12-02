@@ -529,3 +529,70 @@ fn an_open_stdout_keeps_the_sandbox() {
     assert!(line.contains(SANDBOX_ID) && line.ends_with('\n'), "{line}");
     assert!(rig.deletes().is_empty());
 }
+
+/// A sign-in token that no `redact` rule matches, so only the literal
+/// scrub can mask it.
+const PLAIN_TOKEN: &str = "plain-fake-signin-value-77";
+
+/// Every step error gets the clean step of #57, not only `create` (#71).
+#[test]
+fn an_invisible_character_cannot_hide_the_token_in_a_wait_ready_error() {
+    let mut rig = Rig::new(test_config());
+    rig.gh.token = Some(PLAIN_TOKEN.into());
+    let (head, tail) = PLAIN_TOKEN.split_at(8);
+    rig.boat.fail_with(
+        "get",
+        FakeError::Boat {
+            code: "bad_state".into(),
+            message: format!("bad {head}\u{200B}{tail} \u{202E}end"),
+        },
+    );
+    let (step, detail) = step_error(rig.up("octo-user/sample-repo", None).unwrap_err());
+    assert_eq!(step, "wait-ready");
+    assert!(detail.contains("bad *** end"), "{detail}");
+    assert!(!detail.contains(tail), "{detail}");
+    assert!(!detail.contains('\u{202E}'), "{detail}");
+}
+
+/// The rollback error is boat text too, so it gets the clean step.
+#[test]
+fn an_invisible_character_cannot_hide_the_token_in_a_rollback_error() {
+    let mut rig = Rig::new(test_config());
+    rig.gh.token = Some(PLAIN_TOKEN.into());
+    let (head, tail) = PLAIN_TOKEN.split_at(8);
+    rig.boat
+        .on_exec("t3.codes/install.sh", failed(1, "", "boom"));
+    rig.boat.fail_with(
+        "delete",
+        FakeError::Boat {
+            code: "busy".into(),
+            message: format!("held by {head}\u{200B}{tail} \u{202E}end"),
+        },
+    );
+    let (_, detail) = step_error(rig.up("octo-user/sample-repo", None).unwrap_err());
+    let (_, rollback) = detail
+        .split_once("Rollback failed: ")
+        .expect("rollback half");
+    assert!(rollback.contains("held by *** end"), "{rollback}");
+    assert!(!detail.contains(tail), "{detail}");
+    assert!(!detail.contains('\u{202E}'), "{detail}");
+}
+
+/// A huge step error must not push the rollback failure out of the cut.
+/// That half says that the sandbox may still be alive.
+#[test]
+fn a_huge_step_error_keeps_the_rollback_failure() {
+    let rig = Rig::new(test_config());
+    let huge = format!("{}\nboom at the end", "noise ".repeat(5000));
+    rig.boat
+        .on_exec("t3.codes/install.sh", failed(1, "", &huge));
+    rig.boat.fail("delete");
+    let (step, detail) = step_error(rig.up("octo-user/sample-repo", None).unwrap_err());
+    assert_eq!(step, "install-t3");
+    let (head, rollback) = detail
+        .split_once(". Rollback failed: ")
+        .expect("both halves");
+    assert!(head.ends_with("boom at the end"), "{head}");
+    assert!(rollback.starts_with("boat API error"), "{rollback}");
+    assert!(detail.chars().count() <= 2 * 1000 + 20, "{}", detail.len());
+}

@@ -12,7 +12,8 @@ use std::time::Duration;
 use crate::boat::BoatApi;
 use crate::commands::reap::{ReapDeps, reap_once};
 use crate::config::Config;
-use crate::error::{Result, redact};
+use crate::error::Result;
+use crate::events::clean_text;
 use crate::github::{GhCli, GitHubToken};
 use crate::reaper;
 use crate::state::Store;
@@ -130,7 +131,9 @@ fn reap_tick(ctx: &Ctx) {
     };
     match catch_unwind(AssertUnwindSafe(|| reap_once(&deps))) {
         Ok(Ok(_)) => {}
-        Ok(Err(e)) => crate::stderr_line!("kifune reaper: pass failed: {}", redact(&e.to_string())),
+        Ok(Err(e)) => {
+            crate::stderr_line!("kifune reaper: pass failed: {}", clean_text(&e.to_string()))
+        }
         Err(_) => crate::stderr_line!("kifune reaper: pass panicked"),
     }
 }

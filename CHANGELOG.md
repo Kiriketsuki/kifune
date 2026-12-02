@@ -8,6 +8,19 @@ All notable changes to kifune are listed here. The format follows
 
 ### Fixed
 
+- Every step error of `up`, the rollback error, the `down` and `reap`
+  error lines, the final error print and each MCP error reply now get
+  the clean step of #57. kifune drops each invisible character before
+  the scrub, so a character such as U+200B cannot split a secret past
+  the mask, and a bidi mark cannot reorder the terminal text. A step
+  error is cut to 1000 characters. An exec error keeps its line breaks
+  and the end of each output tail. kifune cleans and masks each tail
+  before it cuts it, so a cut cannot part a mask key from its value.
+  The rollback failure keeps its own room, so a long step error cannot
+  hide it. An MCP error reply cleans each error, not the whole reply, so
+  a `boat_down` report stays valid JSON and a failed `boat_exec` keeps
+  its whole output. The `--explicit` reason is cleaned before the mask
+  (#71).
 - kifune kills the process group of a hung `gh` on SIGTERM and SIGHUP
   too, not only on SIGINT. It reads each old signal disposition before
   it installs its handler, so a `nohup` run keeps SIGHUP and SIGINT

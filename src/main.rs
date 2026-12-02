@@ -4,7 +4,7 @@
 use std::ffi::OsString;
 
 use kifune::boat::HttpBoat;
-use kifune::error::redact;
+use kifune::events::clean_text;
 use kifune::events::{OUTCOME_WORDS, Outcome};
 use kifune::mcp::{self, Ctx};
 use kifune::state::Store;
@@ -176,9 +176,9 @@ fn real_main() -> i32 {
             e.exit_code()
         }
         Err(e) => {
-            // Every error string goes through redact, so a key or token in
+            // Every error string goes through clean_text, so a key or token in
             // an upstream message never reaches the terminal.
-            kifune::stderr_line!("kifune: {}", redact(&e.to_string()));
+            kifune::stderr_line!("kifune: {}", clean_text(&e.to_string()));
             if matches!(e, Error::Usage(_)) {
                 kifune::stderr_line!("\n{USAGE}");
             }

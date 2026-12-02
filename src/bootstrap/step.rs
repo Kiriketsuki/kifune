@@ -1,7 +1,8 @@
 //! Runs one remote step and turns any failure into `Error::Step`.
 //!
-//! Every detail text passes through `Secrets::scrub`, which masks the
-//! GitHub token, the pairing credential and anything `redact` knows.
+//! Every detail text passes through `clean_detail`. It drops invisible
+//! characters, then `Secrets::scrub` masks the GitHub token, the pairing
+//! credential and anything `redact` knows, then it cuts the text.
 
 use std::collections::BTreeMap;
 
@@ -14,10 +15,15 @@ const TAIL_LINES: usize = 20;
 
 const MASK: &str = "***";
 
-/// The longest detail, in characters, that `wrap_remote` keeps. A boat
+/// The longest detail, in characters, that a step error keeps. A boat
 /// message can be huge, and the full text reached the terminal and the MCP
 /// reply before this bound.
 pub const MAX_DETAIL_CHARS: usize = 1000;
+
+/// The most characters of each output tail that a failed exec shows. Two
+/// tails and the status fit in `MAX_DETAIL_CHARS`, so the head cut of the
+/// detail never drops the last lines of a tail.
+const MAX_TAIL_CHARS: usize = 450;
 
 /// The secret values of one `up` run. The struct has no `Debug`, so the
 /// values cannot print through `{:?}`.
@@ -48,40 +54,85 @@ pub enum Show {
     StderrOnly,
 }
 
-/// Builds a step error with a scrubbed detail.
+/// Cleans, scrubs and cuts one error text for a step error.
+///
+/// The clean step runs before the scrub. So an invisible character inside
+/// a secret cannot split it past the literal scrub, and a bidi mark cannot
+/// reorder the text in a terminal. With `keep_lines`, each line feed stays,
+/// so an exec tail stays readable. The cut to `MAX_DETAIL_CHARS` runs
+/// after the scrub, so it never splits a secret before the scrub sees it.
+pub fn clean_detail(text: &str, secrets: &Secrets, keep_lines: bool) -> String {
+    let clean = if keep_lines {
+        events::prepare_lines(text)
+    } else {
+        events::prepare(text)
+    };
+    let masked = secrets.scrub(&clean);
+    masked.trim().chars().take(MAX_DETAIL_CHARS).collect()
+}
+
+/// Builds a step error with a clean detail. The detail keeps its line
+/// feeds.
 pub fn fail(step: &str, detail: &str, secrets: &Secrets) -> Error {
     Error::Step {
         step: step.to_string(),
-        detail: secrets.scrub(detail),
+        detail: clean_detail(detail, secrets, true),
     }
 }
 
 /// Wraps any error as a step error. A `Step` error from a helper, such as
-/// `wait_ready`, keeps its detail and takes the name of this step.
+/// `wait_ready`, keeps its lines and takes the name of this step. Any
+/// other error is one line of API or tool text, so the clean step turns
+/// each line break in it into a space.
 pub fn wrap(step: &str, err: Error, secrets: &Secrets) -> Error {
-    let detail = match err {
-        Error::Step { detail, .. } => detail,
-        other => other.to_string(),
+    let (detail, keep_lines) = match err {
+        Error::Step { detail, .. } => (detail, true),
+        other => (other.to_string(), false),
     };
-    fail(step, &detail, secrets)
-}
-
-/// Wraps an error whose text comes from a remote service, such as the boat
-/// create error. `events::prepare` cuts the text and drops each invisible
-/// and control character before the scrub. So an invisible character
-/// inside a secret cannot split it past the literal scrub, and a bidi mark
-/// cannot reorder the text in a terminal. The detail is then cut to
-/// `MAX_DETAIL_CHARS`. The cut runs after the scrub, so it never splits a
-/// secret before the scrub sees it.
-pub fn wrap_remote(step: &str, err: Error, secrets: &Secrets) -> Error {
-    let detail = match err {
-        Error::Step { detail, .. } => detail,
-        other => other.to_string(),
-    };
-    let masked = secrets.scrub(&events::prepare(&detail));
     Error::Step {
         step: step.to_string(),
-        detail: masked.trim().chars().take(MAX_DETAIL_CHARS).collect(),
+        detail: clean_detail(&detail, secrets, keep_lines),
+    }
+}
+
+/// Keeps the last `max` characters of `text`, from the start of a line.
+/// When the cut shortens the text, it drops the first, partial line. A
+/// mask key such as `pairing_code:` and its value share a line, so the
+/// window never keeps a value without its key. With no line feed in the
+/// window, nothing stays.
+fn last_whole_lines(text: &str, max: usize) -> String {
+    let count = text.chars().count();
+    if count <= max {
+        return text.to_string();
+    }
+    let kept: String = text.chars().skip(count - max).collect();
+    match kept.find('\n') {
+        Some(at) => kept[at + 1..].to_string(),
+        None => String::new(),
+    }
+}
+
+/// Cleans and scrubs the last lines of one exec output, then cuts it to
+/// `MAX_TAIL_CHARS`. The scrub runs before that cut, so the cut cannot
+/// split a secret or part a mask key from its value. The raw window before
+/// the clean keeps whole lines only, for the same reason.
+fn clean_tail(text: &str, secrets: &Secrets) -> String {
+    let window = last_whole_lines(&tail(text, TAIL_LINES), events::MAX_RAW_CHARS);
+    let masked = secrets.scrub(&events::prepare_lines(&window));
+    last_chars(masked.trim(), MAX_TAIL_CHARS)
+}
+
+/// Keeps the last `max` characters of `text`. When the cut shortens the
+/// text, it also drops the first word, so the text starts on a word.
+fn last_chars(text: &str, max: usize) -> String {
+    let count = text.chars().count();
+    if count <= max {
+        return text.to_string();
+    }
+    let kept: String = text.chars().skip(count - max).collect();
+    match kept.find(char::is_whitespace) {
+        Some(at) => kept[at..].trim_start().to_string(),
+        None => String::new(),
     }
 }
 
@@ -92,8 +143,9 @@ pub fn tail(text: &str, n: usize) -> String {
     lines[start..].join("\n")
 }
 
-/// Describes a failed exec: the exit code or the timeout, then the output tails.
-pub fn exec_detail(out: &ExecResult, show: Show) -> String {
+/// Describes a failed exec: the exit code or the timeout, then the output
+/// tails. Each tail is clean and scrubbed with `secrets` before its cut.
+pub fn exec_detail(out: &ExecResult, show: Show, secrets: &Secrets) -> String {
     let status = match (out.timed_out, out.exit_code) {
         (true, _) => "timed out".to_string(),
         (false, Some(code)) => format!("exit code {code}"),
@@ -101,10 +153,10 @@ pub fn exec_detail(out: &ExecResult, show: Show) -> String {
     };
     let mut parts = vec![status];
     if !out.stderr.trim().is_empty() {
-        parts.push(format!("stderr: {}", tail(&out.stderr, TAIL_LINES)));
+        parts.push(format!("stderr: {}", clean_tail(&out.stderr, secrets)));
     }
     if show == Show::Both && !out.stdout.trim().is_empty() {
-        parts.push(format!("stdout: {}", tail(&out.stdout, TAIL_LINES)));
+        parts.push(format!("stdout: {}", clean_tail(&out.stdout, secrets)));
     }
     parts.join(". ")
 }
@@ -150,7 +202,7 @@ pub fn run(
         .exec(id, &req)
         .map_err(|err| wrap(e.step, err, secrets))?;
     if out.timed_out || out.exit_code != Some(0) {
-        return Err(fail(e.step, &exec_detail(&out, e.show), secrets));
+        return Err(fail(e.step, &exec_detail(&out, e.show, secrets), secrets));
     }
     Ok(out)
 }
@@ -185,11 +237,104 @@ mod tests {
             ..ExecResult::default()
         };
         assert_eq!(
-            exec_detail(&out, Show::StderrOnly),
+            exec_detail(&out, Show::StderrOnly, &Secrets::default()),
             "exit code 1. stderr: boom"
         );
-        let both = exec_detail(&out, Show::Both);
+        let both = exec_detail(&out, Show::Both, &Secrets::default());
         assert!(both.contains("stdout: secret json"), "{both}");
+    }
+
+    #[test]
+    fn fail_drops_a_split_secret_and_keeps_lines() {
+        let mut s = Secrets::default();
+        s.add("plain-fake-signin-value-77");
+        let detail = "line1\r\nbad plain-fake\u{200B}-signin-value-77 \u{202E}end";
+        match fail("settings", detail, &s) {
+            Error::Step { detail, .. } => assert_eq!(detail, "line1 \nbad *** end"),
+            other => panic!("{other}"),
+        }
+    }
+
+    #[test]
+    fn wrap_flattens_an_api_error() {
+        let err = Error::Boat {
+            status: 500,
+            code: "internal".into(),
+            message: "a\nb\u{FEFF}c".into(),
+        };
+        match wrap("host", err, &Secrets::default()) {
+            Error::Step { step, detail } => {
+                assert_eq!(step, "host");
+                assert_eq!(detail, "boat API error 500 internal: a bc");
+            }
+            other => panic!("{other}"),
+        }
+    }
+
+    #[test]
+    fn a_huge_step_detail_is_cut() {
+        let detail = "word ".repeat(10_000);
+        match fail("install-t3", &detail, &Secrets::default()) {
+            Error::Step { detail, .. } => {
+                assert_eq!(detail.chars().count(), MAX_DETAIL_CHARS);
+            }
+            other => panic!("{other}"),
+        }
+    }
+
+    /// Long lines must not push the last lines of a tail out of the cut.
+    #[test]
+    fn exec_detail_keeps_the_end_of_each_long_tail() {
+        let long = |last: &str| format!("{}\n{last}", "x ".repeat(2000));
+        let out = ExecResult {
+            exit_code: Some(1),
+            stdout: long("stdout end"),
+            stderr: long("stderr end"),
+            ..ExecResult::default()
+        };
+        match fail(
+            "install-t3",
+            &exec_detail(&out, Show::Both, &Secrets::default()),
+            &Secrets::default(),
+        ) {
+            Error::Step { detail, .. } => {
+                assert!(detail.starts_with("exit code 1. stderr: "), "{detail}");
+                assert!(detail.contains("stderr end. stdout: "), "{detail}");
+                assert!(detail.ends_with("stdout end"), "{detail}");
+            }
+            other => panic!("{other}"),
+        }
+    }
+
+    /// The cut falls between a mask key and its value. The scrub must run
+    /// first, or the value passes with no key in front of it.
+    #[test]
+    fn a_tail_cut_cannot_part_a_pairing_code_from_its_key() {
+        let value = "PAIRVALUE7731";
+        for pad in 0..40 {
+            let stderr = format!("pairing_code: {value} {}", "z ".repeat(215 + pad));
+            let out = ExecResult {
+                exit_code: Some(1),
+                stderr,
+                ..ExecResult::default()
+            };
+            let detail = exec_detail(&out, Show::Both, &Secrets::default());
+            assert!(!detail.contains("VALUE7731"), "pad {pad}: {detail}");
+        }
+    }
+
+    #[test]
+    fn a_raw_window_keeps_whole_lines_only() {
+        assert_eq!(last_whole_lines("ab\ncd", 10), "ab\ncd");
+        assert_eq!(last_whole_lines("key: value\nnext", 8), "next");
+        assert_eq!(last_whole_lines("key: value", 5), "");
+    }
+
+    #[test]
+    fn last_chars_drops_the_split_first_word() {
+        assert_eq!(last_chars("short", 10), "short");
+        assert_eq!(last_chars("secretvalue tail end", 12), "tail end");
+        assert_eq!(last_chars("nospaceatall", 4), "");
     }
 
     #[test]
