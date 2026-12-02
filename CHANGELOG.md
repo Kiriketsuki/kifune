@@ -39,6 +39,9 @@ All notable changes to kifune are listed here. The format follows
 - The README banner now shows an engraved coast with a copper moon,
   cut wave lines and a wake behind the boat. The SVG stops its
   animation when the reader asks for reduced motion (#82).
+- `docs/showcase/audio/` holds Harbour Radio, an offline page that plays
+  a `kifune stats --export` file as music. Each sandbox is a boat with
+  its own motifs. The page loads nothing from the network (#89).
 
 ## [0.4.1] - 2026-12-02
 

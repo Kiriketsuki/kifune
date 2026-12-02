@@ -529,3 +529,7 @@ field raises `schema`. A new field does not.
 ## Voyage atlas
 
 Open the [offline passage atlas](showcase/README.md) to explore a local `kifune stats --export` file as a fleet chart and board individual voyages.
+
+## Harbour Radio
+
+Open [Harbour Radio](showcase/audio/README.md) to hear a local `kifune stats --export` file as music. Each sandbox is a boat, and each step, job and teardown plays its own motif.
