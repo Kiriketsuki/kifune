@@ -353,3 +353,52 @@ fn the_first_config_load_writes_the_record_before_any_up() {
     assert_eq!(out.status.code(), Some(2), "{err}");
     assert!(err.contains("kifune approve --owners"), "{err}");
 }
+
+#[test]
+fn a_record_of_an_unknown_version_refuses_every_repo() {
+    let rig = Rig::new(MOVED_FILE);
+    std::fs::write(
+        owners::path(&rig.store()),
+        r#"{"version": 2, "explicit_owners": []}"#,
+    )
+    .unwrap();
+    let cfg = rig.resolve(&[], &[]);
+    let err = rig.authorize(&cfg, "octo-user/sample-repo").unwrap_err();
+    assert!(err.to_string().contains("version 2"), "{err}");
+}
+
+#[test]
+fn a_record_entry_in_upper_case_still_matches() {
+    let rig = Rig::new(MOVED_FILE);
+    std::fs::write(
+        owners::path(&rig.store()),
+        r#"{"version": 1, "explicit_owners": ["Example-Org"]}"#,
+    )
+    .unwrap();
+    let cfg = rig.resolve(&[], &[]);
+    assert_owner_refused(rig.authorize(&cfg, "example-org/sample-repo"));
+    assert_eq!(rig.recorded(), ["example-org"]);
+}
+
+/// A read error, not a parse error: the record path is a directory.
+#[test]
+fn an_unreadable_record_refuses_every_repo() {
+    let rig = Rig::new(MOVED_FILE);
+    std::fs::create_dir_all(owners::path(&rig.store())).unwrap();
+    let cfg = rig.resolve(&[], &[]);
+    assert!(rig.authorize(&cfg, "octo-user/sample-repo").is_err());
+    assert!(owners::load(&rig.store()).is_err());
+}
+
+#[cfg(unix)]
+#[test]
+fn the_record_file_is_private() {
+    use std::os::unix::fs::PermissionsExt;
+    let rig = Rig::new(EXPLICIT_FILE);
+    let _ = rig.authorize(&rig.resolve(&[], &[]), "octo-user/sample-repo");
+    let mode = std::fs::metadata(owners::path(&rig.store()))
+        .unwrap()
+        .permissions()
+        .mode();
+    assert_eq!(mode & 0o777, 0o600);
+}

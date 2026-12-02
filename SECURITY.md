@@ -49,10 +49,18 @@ same OS user as kifune:
 - The agent can write `grants.json` in the kifune data directory itself.
 - The agent can start `kifune approve` under a pseudo terminal that it
   controls, and type the answer.
+- The cheapest route is `KIFUNE_HOME`. It moves both the config dir and
+  the data dir. An agent that points it at a new dir gets its own config
+  file and an empty record, and never touches the real config. On Windows
+  and macOS the boat API key comes from the OS credential store, which
+  `KIFUNE_HOME` does not move, so `up` still works there.
+  `KIFUNE_BOAT_API_KEY` gives the key on every platform.
 - The agent can edit the config file and delete or rewrite `owners.json`
-  in the same step. It can also point `KIFUNE_HOME` at a dir with its own
-  config file, which gives the same result. The record raises the cost of
-  an owner list change, as the grant does. It is not a boundary.
+  in the same step.
+- `kifune uninstall --yes` deletes the record with no terminal. A later
+  `kifune init` then starts with no record.
+- The record raises the cost of an owner list change, as the grant does.
+  It is not a boundary.
 - Every command that loads the config writes the record when it is
   missing, and the MCP server does so at start. A file edit before the
   first such command after the upgrade to this check is not caught,

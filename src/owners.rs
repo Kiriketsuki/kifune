@@ -46,17 +46,33 @@ pub fn path(store: &Store) -> PathBuf {
     store.dir().join(OWNERS_FILE)
 }
 
-/// Reads the record. A missing file gives `None`. A corrupt file is an
-/// error, so a broken record never reads as an empty one.
+/// Reads the record. A missing file gives `None`. A corrupt file, a read
+/// error or an unknown version is an error, so a broken record never reads
+/// as an empty one. Every entry comes back in lower case.
 pub fn load(store: &Store) -> Result<Option<Record>> {
     let p = path(store);
-    match fs::read_to_string(&p) {
-        Ok(text) => serde_json::from_str(&text)
-            .map(Some)
-            .map_err(|e| Error::Config(format!("{} is not valid: {e}", p.display()))),
-        Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
-        Err(e) => Err(e.into()),
+    let text = match fs::read_to_string(&p) {
+        Ok(text) => text,
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e.into()),
+    };
+    let record: Record = serde_json::from_str(&text)
+        .map_err(|e| Error::Config(format!("{} is not valid: {e}", p.display())))?;
+    if record.version != SCHEMA_VERSION {
+        return Err(Error::Config(format!(
+            "{} has version {}, and this kifune reads only version {SCHEMA_VERSION}",
+            p.display(),
+            record.version
+        )));
     }
+    Ok(Some(Record {
+        version: record.version,
+        explicit_owners: record
+            .explicit_owners
+            .iter()
+            .map(|o| o.to_ascii_lowercase())
+            .collect(),
+    }))
 }
 
 /// The refusal for a repo whose owner left `explicit_owners` without a
