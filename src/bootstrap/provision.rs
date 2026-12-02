@@ -92,7 +92,7 @@ impl Run<'_> {
             crate::stderr_line!(
                 "kifune: cannot save the ready time of {}: {}",
                 self.id,
-                crate::error::redact(&e.to_string())
+                crate::events::clean_text(&e.to_string())
             );
         }
         Ok(UpOutcome {
@@ -118,17 +118,19 @@ impl Run<'_> {
         let Err(rb) = teardown(d.boat, d.t3, d.store, &self.id, env_id, &why) else {
             return err;
         };
-        let rb_text = self.secrets.scrub(&rb.to_string());
-        match err {
-            Error::Step { step, detail } => Error::Step {
-                step,
-                detail: format!("{detail}. Rollback failed: {rb_text}"),
-            },
-            other => fail(
-                "rollback",
-                &format!("{other}. Rollback failed: {rb_text}"),
-                &self.secrets,
+        // Each half gets its own clean and cut. A cut of the joined text
+        // could drop the half that says the sandbox is still alive.
+        let rb_text = step::clean_detail(&rb.to_string(), &self.secrets, false);
+        let (step, detail) = match err {
+            Error::Step { step, detail } => (step, detail),
+            other => (
+                "rollback".to_string(),
+                step::clean_detail(&other.to_string(), &self.secrets, false),
             ),
+        };
+        Error::Step {
+            step,
+            detail: format!("{detail}. Rollback failed: {rb_text}"),
         }
     }
 
@@ -315,7 +317,11 @@ impl Run<'_> {
         if !out.timed_out && out.exit_code == Some(0) {
             return Ok(None);
         }
-        Ok(Some(step::exec_detail(&out, Show::StderrOnly)))
+        Ok(Some(step::exec_detail(
+            &out,
+            Show::StderrOnly,
+            &self.secrets,
+        )))
     }
 
     fn project(&self) -> Result<(String, String)> {

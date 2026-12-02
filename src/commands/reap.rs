@@ -16,7 +16,8 @@ use std::collections::BTreeMap;
 use crate::boat::{BoatApi, HttpBoat, Sandbox};
 use crate::bootstrap::{self, DownReason, Why};
 use crate::config::{self, Config};
-use crate::error::{Result, redact};
+use crate::error::Result;
+use crate::events::clean_text;
 use crate::install;
 use crate::reaper::{self, Action, Probe};
 use crate::state::{self, Entry, Store};
@@ -223,9 +224,9 @@ fn tear_down(d: &ReapDeps, id: &str, reason: &str) -> String {
         Err(e) => format!("{FAILED_PREFIX} {id} ({reason}): {e}"),
     };
     log(&line);
-    redact(&line)
+    clean_text(&line)
 }
 
 fn log(line: &str) {
-    crate::stderr_line!("kifune reap: {}", redact(line));
+    crate::stderr_line!("kifune reap: {}", clean_text(line));
 }

@@ -214,6 +214,29 @@ fn failed_boat_list_aborts_the_pass() {
     assert_eq!(tracked(&dir), vec!["bx_aaaa0001".to_string()]);
 }
 
+/// A failed reap line carries boat text, so it gets the clean step (#71).
+#[test]
+fn a_failed_reap_line_drops_invisible_characters_before_the_mask() {
+    let (log, dir) = (Log::default(), TempDir::new("reap-clean"));
+    seed(
+        &dir,
+        vec![entry("bx_aaaa0001", now() - 40 * MIN, None, false)],
+    );
+    let token = format!("ghp_{}", "a".repeat(36));
+    let hidden = format!("{}\u{200B}{}", &token[..10], &token[10..]);
+    let boat = FakeBoat {
+        fail_delete: vec!["bx_aaaa0001".into()],
+        delete_message: Some(format!("held by {hidden} \u{202E}end")),
+        ..FakeBoat::new(&log)
+    }
+    .with_sandbox("bx_aaaa0001", OLD)
+    .with_exec("bx_aaaa0001", IDLE_LIST);
+    let done = pass(&boat, &log, &dir).unwrap();
+    assert!(done[0].contains("held by *** end"), "{done:?}");
+    assert!(!done[0].contains(&token[10..]), "{done:?}");
+    assert!(!done[0].contains('\u{202E}'), "{done:?}");
+}
+
 #[test]
 fn one_failed_teardown_does_not_stop_the_others() {
     let (log, dir) = (Log::default(), TempDir::new("reap-partial"));

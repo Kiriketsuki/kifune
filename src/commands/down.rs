@@ -12,8 +12,9 @@ use crate::boat::{BoatApi, HttpBoat};
 use crate::bootstrap::{self, DownReason, Why};
 use crate::commands::reap::KIFUNE_LABEL;
 use crate::config;
-use crate::error::{Error, Result, redact};
+use crate::error::{Error, Result};
 use crate::events::Outcome;
+use crate::events::clean_text;
 use crate::install;
 use crate::state::Store;
 use crate::t3::{LinkedEnv, ProcessT3, T3Cli};
@@ -32,7 +33,7 @@ pub fn run(target: &str, outcome: Option<Outcome>) -> Result<i32> {
     let t3: Box<dyn T3Cli> = match ProcessT3::discover() {
         Ok(t3) => Box::new(t3),
         Err(e) => {
-            crate::stderr_line!("kifune: {}", redact(&e.to_string()));
+            crate::stderr_line!("kifune: {}", clean_text(&e.to_string()));
             Box::new(MissingT3(e.to_string()))
         }
     };
@@ -64,7 +65,7 @@ pub fn run_with(
         match bootstrap::down(boat, t3, store, &id, &why) {
             Ok(()) => crate::stdout_line!("{id}"),
             Err(e) => {
-                crate::stderr_line!("kifune: down {id} failed: {}", redact(&e.to_string()));
+                crate::stderr_line!("kifune: down {id} failed: {}", clean_text(&e.to_string()));
                 failed = true;
             }
         }
@@ -80,7 +81,7 @@ fn all_ids(boat: &dyn BoatApi, store: &Store, install_id: &str) -> (BTreeSet<Str
     match store.load() {
         Ok(st) => ids.extend(st.sandboxes.into_iter().map(|e| e.sandbox_id)),
         Err(e) => {
-            crate::stderr_line!("kifune: cannot read state: {}", redact(&e.to_string()));
+            crate::stderr_line!("kifune: cannot read state: {}", clean_text(&e.to_string()));
             failed = true;
         }
     }
@@ -93,7 +94,7 @@ fn all_ids(boat: &dyn BoatApi, store: &Store, install_id: &str) -> (BTreeSet<Str
         Err(e) => {
             crate::stderr_line!(
                 "kifune: cannot list boat sandboxes: {}",
-                redact(&e.to_string())
+                clean_text(&e.to_string())
             );
             failed = true;
         }

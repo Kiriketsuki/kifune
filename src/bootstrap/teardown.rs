@@ -2,7 +2,8 @@
 //! `up` rollback all use it, so it also writes the `down` stats line.
 
 use crate::boat::{BoatApi, Sandbox};
-use crate::error::{Error, Result, redact};
+use crate::error::{Error, Result};
+use crate::events::clean_text;
 use crate::events::{self, Body, CostSource, Delegate, Down, DownReason, Event, Outcome};
 use crate::reaper;
 use crate::state::{self, Entry, Store};
@@ -57,7 +58,7 @@ pub fn teardown(
         (Ok(()), Err(d)) => Err(d),
         (Err(u), Err(d)) => Err(Error::Step {
             step: "down".to_string(),
-            detail: redact(&format!("unlink failed: {u}. delete failed: {d}")),
+            detail: clean_text(&format!("unlink failed: {u}. delete failed: {d}")),
         }),
     }
 }
@@ -130,7 +131,7 @@ fn read_listed(boat: &dyn BoatApi, sandbox_id: &str) -> Option<Sandbox> {
 }
 
 fn stats_warn(what: &str, e: &Error) {
-    crate::stderr_line!("kifune: stats: {what}: {}", redact(&e.to_string()));
+    crate::stderr_line!("kifune: stats: {what}: {}", clean_text(&e.to_string()));
 }
 
 /// Writes the `delegate` line when the reaper saw thread activity, then the

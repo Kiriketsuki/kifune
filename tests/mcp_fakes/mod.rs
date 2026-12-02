@@ -29,6 +29,8 @@ pub struct FakeBoat {
     pub exec_requests: Mutex<Vec<ExecRequest>>,
     pub fail_list: bool,
     pub fail_delete: Vec<String>,
+    /// The error text of a failed delete. `None` gives `delete failed`.
+    pub delete_message: Option<String>,
     /// Runs on each exec, before the reply. A test uses it to write state
     /// while a reaper pass runs.
     pub on_exec: Option<Box<dyn Fn() + Send + Sync>>,
@@ -129,7 +131,8 @@ impl BoatApi for FakeBoat {
     fn delete(&self, id: &str) -> Result<()> {
         self.record(format!("boat.delete {id}"));
         if self.fail_delete.iter().any(|f| f == id) {
-            return Err(Error::Http("delete failed".into()));
+            let message = self.delete_message.as_deref().unwrap_or("delete failed");
+            return Err(Error::Http(message.into()));
         }
         self.sandboxes.lock().unwrap().retain(|s| s.id != id);
         Ok(())

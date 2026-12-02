@@ -629,3 +629,99 @@ fn reaper_waits_one_interval_before_the_first_pass() {
     );
     assert!(calls(&log).is_empty());
 }
+
+/// One huge delete error must not cut the `boat_down` report. The report
+/// stays valid JSON and names every id (#71).
+#[test]
+fn a_huge_down_error_keeps_the_report_whole() {
+    let log = Log::default();
+    let token = format!("ghp_{}", "a".repeat(36));
+    let hidden = format!("{}\u{200B}{}", &token[..10], &token[10..]);
+    let boat = FakeBoat {
+        fail_delete: vec!["bx_aaaa0001".into()],
+        delete_message: Some(format!("{hidden} \u{202E}{}", "word ".repeat(2000))),
+        ..FakeBoat::new(&log)
+    }
+    .with_sandbox("bx_aaaa0001", "2026-12-01T11:00:00Z")
+    .with_sandbox("bx_bbbb0002", "2026-12-01T11:00:00Z");
+    let out = session(
+        boat,
+        &log,
+        &[call(1, "boat_down", json!({"sandbox_id": "all"}))],
+    );
+    assert_eq!(out[0]["result"]["isError"], true);
+    let text = text_of(&out[0]);
+    let report: Value = serde_json::from_str(&text).unwrap_or_else(|e| panic!("{e}: {text}"));
+    let ids: Vec<&str> = report
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["sandboxId"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, ["bx_aaaa0001", "bx_bbbb0002"]);
+    let error = report[0]["error"].as_str().unwrap();
+    assert!(error.starts_with("http error: *** word"), "{error}");
+    assert!(!error.contains('\u{202E}'), "{error}");
+    assert!(!text.contains(&token[10..]));
+}
+
+/// A failed exec returns its output as the error reply. That output must
+/// keep its form, its length and its end.
+#[test]
+fn a_failed_exec_reply_keeps_its_whole_output() {
+    let log = Log::default();
+    let token = format!("ghp_{}", "a".repeat(36));
+    let hidden = format!("{}\u{200B}{}", &token[..10], &token[10..]);
+    let long = |tok: &str| format!("{}tok {tok}\nlast line", "line\n".repeat(2000));
+    let boat = FakeBoat::new(&log).with_sandbox("bx_aaaa0001", "2026-12-01T11:00:00Z");
+    boat.exec_replies.lock().unwrap().insert(
+        "bx_aaaa0001".into(),
+        Ok(kifune::boat::ExecResult {
+            exit_code: Some(1),
+            stdout: long(&hidden),
+            ..Default::default()
+        }),
+    );
+    let out = session(
+        boat,
+        &log,
+        &[call(
+            1,
+            "boat_exec",
+            json!({"sandbox_id": "bx_aaaa0001", "command": "ls"}),
+        )],
+    );
+    assert_eq!(out[0]["result"]["isError"], true);
+    let text = text_of(&out[0]);
+    let reply: Value = serde_json::from_str(&text).unwrap_or_else(|e| panic!("{e}: {text}"));
+    assert_eq!(reply["stdout"], long("***"));
+}
+
+/// An error reply can hold boat text. An invisible character must not
+/// hide a token from the mask, and a bidi mark must not reach the client
+/// (#71).
+#[test]
+fn an_error_reply_drops_invisible_characters_before_the_mask() {
+    let log = Log::default();
+    let token = format!("ghp_{}", "a".repeat(36));
+    let hidden = format!("{}\u{200B}{}", &token[..10], &token[10..]);
+    let boat = FakeBoat::new(&log).with_sandbox("bx_aaaa0001", "2026-12-01T11:00:00Z");
+    boat.exec_replies.lock().unwrap().insert(
+        "bx_aaaa0001".into(),
+        Err(format!("bad {hidden} \u{202E}end")),
+    );
+    let out = session(
+        boat,
+        &log,
+        &[call(
+            1,
+            "boat_exec",
+            json!({"sandbox_id": "bx_aaaa0001", "command": "ls"}),
+        )],
+    );
+    assert_eq!(out[0]["result"]["isError"], true);
+    let text = text_of(&out[0]);
+    assert!(text.contains("bad *** end"), "{text}");
+    assert!(!text.contains(&token[10..]), "{text}");
+    assert!(!text.contains('\u{202E}'), "{text}");
+}

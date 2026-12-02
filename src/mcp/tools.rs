@@ -3,7 +3,10 @@
 //! A malformed `tools/call` envelope or an unknown tool name is a protocol
 //! error (-32602). A bad argument value and every domain failure is a tool
 //! result with `isError: true`, so the model can read it and retry. Every
-//! text in a result passes through `redact`.
+//! text in a result passes through `redact`. Each error that kifune turns
+//! into text passes through `err_text` first, so boat text loses its
+//! invisible characters and gets a length cap. The clean step runs on each
+//! error, not on the whole reply, so a JSON report stays whole.
 
 use serde_json::{Map, Value, json};
 
@@ -127,6 +130,12 @@ pub fn call(params: &Map<String, Value>, ctx: &Ctx, opts: &Options) -> Result<Va
     }))
 }
 
+/// Turns one error into reply text. The error can hold boat or remote
+/// text, so it gets the clean step of `events::clean_text`.
+fn err_text(e: crate::Error) -> String {
+    events::clean_text(&e.to_string())
+}
+
 fn str_arg<'a>(args: &'a Map<String, Value>, key: &str) -> Result<&'a str, String> {
     args.get(key)
         .and_then(Value::as_str)
@@ -154,8 +163,7 @@ fn boat_up(args: &Map<String, Value>, ctx: &Ctx, opts: &Options) -> Outcome {
         gh: opts.gh.as_ref(),
         store: &ctx.store,
     };
-    let out =
-        bootstrap::up(&deps, &ctx.cfg, &repo, git_ref, explicit, job).map_err(|e| e.to_string())?;
+    let out = bootstrap::up(&deps, &ctx.cfg, &repo, git_ref, explicit, job).map_err(err_text)?;
     serde_json::to_string(&out).map_err(|e| e.to_string())
 }
 
@@ -196,7 +204,7 @@ fn boat_list(ctx: &Ctx) -> Outcome {
         reaper::now_secs(),
         &ctx.cfg.install_id,
     )
-    .map_err(|e| e.to_string())?;
+    .map_err(err_text)?;
     serde_json::to_string_pretty(&rows).map_err(|e| e.to_string())
 }
 
@@ -221,7 +229,7 @@ fn boat_down(args: &Map<String, Value>, ctx: &Ctx) -> Outcome {
         .map(|id| {
             let err =
                 bootstrap::down(ctx.boat.as_ref(), ctx.t3.as_ref(), &ctx.store, id, &why).err();
-            (id.clone(), err.map(|e| e.to_string()))
+            (id.clone(), err.map(err_text))
         })
         .collect();
     let report: Vec<Value> = results
@@ -240,10 +248,7 @@ fn boat_down(args: &Map<String, Value>, ctx: &Ctx) -> Outcome {
 /// a sandbox of another install or one with no install label.
 fn managed_ids(ctx: &Ctx) -> Result<Vec<String>, String> {
     let tracked = ctx.store.load().map_err(|e| e.to_string())?.sandboxes;
-    let listed = ctx
-        .boat
-        .list_labelled(KIFUNE_LABEL)
-        .map_err(|e| e.to_string())?;
+    let listed = ctx.boat.list_labelled(KIFUNE_LABEL).map_err(err_text)?;
     let mut ids: Vec<String> = tracked.into_iter().map(|e| e.sandbox_id).collect();
     for s in listed {
         if install::is_mine(&s, &ctx.cfg.install_id) && !ids.contains(&s.id) {
@@ -282,12 +287,15 @@ fn boat_exec(args: &Map<String, Value>, ctx: &Ctx) -> Outcome {
     mark_exec(ctx, |s, now| state::start_exec(s, id, now, &hold));
     let out = ctx.boat.exec(id, &req);
     mark_exec(ctx, |s, now| state::end_exec(s, id, now, &hold.id));
-    let out = out.map_err(|e| e.to_string())?;
+    let out = out.map_err(err_text)?;
     let text = serde_json::to_string_pretty(&json!({
         "exitCode": out.exit_code,
         "timedOut": out.timed_out,
-        "stdout": out.stdout,
-        "stderr": out.stderr,
+        // An invisible character inside a token would hide it from
+        // `redact`. The output keeps its length, so a failed test run
+        // still shows its last lines.
+        "stdout": events::drop_invisible(&out.stdout),
+        "stderr": events::drop_invisible(&out.stderr),
     }))
     .map_err(|e| e.to_string())?;
     if out.timed_out || out.exit_code != Some(0) {
@@ -307,7 +315,7 @@ fn mark_exec(ctx: &Ctx, mark: impl Fn(&state::State, u64) -> state::State) {
     if let Err(e) = ctx.store.update(|s| mark(&s, now)) {
         crate::stderr_line!(
             "kifune: cannot mark exec activity: {}",
-            redact(&e.to_string())
+            crate::events::clean_text(&e.to_string())
         );
     }
 }
