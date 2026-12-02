@@ -399,3 +399,69 @@ fn an_unconvertible_time_left_stays_unknown() {
     assert_eq!(p.remaining_secs, None);
     assert_eq!(p.forecast_24h, Forecast::Unknown, "never a false Exhausted");
 }
+
+/// A fake email-shaped boat login. The masked form keeps the first
+/// character and the domain.
+const EMAIL_LOGIN: &str = "octo.user@example.com";
+const MASKED_LOGIN: &str = "o***@example.com";
+
+fn email_plan() -> Plan {
+    let me = Me {
+        login: Some(EMAIL_LOGIN.into()),
+        email: Some(EMAIL_LOGIN.into()),
+    };
+    plan::build(&limits("limits.json"), Some(&me), &log(), CLOCK)
+}
+
+#[test]
+fn json_masks_an_email_shaped_login() {
+    let r = report_with(PlanSection::Live(Box::new(email_plan())));
+    let v = serde_json::to_value(&r).unwrap();
+    assert_eq!(v["plan"]["login"], MASKED_LOGIN);
+    let json = serde_json::to_string_pretty(&r).unwrap();
+    assert!(!json.contains("octo.user"), "{json}");
+}
+
+#[test]
+fn the_terminal_keeps_the_full_login() {
+    let r = report_with(PlanSection::Live(Box::new(email_plan())));
+    let text = render::render(&r, Style::Sectioned, Charset::Ascii);
+    assert!(text.contains(EMAIL_LOGIN), "{text}");
+}
+
+#[test]
+fn json_masks_an_email_in_boat_free_text() {
+    let says = format!("account {EMAIL_LOGIN} is suspended");
+    let p = Plan {
+        blocked_reason: Some(says.clone()),
+        warning: Some(format!("boat refuses new sandboxes: {says}")),
+        block: Some(kifune::boat::account::Block::Billing {
+            reason: says.clone(),
+        }),
+        ..live()
+    };
+    let other = Plan {
+        block: Some(kifune::boat::account::Block::Other {
+            reason: says.clone(),
+        }),
+        ..live()
+    };
+    let sections = [
+        PlanSection::Live(Box::new(p)),
+        PlanSection::Live(Box::new(other)),
+        PlanSection::Unavailable {
+            reason: says.clone(),
+        },
+        PlanSection::Skipped {
+            reason: says.clone(),
+        },
+    ];
+    for section in sections {
+        let json = serde_json::to_string(&report_with(section)).unwrap();
+        assert!(!json.contains("octo.user"), "{json}");
+        assert!(
+            json.contains(&format!("account {MASKED_LOGIN} is")),
+            "{json}"
+        );
+    }
+}

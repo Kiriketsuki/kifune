@@ -386,3 +386,23 @@ fn peer_names_refuse_an_ssh_option() {
     assert!(!is_valid_peer("a b"));
     assert!(!is_valid_peer(""));
 }
+
+/// boat can name the account email in a create error. The export masks
+/// it, because the export leaves this machine.
+#[test]
+fn export_masks_an_email_in_a_boat_error() {
+    let up = r#"{"v":1,"install_id":"aaaaaaaaaaaaaaaa","at":5,"tz_offset_min":0,"kind":"up","sandbox_id":null,"repo":"octo-user/sample-repo","git_ref":null,"sandbox_type":"default","steps":[],"total_ms":0,"failed_step":"create","error_code":"blocked_octo.user@example.com","error_message":"account octo.user@example.com is suspended"}"#;
+    let log = events::parse(up);
+    assert_eq!(log.len(), 1, "the fixture line parses");
+    let text = export(&log, &StatsConfig::default()).unwrap();
+    assert!(!text.contains("octo.user"), "{text}");
+    let back = events::parse(&text);
+    let Body::Up(u) = &back[0].body else {
+        panic!("the up line stays")
+    };
+    assert_eq!(
+        u.error_message.as_deref(),
+        Some("account o***@example.com is suspended")
+    );
+    assert_eq!(u.error_code.as_deref(), Some("b***@example.com"));
+}

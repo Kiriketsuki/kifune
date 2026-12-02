@@ -15,6 +15,7 @@ pub mod calendar;
 pub mod card;
 mod card_font;
 pub mod card_svg;
+pub mod email;
 pub mod health;
 pub mod math;
 pub mod money;

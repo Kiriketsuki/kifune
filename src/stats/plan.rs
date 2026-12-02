@@ -9,6 +9,7 @@ use serde::Serialize;
 
 use super::Clock;
 use super::calendar;
+use super::email;
 use super::runs;
 use crate::boat::account::{Block, Limits, Me, PlanIncluded, StartWindow, UNKNOWN_WINDOW};
 use crate::events::Event;
@@ -28,9 +29,15 @@ pub enum PlanSection {
     /// The live plan from boat.
     Live(Box<Plan>),
     /// The call failed or timed out. The text report prints one line.
-    Unavailable { reason: String },
+    Unavailable {
+        #[serde(serialize_with = "email::masked")]
+        reason: String,
+    },
     /// `--offline`, or no config or key. The text report prints nothing.
-    Skipped { reason: String },
+    Skipped {
+        #[serde(serialize_with = "email::masked")]
+        reason: String,
+    },
 }
 
 /// When the included hours run out at one rate.
@@ -59,6 +66,9 @@ pub struct StartWindows {
 /// micro-USD and dates are local `YYYY-MM-DD`.
 #[derive(Serialize, Clone, Debug, PartialEq, Eq)]
 pub struct Plan {
+    /// The boat login. An account that signs in with email has the email
+    /// here, so `--json` masks it. The text report shows it in full.
+    #[serde(serialize_with = "email::masked_opt")]
     pub login: Option<String>,
     /// The email, kept only when `/me` has no login. The text report shows
     /// it in place of the login. `--json` never prints it.
@@ -83,10 +93,12 @@ pub struct Plan {
     pub wallet_micros: Option<i64>,
     pub extra_starts: Option<bool>,
     pub can_start: Option<bool>,
+    #[serde(serialize_with = "email::masked_opt")]
     pub blocked_reason: Option<String>,
     /// Why boat refuses a new sandbox, or `None` when boat allows one.
     pub block: Option<Block>,
     /// The text of the warning line, or `None` when boat allows a start.
+    #[serde(serialize_with = "email::masked_opt")]
     pub warning: Option<String>,
     /// The boat time of the sandboxes that this machine deleted in this
     /// period, from `events.jsonl`.
