@@ -154,19 +154,60 @@ pub fn clean_reason(s: &str) -> String {
     out.trim().to_string()
 }
 
+/// The most characters that `skip_escape` reads for one OSC sequence. A
+/// real title or link sequence is far shorter.
+const MAX_OSC_CHARS: usize = 512;
+
 /// Skips the rest of an escape sequence after ESC: a CSI sequence up to
-/// its final byte, an OSC sequence up to BEL or ESC, or one more character.
-fn skip_escape(chars: &mut std::str::Chars<'_>) {
-    let end: fn(char) -> bool = match chars.next() {
-        Some('[') => |c| ('\u{40}'..='\u{7e}').contains(&c),
-        Some(']') => |c| c == '\u{7}' || c == '\u{1b}',
-        _ => return,
+/// its final byte, an OSC sequence up to BEL or ESC, or one more printable
+/// character. A sequence that does not end well is not skipped, and the
+/// text after the ESC stays. A CSI ends badly at a character outside its
+/// byte ranges. An OSC ends badly at a line feed or after `MAX_OSC_CHARS`.
+/// So an unterminated sequence cannot hide the rest of the output.
+pub(crate) fn skip_escape(chars: &mut std::str::Chars<'_>) {
+    let mut probe = chars.clone();
+    let done = match probe.next() {
+        Some('[') => skip_csi(&mut probe),
+        Some(']') => skip_osc(&mut probe),
+        Some(c) => !c.is_control() && !c.is_whitespace(),
+        None => false,
     };
+    if done {
+        *chars = probe;
+    }
+}
+
+/// Reads CSI parameter and intermediate bytes up to the final byte.
+fn skip_csi(chars: &mut std::str::Chars<'_>) -> bool {
     for c in chars.by_ref() {
-        if end(c) {
-            return;
+        if ('\u{40}'..='\u{7e}').contains(&c) {
+            return true;
+        }
+        if !('\u{20}'..='\u{3f}').contains(&c) {
+            return false;
         }
     }
+    false
+}
+
+/// Reads an OSC body up to BEL or ESC. A string terminator `ESC \` loses
+/// its backslash too.
+fn skip_osc(chars: &mut std::str::Chars<'_>) -> bool {
+    for _ in 0..MAX_OSC_CHARS {
+        match chars.next() {
+            Some('\u{7}') => return true,
+            Some('\u{1b}') => {
+                let mut after = chars.clone();
+                if after.next() == Some('\\') {
+                    *chars = after;
+                }
+                return true;
+            }
+            Some('\n') | None => return false,
+            Some(_) => {}
+        }
+    }
+    false
 }
 
 /// True for a control character, a Unicode format (Cf) character, a line

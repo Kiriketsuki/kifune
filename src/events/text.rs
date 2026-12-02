@@ -49,18 +49,54 @@ pub fn clean_text(text: &str) -> String {
     redact(&prepare_lines(text)).trim().to_string()
 }
 
-/// Drops each character that `guard::is_invisible` names, except the
-/// control characters, which JSON escapes. It does not cut the text.
-/// kifune uses it for exec output, which must keep its form, its line
-/// feeds and its length.
-pub fn drop_invisible(text: &str) -> String {
-    text.chars()
-        .filter(|c| c.is_control() || !is_invisible(*c))
-        .collect()
+/// Prepares exec output for `redact`. It drops each ANSI escape sequence,
+/// each control character except whitespace and NUL, and each other
+/// character that `guard::is_invisible` names. A token split by one of
+/// them is whole again when the mask runs. NUL stays and ends a token,
+/// because it often parts two fields, such as in `/proc/<pid>/environ`.
+/// The text keeps its line feeds and is not cut, so a failed run still
+/// shows its last lines.
+pub fn exec_output(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars();
+    while let Some(c) = chars.next() {
+        if c == '\u{1b}' {
+            crate::guard::skip_escape(&mut chars);
+        } else if c == '\0' || c.is_whitespace() || !is_invisible(c) {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// Drops each well-formed ANSI escape sequence and keeps all else. A
+/// token split by a colour code is then whole for the mask.
+pub fn strip_escapes(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars();
+    while let Some(c) = chars.next() {
+        if c == '\u{1b}' {
+            crate::guard::skip_escape(&mut chars);
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// Runs the clean step of `prepare_lines` with no cut. kifune scrubs the
+/// result and cuts it after the scrub, so the cut cannot part a mask key
+/// from its value.
+pub fn prepare_lines_whole(text: &str) -> String {
+    clean_with(text, true, usize::MAX)
 }
 
 fn clean(text: &str, keep_lf: bool) -> String {
-    let (head, cut) = match text.char_indices().nth(MAX_RAW_CHARS) {
+    clean_with(text, keep_lf, MAX_RAW_CHARS)
+}
+
+fn clean_with(text: &str, keep_lf: bool, limit: usize) -> String {
+    let (head, cut) = match text.char_indices().nth(limit) {
         Some((at, _)) => (&text[..at], true),
         None => (text, false),
     };
@@ -144,8 +180,43 @@ mod tests {
     }
 
     #[test]
-    fn drop_invisible_keeps_controls_and_drops_format_characters() {
-        assert_eq!(drop_invisible("a\n\tb\u{200B}c\u{202E}d"), "a\n\tbcd");
+    fn exec_output_keeps_whitespace_and_nul_and_drops_the_rest() {
+        let text = "a\n\tb\u{200B}c\u{202E}d\u{7}e\u{7f}f\0g\u{1b}[31mh\r\n";
+        assert_eq!(exec_output(text), "a\n\tbcdef\0gh\r\n");
+    }
+
+    /// Each of these used to split a token past the mask (#77).
+    #[test]
+    fn exec_output_joins_a_token_split_by_a_control_or_an_escape() {
+        let token = fake_token();
+        for split in ["\u{7}", "\u{7f}", "\u{1b}[0m", "\u{200B}"] {
+            let text = format!("x {}{split}{} y", &token[..14], &token[14..]);
+            assert_eq!(redact(&exec_output(&text)), "x *** y", "{split:?}");
+        }
+    }
+
+    /// NUL ends a token, so the next field stays readable.
+    #[test]
+    fn exec_output_keeps_nul_as_the_end_of_a_token() {
+        let text = format!("{}\0HOME=/root", fake_token());
+        assert_eq!(redact(&exec_output(&text)), "***\0HOME=/root");
+    }
+
+    /// An unterminated sequence must not hide the rest of the output.
+    #[test]
+    fn an_unterminated_escape_keeps_the_rest() {
+        assert_eq!(strip_escapes("a\u{1b}]title\nrest"), "a]title\nrest");
+        assert_eq!(strip_escapes("a\u{1b}[31\nrest"), "a[31\nrest");
+        assert_eq!(strip_escapes("a\u{1b}[31mb\u{1b}]0;t\u{7}c"), "abc");
+        assert_eq!(strip_escapes("a\u{1b}]8;;x\u{1b}\\b"), "ab");
+        let long = format!("a\u{1b}]{}", "x".repeat(600));
+        assert!(strip_escapes(&long).ends_with("xxx"));
+    }
+
+    #[test]
+    fn prepare_lines_whole_does_not_cut() {
+        let text = "w ".repeat(MAX_RAW_CHARS);
+        assert_eq!(prepare_lines_whole(&text), text);
     }
 
     #[test]

@@ -124,8 +124,15 @@ pub fn call(params: &Map<String, Value>, ctx: &Ctx, opts: &Options) -> Result<Va
         Ok(t) => (t, false),
         Err(t) => (t, true),
     };
+    // `boat_exec` masks each output field before the JSON escape. A second
+    // mask over the escaped JSON could break an escape such as `\n`.
+    let text = if name == "boat_exec" {
+        text
+    } else {
+        redact(&text)
+    };
     Ok(json!({
-        "content": [{"type": "text", "text": redact(&text)}],
+        "content": [{"type": "text", "text": text}],
         "isError": is_error
     }))
 }
@@ -258,7 +265,20 @@ fn managed_ids(ctx: &Ctx) -> Result<Vec<String>, String> {
     Ok(ids)
 }
 
+/// Runs `exec_reply` and masks every error string. The reply sink skips
+/// its own mask for `boat_exec`, so each error must pass `clean_text` here.
+/// The exec reply JSON has its fields masked already.
 fn boat_exec(args: &Map<String, Value>, ctx: &Ctx) -> Outcome {
+    match exec_reply(args, ctx) {
+        Ok((text, true)) => Ok(text),
+        Ok((text, false)) => Err(text),
+        Err(e) => Err(events::clean_text(&e)),
+    }
+}
+
+/// Runs one exec. It returns the reply JSON and true when the command
+/// exited with 0, or an error string that the caller masks.
+fn exec_reply(args: &Map<String, Value>, ctx: &Ctx) -> Result<(String, bool), String> {
     let id = str_arg(args, "sandbox_id")?;
     let command = str_arg(args, "command")?;
     let timeout = exec_timeout(args.get("timeout_seconds"))?;
@@ -293,15 +313,14 @@ fn boat_exec(args: &Map<String, Value>, ctx: &Ctx) -> Outcome {
         "timedOut": out.timed_out,
         // An invisible character inside a token would hide it from
         // `redact`. The output keeps its length, so a failed test run
-        // still shows its last lines.
-        "stdout": events::drop_invisible(&out.stdout),
-        "stderr": events::drop_invisible(&out.stderr),
+        // still shows its last lines. `redact` runs before the JSON escape. After the escape, a
+        // quoted `"pairing_code": "AB12"` reads `\"AB12\"`, and the mask
+        // no longer sees the value.
+        "stdout": redact(&events::exec_output(&out.stdout)),
+        "stderr": redact(&events::exec_output(&out.stderr)),
     }))
     .map_err(|e| e.to_string())?;
-    if out.timed_out || out.exit_code != Some(0) {
-        return Err(text);
-    }
-    Ok(text)
+    Ok((text, !out.timed_out && out.exit_code == Some(0)))
 }
 
 /// The time past the exec timeout that the reaper still waits, for the

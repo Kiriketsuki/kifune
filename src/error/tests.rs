@@ -237,3 +237,22 @@ fn github_redaction_is_idempotent() {
     assert_eq!(once, "a *** b ***");
     assert_eq!(redact(&once), once);
 }
+
+/// A backslash is part of a value, so no tail of it leaks (#78 review).
+#[test]
+fn a_backslash_inside_a_value_does_not_end_it() {
+    assert_eq!(redact(r"pairing_code=AB\CD12"), "pairing_code=***");
+}
+
+/// A key at the end of a line masks the value on the next line.
+#[test]
+fn a_value_on_the_next_line_is_masked() {
+    assert_eq!(
+        redact("pairing_code:\nAB12CD34\nnext"),
+        "pairing_code:\n***\nnext"
+    );
+    assert_eq!(
+        redact("pairing_code:\r\nAB12\r\n"),
+        "pairing_code:\r\n***\r\n"
+    );
+}
