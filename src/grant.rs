@@ -103,8 +103,23 @@ pub fn live<'a>(grants: &'a Grants, repo: &RepoRef, now: u64) -> Option<&'a Gran
     grants
         .grants
         .iter()
-        .filter(|g| g.repo == key && is_sane(g, now) && g.expires_at > now)
+        .filter(|g| g.repo == key && is_live(g, now))
         .max_by_key(|g| g.expires_at)
+}
+
+/// True when `g` counts at `now`: sane and not expired. `live` and
+/// `list_live` share it, so `--list` shows exactly the grants that `up`
+/// accepts.
+pub fn is_live(g: &Grant, now: u64) -> bool {
+    is_sane(g, now) && g.expires_at > now
+}
+
+/// Returns every grant that is live at `now`, sorted by repo and then by
+/// expiry.
+pub fn list_live(grants: &Grants, now: u64) -> Vec<&Grant> {
+    let mut out: Vec<&Grant> = grants.grants.iter().filter(|g| is_live(g, now)).collect();
+    out.sort_by(|a, b| (&a.repo, a.expires_at).cmp(&(&b.repo, b.expires_at)));
+    out
 }
 
 /// True when `kifune approve` could have made the grant: made no later
@@ -138,6 +153,67 @@ pub fn add(store: &Store, repo: &RepoRef, now: u64, ttl_secs: u64) -> Result<Gra
         state::write_atomic_private(&path(store), &next)
     })?;
     Ok(grant)
+}
+
+/// The grants that `kifune approve --revoke` removes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Revoke {
+    /// Every grant.
+    All,
+    /// Every grant for one repo, as a lower case `owner/name`.
+    Repo(String),
+    /// The grant with this id, in lower case.
+    Id(String),
+}
+
+/// Parses a revoke target: `all`, an `owner/repo`, or a grant id of 16 hex
+/// characters. Case does not matter.
+pub fn parse_revoke(s: &str) -> Result<Revoke> {
+    let s = s.trim();
+    if s.eq_ignore_ascii_case("all") {
+        return Ok(Revoke::All);
+    }
+    if s.contains('/') {
+        return guard::parse(s)
+            .map(|r| Revoke::Repo(key(&r)))
+            .map_err(|_| revoke_usage());
+    }
+    if s.len() == 16 && s.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Ok(Revoke::Id(s.to_ascii_lowercase()));
+    }
+    Err(revoke_usage())
+}
+
+fn revoke_usage() -> Error {
+    Error::Usage(
+        "--revoke takes <owner/repo>, a grant id from kifune approve --list, or all".into(),
+    )
+}
+
+fn matches(g: &Grant, target: &Revoke) -> bool {
+    match target {
+        Revoke::All => true,
+        Revoke::Repo(repo) => &g.repo == repo,
+        Revoke::Id(id) => &g.id == id,
+    }
+}
+
+/// Removes every grant that matches `target`, live or not, and returns
+/// them. The same write drops every expired grant. It holds the state lock
+/// and replaces the file with a rename. A corrupt file is an error and
+/// stays as it is.
+pub fn revoke(store: &Store, target: &Revoke, now: u64) -> Result<Vec<Grant>> {
+    state::with_lock(&store.lock_path(), || {
+        let old = load(store)?;
+        let (removed, kept): (Vec<Grant>, Vec<Grant>) =
+            old.grants.into_iter().partition(|g| matches(g, target));
+        let next = Grants {
+            version: old.version,
+            grants: kept.into_iter().filter(|g| g.expires_at > now).collect(),
+        };
+        state::write_atomic_private(&path(store), &next)?;
+        Ok(removed)
+    })
 }
 
 /// The refusal for an explicit owner repo with no live grant. An agent

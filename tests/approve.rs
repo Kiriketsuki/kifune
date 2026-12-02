@@ -202,3 +202,143 @@ fn the_binary_refuses_without_a_terminal_and_saves_no_grant() {
         assert!(!grant::path(&dir.store()).exists());
     }
 }
+
+/// Saves three grants: two live ones and one that expired.
+fn three_grants(dir: &Dir) -> (grant::Grant, grant::Grant) {
+    let store = dir.store();
+    let a = guard::parse("example-org/sample-repo").unwrap();
+    let b = guard::parse("example-org/other-repo").unwrap();
+    let live_a = grant::add(&store, &a, NOW, 1800).unwrap();
+    let live_b = grant::add(&store, &b, NOW, 3600).unwrap();
+    // `add` drops grants that expired at its own `now`, so the expired
+    // grant goes in last, with an older `now`.
+    grant::add(&store, &a, NOW - 3600, 600).unwrap();
+    assert_eq!(grant::load(&store).unwrap().grants.len(), 3);
+    (live_a, live_b)
+}
+
+#[test]
+fn list_shows_only_live_grants_with_the_time_left() {
+    use kifune::commands::approve::list_lines;
+    let dir = Dir::new("list");
+    assert_eq!(
+        list_lines(&grant::load(&dir.store()).unwrap(), NOW),
+        ["no live approval grants"]
+    );
+    let (a, b) = three_grants(&dir);
+    let all = grant::load(&dir.store()).unwrap();
+    let lines = list_lines(&all, NOW + 30);
+    assert_eq!(
+        lines,
+        [
+            format!("example-org/other-repo  grant {}  59 min 30 s left", b.id),
+            format!("example-org/sample-repo  grant {}  29 min 30 s left", a.id),
+        ]
+    );
+    assert_eq!(list_lines(&all, NOW + 3600), ["no live approval grants"]);
+}
+
+#[test]
+fn revoke_by_repo_removes_every_grant_for_that_repo() {
+    let dir = Dir::new("rev-repo");
+    let (_, b) = three_grants(&dir);
+    let target = grant::parse_revoke("Example-Org/Sample-Repo").unwrap();
+    let removed = grant::revoke(&dir.store(), &target, NOW).unwrap();
+    assert_eq!(removed.len(), 2, "{removed:?}");
+    assert_eq!(grant::load(&dir.store()).unwrap().grants, vec![b]);
+    let repo = guard::parse("example-org/sample-repo").unwrap();
+    assert!(grant::live(&grant::load(&dir.store()).unwrap(), &repo, NOW).is_none());
+}
+
+#[test]
+fn revoke_by_id_removes_one_grant() {
+    let dir = Dir::new("rev-id");
+    let (a, b) = three_grants(&dir);
+    let target = grant::parse_revoke(&a.id.to_ascii_uppercase()).unwrap();
+    let removed = grant::revoke(&dir.store(), &target, NOW).unwrap();
+    assert_eq!(removed, vec![a]);
+    // The same write also drops the expired grant.
+    assert_eq!(grant::load(&dir.store()).unwrap().grants, vec![b]);
+}
+
+#[test]
+fn revoke_all_empties_the_file_and_a_miss_removes_nothing() {
+    let dir = Dir::new("rev-all");
+    three_grants(&dir);
+    let miss = grant::parse_revoke("example-org/no-such-repo").unwrap();
+    assert!(grant::revoke(&dir.store(), &miss, NOW).unwrap().is_empty());
+    assert_eq!(grant::load(&dir.store()).unwrap().grants.len(), 2);
+    let all = grant::parse_revoke("all").unwrap();
+    assert_eq!(grant::revoke(&dir.store(), &all, NOW).unwrap().len(), 2);
+    assert!(grant::load(&dir.store()).unwrap().grants.is_empty());
+}
+
+#[test]
+fn revoke_target_must_be_a_repo_an_id_or_all() {
+    for bad in [
+        "",
+        "ALLL",
+        "sample-repo",
+        "0011",
+        "zz112233aabbccdd",
+        "a/b/c",
+    ] {
+        let err = grant::parse_revoke(bad).unwrap_err();
+        assert!(matches!(err, Error::Usage(_)), "{bad:?}: {err:?}");
+    }
+    assert_eq!(grant::parse_revoke("ALL").unwrap(), grant::Revoke::All);
+}
+
+#[test]
+fn a_corrupt_grants_file_fails_a_revoke_and_keeps_the_file() {
+    let dir = Dir::new("rev-bad");
+    std::fs::write(grant::path(&dir.store()), "not json").unwrap();
+    assert!(grant::revoke(&dir.store(), &grant::Revoke::All, NOW).is_err());
+    assert_eq!(
+        std::fs::read_to_string(grant::path(&dir.store())).unwrap(),
+        "not json"
+    );
+}
+
+/// Runs the real binary with no terminal: list and revoke need none.
+fn spawn_kifune(dir: &Dir, args: &[&str]) -> std::process::Output {
+    use std::process::{Command, Stdio};
+    let config = r#"{"allowed_owners":["octo-user"],"github_user":"octo-user","explicit_owners":[{"owner":"example-org","github_user":"example-user"}]}"#;
+    std::fs::write(dir.0.join("config.json"), config).unwrap();
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_kifune"));
+    for (name, _) in std::env::vars_os() {
+        let n = name.to_string_lossy().to_ascii_uppercase();
+        if n.starts_with("KIFUNE_") || n.starts_with("BOAT_") || n.starts_with("XDG_") {
+            cmd.env_remove(&name);
+        }
+    }
+    cmd.env("KIFUNE_HOME", &dir.0)
+        .args(args)
+        .stdin(Stdio::null())
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn the_binary_lists_and_revokes_with_no_terminal() {
+    let dir = Dir::new("bin-list");
+    let store = dir.store();
+    let repo = guard::parse("example-org/sample-repo").unwrap();
+    let g = grant::add(&store, &repo, grant::now().unwrap(), 1800).unwrap();
+
+    let out = spawn_kifune(&dir, &["approve", "--list"]);
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert!(text.contains("example-org/sample-repo"), "{text}");
+    assert!(text.contains(&g.id), "{text}");
+
+    let out = spawn_kifune(&dir, &["approve", "--revoke", "example-org/sample-repo"]);
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert!(text.contains("revoked 1 grant"), "{text}");
+    assert!(grant::load(&store).unwrap().grants.is_empty());
+
+    let out = spawn_kifune(&dir, &["approve", "--list"]);
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.contains("no live approval grants"), "{text}");
+}

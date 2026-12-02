@@ -128,6 +128,9 @@ The grant covers one repo, allows any number of runs, and expires after
 not a console, so `kifune approve` refuses there. See
 [Explicit owners](#explicit-owners).
 
+`kifune approve --list` shows the live grants. `kifune approve --revoke
+<owner/repo>` ends a grant early, and needs no terminal.
+
 ## Install
 
 You need the [T3 Code](https://t3.codes) desktop app with Linked environments
@@ -272,6 +275,8 @@ trevize-dev/t3boat for a throwaway sandbox per job.
 | `kifune doctor [--json]` | Check the local setup |
 | `kifune config show` | Print each config key, its value and its layer |
 | `kifune approve <owner/repo> [--ttl 30m]` | Allow runs of one `explicit_owners` repo for a short time. You type the repo name at the terminal to confirm |
+| `kifune approve --list` | Show each live grant: repo, grant id and time left |
+| `kifune approve --revoke <owner/repo\|grant-id\|all>` | Remove grants at once. It needs no terminal, because it only takes access away |
 | `kifune up --repo <repo> [--ref <branch>] [--explicit <request>] [--job <cmd>]` | Start a sandbox and link it to T3. `--explicit` is for an owner in `explicit_owners`. `--job` names the work for stats. kifune keeps only its kind and a label from a fixed list, never the text. Prefer the MCP `job` input, because a CLI argument shows in `ps` and the shell history |
 | `kifune down <id\|all> [--outcome pass\|fail\|cancel]` | Unlink and delete one sandbox, or all of them. `--outcome` records how the work ended |
 | `kifune list [--json]` | Show the managed sandboxes with state, age, idle time and cost |
@@ -441,6 +446,8 @@ For an owner in this list:
   cannot answer it. On Windows, run it in PowerShell or Windows Terminal.
   Git Bash (mintty) is not a console, so the command refuses there. See [SECURITY.md](SECURITY.md) for its
   limit.
+- `kifune approve --list` shows the live grants. `kifune approve --revoke
+  <owner/repo|grant-id|all>` removes grants before they expire.
 - kifune writes one `explicit` line to the event log `events.jsonl` in the
   data directory, before it creates the sandbox. The line holds the time,
   the repo, the token account, the install id, the reason and the grant id.
