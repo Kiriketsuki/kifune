@@ -23,7 +23,7 @@ jobs:
         os: [ubuntu-latest, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@v7
       # dtolnay/rust-toolchain publishes no release tags. The stable ref is
       # the form its README documents.
       - uses: dtolnay/rust-toolchain@stable
@@ -39,7 +39,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       # cargo audit reads the public RustSec advisory database. It needs no
       # token and no secret.
@@ -50,7 +50,7 @@ jobs:
     name: release.yml keeps the dist install edits
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@v7
       # `dist generate` rewrites release.yml and drops the retry steps with no
       # warning. This check fails when the "kifune edit (#45)" steps are gone,
       # or when the build job runs the generated install line again (#49).
