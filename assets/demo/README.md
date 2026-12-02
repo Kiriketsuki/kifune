@@ -16,6 +16,7 @@ boat.dev sandbox in 20 to 25 s, and the sandbox goes away after.
 | `session.sh` | The typed session that asciinema records. It types each line, then runs it |
 | `demo.tape` | The same session for charmbracelet/vhs. Kept for the comparison below |
 | `record.sh` | The driver. It sets up the sandbox, records both takes, and cleans up |
+| `stats.svg` | The coloured `kifune stats` image in the README Daily use section. Static SVG |
 
 ## Record again
 
@@ -120,3 +121,15 @@ again from `demo.tape`.
 2. Render at least 6 frames of the SVG to PNG, and read each one. Look for a
    key, a token, a user name or a host path.
 3. Check that `boat list --json` shows no sandbox of the run.
+
+## Make the stats image again
+
+`stats.svg` shows `kifune stats` on the fixture log in
+`tests/fixtures/stats`. The colours are the real escape codes of
+`--color always`. `scripts/ansi_svg.py` turns them into SVG, because
+GitHub shows no colour in a code block.
+
+1. Copy `tests/fixtures/stats/events.jsonl` into an empty directory.
+2. Set `KIFUNE_HOME` to that directory and `COLORTERM` to `truecolor`.
+3. Run `kifune stats --offline --color always > stats.ansi`.
+4. Run `python3 scripts/ansi_svg.py --sections Totals,Speed,Records,Health < stats.ansi > assets/demo/stats.svg`.

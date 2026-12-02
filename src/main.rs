@@ -39,13 +39,17 @@ Commands:
   stats [--json] [--since 7d|30d|all|<YYYY-MM-DD>] [--repo <owner/name>]
         [--machine <host>] [--style dense|sectioned] [--ascii] [--offline]
         [--show-private] [--export] [--card <path.svg>] [--publish [--yes]]
+        [--color auto|always|never]
                            Show stats from the kifune history of this
                            machine and its peers, and the boat plan unless
                            --offline. --export prints this machine's
                            events as JSON lines for a peer. --card writes
                            the stats card as SVG and HTML. --publish puts
                            it in one secret gist of github_user. The first
-                           publish needs --yes
+                           publish needs --yes. --color auto colours the
+                           report on a terminal only. NO_COLOR turns it
+                           off, and CLICOLOR_FORCE or FORCE_COLOR turn it
+                           on
   init [flags]             Set up boat, GitHub, T3 and the MCP entries
                            (see kifune init --help)
   doctor [--json]          Check the local setup
@@ -535,6 +539,7 @@ fn parse_stats(parser: &mut lexopt::Parser) -> Result<Command> {
             "publish" => o.publish = true,
             "yes" => o.yes = true,
             "style" => o.style = commands::stats::parse_style(&parser.value()?.string()?)?,
+            "color" => o.color = kifune::stats::color::parse_choice(&parser.value()?.string()?)?,
             _ => return Err(arg.unexpected().into()),
         }
         seen.push(name);

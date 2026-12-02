@@ -6,6 +6,23 @@ All notable changes to kifune are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `kifune stats` prints the terminal report in colour, in both the
+  sectioned and the dense layout. Headings are gold, bars and sparklines
+  are blue, and label words are dim. The job time moved, links and
+  passes are green. Failures, blocks and failed steps are red. Refused
+  runs, idle cost and stale peers are yellow. The colours come from the
+  stats card (#74).
+- `kifune stats --color auto|always|never`, default `auto`. `auto`
+  colours the report only when stdout is a terminal. `NO_COLOR` with any
+  non-empty value turns colour off. `CLICOLOR_FORCE` and `FORCE_COLOR`
+  turn it on for a pipe. `--json`, `--export`, `--ascii` and the card
+  stay plain. On Windows, kifune turns on virtual terminal processing for
+  the console, and prints plain text when that fails (#74).
+- The README Daily use section shows the coloured report, the `--color`
+  flag and how to get the stats card (#74).
+
 ### Fixed
 
 - Every step error of `up`, the rollback error, the `down` and `reap`

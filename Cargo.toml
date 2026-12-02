@@ -24,6 +24,11 @@ flate2 = "=1.1.11"
 ring = { version = "=0.17.14", default-features = false }
 # init reads the boat key from a terminal with no echo.
 rpassword = "=7.4.0"
+# stats colour: anstyle writes the escape codes and has no deps.
+# anstyle-query turns on virtual terminal processing for a Windows console.
+# Its windows-sys version is already in the tree.
+anstyle = "=1.0.14"
+anstyle-query = "=1.1.5"
 
 [dev-dependencies]
 # Property tests for the pure stats functions in src/stats. The default
