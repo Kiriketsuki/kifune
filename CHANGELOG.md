@@ -29,6 +29,9 @@ All notable changes to kifune are listed here. The format follows
 - The README banner now shows an engraved coast with a copper moon,
   cut wave lines and a wake behind the boat. The SVG stops its
   animation when the reader asks for reduced motion (#82).
+- `assets/sound/` holds five synthesised UI cues: start, link, pass,
+  fail and reap. Each is a small Ogg Vorbis file under 26 KB.
+  `synth.py` builds them again, and the cues are CC0 (#88).
 
 ## [0.4.1] - 2026-12-02
 

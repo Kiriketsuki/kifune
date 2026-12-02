@@ -1,0 +1,11 @@
+The sound files in this folder (start.ogg, link.ogg, pass.ogg, fail.ogg
+and reap.ogg) are synthesised by synth.py. They contain no recorded
+samples.
+
+To the extent possible under law, the kifune authors have waived all
+copyright and related or neighboring rights to these sound files under
+CC0 1.0 Universal:
+https://creativecommons.org/publicdomain/zero/1.0/legalcode
+
+synth.py is code. It uses the licence of the kifune repository, in the
+LICENSE file at the repository root.
