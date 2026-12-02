@@ -270,12 +270,13 @@ fn boat_exec(args: &Map<String, Value>, ctx: &Ctx) -> Outcome {
         timeout_seconds: timeout,
         ..ExecRequest::default()
     };
-    // The marks before and after the exec tell the reaper that the sandbox
-    // is in use. With the default 10 idle minutes, the start mark alone
-    // covers the longest exec of 600 s.
-    mark_exec(ctx, id);
+    // The start mark holds the sandbox until the exec can no longer run,
+    // whatever `idle_minutes` is. The end mark clears it and starts the
+    // idle clock.
+    let until = reaper::now_secs() + u64::from(timeout) + EXEC_SLACK_SECS;
+    mark_exec(ctx, |s, now| state::start_exec(s, id, now, until));
     let out = ctx.boat.exec(id, &req);
-    mark_exec(ctx, id);
+    mark_exec(ctx, |s, now| state::end_exec(s, id, now, until));
     let out = out.map_err(|e| e.to_string())?;
     let text = serde_json::to_string_pretty(&json!({
         "exitCode": out.exit_code,
@@ -290,11 +291,15 @@ fn boat_exec(args: &Map<String, Value>, ctx: &Ctx) -> Outcome {
     Ok(text)
 }
 
+/// The time past the exec timeout that the reaper still waits, for the
+/// network trips around the exec.
+const EXEC_SLACK_SECS: u64 = 60;
+
 /// Records exec activity for a tracked sandbox. A failed write goes to
-/// stderr and never fails the exec, because the mark only delays a reap.
-fn mark_exec(ctx: &Ctx, id: &str) {
+/// stderr and never fails the exec.
+fn mark_exec(ctx: &Ctx, mark: impl Fn(&state::State, u64) -> state::State) {
     let now = reaper::now_secs();
-    if let Err(e) = ctx.store.update(|s| state::mark_exec(&s, id, now)) {
+    if let Err(e) = ctx.store.update(|s| mark(&s, now)) {
         eprintln!(
             "kifune: cannot mark exec activity: {}",
             redact(&e.to_string())

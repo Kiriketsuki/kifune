@@ -86,6 +86,8 @@ impl Run<'_> {
             None => self.clone_signed_out(git_ref)?,
         }
         let (project_id, project_path) = self.project()?;
+        self.mark_ready()
+            .map_err(|e| wrap("project", e, &self.secrets))?;
         Ok(UpOutcome {
             sandbox_id: self.id.clone(),
             environment_id,
@@ -318,6 +320,16 @@ impl Run<'_> {
         })
     }
 
+    /// Starts the never-used clock: `up` hands the sandbox to the agent now.
+    fn mark_ready(&self) -> Result<State> {
+        let now = std::time::UNIX_EPOCH
+            .elapsed()
+            .map_or(self.created_at, |d| d.as_secs());
+        self.deps
+            .store
+            .update(|s| state::mark_ready(&s, &self.id, now))
+    }
+
     /// Writes this sandbox into state. It keeps the busy fields of an
     /// existing entry and replaces the rest.
     fn save_entry(&self, env_id: Option<&str>, url: Option<&str>) -> Result<State> {
@@ -330,6 +342,7 @@ impl Run<'_> {
             last_busy_at: None,
             ever_busy: false,
             first_busy_at: None,
+            ..Default::default()
         };
         self.deps.store.update(|s| {
             let old = s.sandboxes.iter().find(|e| e.sandbox_id == self.id);
@@ -338,6 +351,9 @@ impl Run<'_> {
                     last_busy_at: o.last_busy_at,
                     ever_busy: o.ever_busy,
                     first_busy_at: o.first_busy_at,
+                    last_thread_at: o.last_thread_at,
+                    busy_until: o.busy_until,
+                    ready_at: o.ready_at,
                     ..fresh
                 },
                 None => fresh,

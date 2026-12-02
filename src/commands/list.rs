@@ -233,6 +233,7 @@ mod tests {
             last_busy_at: Some(1500),
             ever_busy: true,
             first_busy_at: None,
+            ..Default::default()
         }
     }
 

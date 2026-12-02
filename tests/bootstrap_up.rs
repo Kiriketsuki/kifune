@@ -240,6 +240,8 @@ fn happy_path_state_holds_the_entry_with_the_environment() {
     assert_eq!(e.repo, "octo-user/sample-repo");
     assert_eq!(e.url.as_deref(), Some(HOST_URL));
     assert!(e.created_at > 0);
+    // The never-used clock starts when `up` returns, not at create.
+    assert!(e.ready_at.is_some_and(|r| r >= e.created_at), "{e:?}");
 }
 
 #[test]

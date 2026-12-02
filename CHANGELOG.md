@@ -9,15 +9,20 @@ All notable changes to kifune are listed here. The format follows
 ### Changed
 
 - The reaper deletes a sandbox that never ran a T3 thread or a
-  `boat_exec` call after one idle window, not three. With the default
-  config that is 10 minutes, not 30. Idle time made up about 98% of boat
+  `boat_exec` call one idle window after `boat_up` returns, not three
+  windows after create. With the default config that is 10 minutes, not
+  30. A slow `up` does not use up the window. An `up` that never finished
+  keeps three windows from create. Idle time made up about 98% of boat
   cost, and each never-used sandbox cost 30 minutes of pure idle time.
   Risk: an agent that waits more than 10 minutes after `boat_up` before
   it delegates loses the sandbox and must call `boat_up` again (#47).
-- A `boat_exec` call counts as activity. kifune marks the sandbox before
-  and after each exec, so the reaper does not delete an exec-only
-  sandbox while it is in use, and `kifune stats` measures its idle time
-  from the last exec, not from creation (#47).
+- A `boat_exec` call counts as activity. Before each exec, kifune marks
+  the sandbox busy until the exec timeout plus 60 s, so the reaper never
+  deletes it mid-run, whatever `idle_minutes` is. After the exec, the
+  idle clock starts. `kifune stats` measures idle time from the last
+  exec, and the delegate job time still uses only thread activity (#47).
+- The reaper reads state again just before each idle teardown, and keeps
+  a sandbox that an exec marked after the pass began (#47).
 - The MCP instructions and the `boat_down` description tell the agent to
   call `boat_down` as soon as the delegated task ends. The old text told
   the agent to leave the sandbox for the reaper (#47).

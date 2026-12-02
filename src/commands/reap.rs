@@ -80,12 +80,9 @@ pub fn reap_once(d: &ReapDeps) -> Result<Vec<String>> {
         d.cfg.ttl_minutes,
     );
     let mut done = mark_activity(d, &actions, &probes)?;
-    // A `boat_exec` call can mark a sandbox after the first load. The pass
-    // reads state again, so an idle reap never kills a sandbox in use.
-    let fresh = d.store.load()?.sandboxes;
     for (id, action) in &actions {
         let reason = match action {
-            Action::Reap { reason } if is_idle(reason) && moved_since(&entries, &fresh, id) => {
+            Action::Reap { reason } if is_idle(reason) && in_use_now(d, &entries, id)? => {
                 log(&format!(
                     "{id}: keep, activity after the pass began ({reason})"
                 ));
@@ -162,6 +159,19 @@ fn mark_activity(
 /// True for the two reap reasons that depend on use.
 fn is_idle(reason: &str) -> bool {
     matches!(reason, "idle" | "never-used")
+}
+
+/// Reads state again just before an idle teardown. A `boat_exec` call can
+/// mark the sandbox after the first load. This check makes that race
+/// small. It does not close it: an exec that starts between this read and
+/// the delete still loses its sandbox.
+fn in_use_now(d: &ReapDeps, before: &[Entry], id: &str) -> Result<bool> {
+    let fresh = d.store.load()?.sandboxes;
+    let running = fresh
+        .iter()
+        .find(|e| e.sandbox_id == id)
+        .is_some_and(|e| reaper::is_exec_running(d.now, e));
+    Ok(running || moved_since(before, &fresh, id))
 }
 
 /// True when `last_busy_at` of `id` moved between the two loads. A

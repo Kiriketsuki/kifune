@@ -509,7 +509,8 @@ Three limits stop a forgotten sandbox:
 
 - The reaper deletes a sandbox after `idle_minutes` of no T3 thread
   activity and no `boat_exec` call (default 10). It deletes a sandbox that
-  never ran a thread or an exec after `idle_minutes`.
+  never ran a thread or an exec `idle_minutes` after `up` returns. A
+  running `boat_exec` call holds the sandbox until the exec timeout ends.
 - The reaper deletes any sandbox past `ttl_minutes` (default 60). It also
   deletes a sandbox with this install's `kifune-install` label that kifune
   does not track, after a 10-minute grace period. It never deletes an

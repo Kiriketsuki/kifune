@@ -249,14 +249,26 @@ fn one_failed_teardown_does_not_stop_the_others() {
 fn exec_during_the_pass_keeps_a_never_used_sandbox() {
     let (log, dir) = (Log::default(), TempDir::new("reap-race"));
     let id = "bx_aaaa0001";
-    seed(&dir, vec![entry(id, now() - 30 * MIN, None, false)]);
+    let ready = kifune::state::Entry {
+        ready_at: Some(now() - 20 * MIN),
+        ..entry(id, now() - 30 * MIN, None, false)
+    };
+    seed(&dir, vec![ready.clone()]);
+    // Without the exec, this entry reaps as never used.
+    let probe_only = FakeBoat::new(&log)
+        .with_sandbox(id, OLD)
+        .with_exec(id, IDLE_LIST);
+    let reaped = pass(&probe_only, &log, &dir).unwrap();
+    assert_eq!(reaped, vec![format!("reaped {id} (never-used)")]);
+    seed(&dir, vec![ready]);
     let store = dir.store();
+    let log = Log::default();
     let boat = FakeBoat::new(&log)
         .with_sandbox(id, OLD)
         .with_exec(id, IDLE_LIST)
         .with_exec_hook(move || {
             store
-                .update(|s| kifune::state::mark_exec(&s, id, now()))
+                .update(|s| kifune::state::start_exec(&s, id, now(), now() + 660))
                 .unwrap();
         });
     let done = pass(&boat, &log, &dir).unwrap();

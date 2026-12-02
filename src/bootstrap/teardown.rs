@@ -166,7 +166,9 @@ fn delegate_of(sandbox_id: &str, repo: Option<&str>, before: &Before) -> Option<
         sandbox_id: sandbox_id.to_string(),
         repo: repo.unwrap_or(&entry.repo).to_string(),
         first_activity: entry.first_busy_at,
-        last_activity: entry.last_busy_at?,
+        // A `boat_exec` call moves `last_busy_at`, so the job time uses the
+        // thread clock. Older state lacks it and falls back.
+        last_activity: entry.last_thread_at.or(entry.last_busy_at)?,
     })
 }
 

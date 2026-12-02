@@ -18,11 +18,15 @@ pub use busy::{probe_command, probe_threads, project_path};
 pub use clock::{now_secs, parse_rfc3339};
 pub use threads::{BUSY_STATUSES, Probe, parse_busy, parse_probe};
 
-/// A never-used sandbox lives this many idle windows before the reaper
-/// deletes it. An agent sends its first thread or exec within a minute or
-/// two of `boat_up`, so one window is enough. Each never-used sandbox used
-/// to cost three windows of pure idle time. See issue #47.
+/// A never-used sandbox lives this many idle windows after `boat_up`
+/// returns. An agent sends its first thread or exec within a minute or two,
+/// so one window is enough. Each never-used sandbox used to cost three
+/// windows of pure idle time. See issue #47.
 const NEVER_USED_FACTOR: u64 = 1;
+
+/// A sandbox whose `up` never finished lives this many idle windows from
+/// creation. It covers a slow `up` and an `up` that crashed.
+const UNREADY_FACTOR: u64 = 3;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Action {
@@ -101,6 +105,9 @@ fn decide_entry(
     if age > limits.ttl {
         return reap("ttl");
     }
+    if is_exec_running(now, entry) {
+        return Action::Keep;
+    }
     let Some(probe) = probe else {
         return Action::Keep;
     };
@@ -121,13 +128,28 @@ fn decide_entry(
         .or(entry.last_busy_at);
     match last {
         Some(last) if now.saturating_sub(last) > limits.idle => reap("idle"),
-        None if age > limits.idle.saturating_mul(NEVER_USED_FACTOR) => reap("never-used"),
+        None if never_used_too_long(now, entry, limits) => reap("never-used"),
         _ => match seen {
             Some(at) if !entry.ever_busy || entry.last_busy_at != Some(at) => {
                 Action::MarkActive { at }
             }
             _ => Action::Keep,
         },
+    }
+}
+
+/// True while a `boat_exec` call can still run on the sandbox.
+pub fn is_exec_running(now: u64, entry: &Entry) -> bool {
+    entry.busy_until.is_some_and(|until| now < until)
+}
+
+/// True when a sandbox with no activity has waited past its window: one
+/// idle window from the end of `up`, or three from creation when `up`
+/// never finished.
+fn never_used_too_long(now: u64, entry: &Entry, limits: &Limits) -> bool {
+    match entry.ready_at {
+        Some(ready) => now.saturating_sub(ready) > limits.idle.saturating_mul(NEVER_USED_FACTOR),
+        None => now.saturating_sub(entry.created_at) > limits.idle.saturating_mul(UNREADY_FACTOR),
     }
 }
 

@@ -406,9 +406,6 @@ fn list_exec_and_down_act_only_on_kifune_sandboxes() {
 #[test]
 fn boat_exec_marks_the_sandbox_active() {
     let log = Log::default();
-    let boat = FakeBoat::new(&log)
-        .with_sandbox("bx_aaaa0001", "2026-12-01T11:00:00Z")
-        .with_exec("bx_aaaa0001", "ok\n");
     let dir = TempDir::new("mcp-exec-active");
     dir.store()
         .update(|_| kifune::state::State {
@@ -417,18 +414,35 @@ fn boat_exec_marks_the_sandbox_active() {
         })
         .unwrap();
     let before = kifune::reaper::now_secs();
+    let during = std::sync::Arc::new(Mutex::new(None));
+    let seen = during.clone();
+    let store = dir.store();
+    let boat = FakeBoat::new(&log)
+        .with_sandbox("bx_aaaa0001", "2026-12-01T11:00:00Z")
+        .with_exec("bx_aaaa0001", "ok\n")
+        .with_exec_hook(move || {
+            *seen.lock().unwrap() = Some(store.load().unwrap().sandboxes[0].clone());
+        });
     let lines = [call(
         1,
         "boat_exec",
-        json!({"sandbox_id": "bx_aaaa0001", "command": "ls"}),
+        json!({"sandbox_id": "bx_aaaa0001", "command": "ls", "timeout_seconds": 300}),
     )
     .to_string()];
     let out = run(&ctx(boat, &log, &dir), &opts(&log, None), &lines);
     assert_eq!(out[0]["result"]["isError"], false);
+    let mid = during.lock().unwrap().clone().expect("the exec ran");
+    assert!(mid.last_busy_at.is_some_and(|t| t >= before), "{mid:?}");
+    let until = mid.busy_until.expect("the start mark sets busy_until");
+    assert!(
+        until >= before + 300 && until <= before + 300 + 120,
+        "{mid:?}"
+    );
     let e = dir.store().load().unwrap().sandboxes.remove(0);
     assert!(e.last_busy_at.is_some_and(|t| t >= before), "{e:?}");
+    assert_eq!(e.busy_until, None, "the end mark clears it");
     assert!(!e.ever_busy);
-    assert_eq!(e.first_busy_at, None);
+    assert_eq!((e.first_busy_at, e.last_thread_at), (None, None));
 }
 
 /// The instructions tell the agent to delete the sandbox when the job ends,

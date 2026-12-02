@@ -25,19 +25,34 @@ const RETRY_EVERY: Duration = Duration::from_millis(50);
 const LOCK_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// One tracked sandbox. Times are unix seconds.
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
 pub struct Entry {
     pub sandbox_id: String,
     pub environment_id: Option<String>,
     pub repo: String,
     pub url: Option<String>,
     pub created_at: u64,
+    /// The last activity of any kind: a T3 thread or a `boat_exec` call.
+    /// The idle reaper reads it.
     pub last_busy_at: Option<u64>,
     pub ever_busy: bool,
     /// The earliest thread activity that the reaper saw. Older state files
     /// lack the field, so it defaults to `None`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub first_busy_at: Option<u64>,
+    /// The last T3 thread activity that the reaper saw. A `boat_exec` call
+    /// never moves it, so the delegate stats time only the thread work.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_thread_at: Option<u64>,
+    /// A `boat_exec` call runs until at most this time. The reaper keeps the
+    /// sandbox until then, so a long exec is never reaped mid-run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub busy_until: Option<u64>,
+    /// When `up` finished and handed the sandbox to the agent. The
+    /// never-used clock starts here, so a slow `up` does not use up the
+    /// agent's window.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ready_at: Option<u64>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -79,48 +94,70 @@ pub fn without(state: &State, sandbox_id: &str) -> State {
     }
 }
 
-/// Returns a new state where `sandbox_id` was busy at `at`. The new
-/// `last_busy_at` is the later of the old value and `at`, so an old thread
-/// time never moves the idle clock back. The new `first_busy_at` is the
-/// earlier of the old value and `at`. An unknown id gives an unchanged
-/// copy.
-pub fn mark_busy(state: &State, sandbox_id: &str, at: u64) -> State {
-    let mark = |e: &Entry| {
-        if e.sandbox_id != sandbox_id {
-            return e.clone();
-        }
-        Entry {
-            last_busy_at: Some(e.last_busy_at.map_or(at, |old| old.max(at))),
-            first_busy_at: Some(e.first_busy_at.map_or(at, |old| old.min(at))),
-            ever_busy: true,
-            ..e.clone()
+/// Returns a new state where `f` changed the entry of `sandbox_id`. An
+/// unknown id gives an unchanged copy.
+fn update_entry(state: &State, sandbox_id: &str, f: impl Fn(&Entry) -> Entry) -> State {
+    let map = |e: &Entry| {
+        if e.sandbox_id == sandbox_id {
+            f(e)
+        } else {
+            e.clone()
         }
     };
     State {
         version: state.version,
-        sandboxes: state.sandboxes.iter().map(mark).collect(),
+        sandboxes: state.sandboxes.iter().map(map).collect(),
     }
 }
 
-/// Returns a new state where a `boat_exec` call ran on `sandbox_id` at
-/// `at`. Only `last_busy_at` moves, and never back. `ever_busy` and
-/// `first_busy_at` stay as they are, because they record T3 thread
-/// activity, and the stats log reads them as a delegated job. An unknown
-/// id gives an unchanged copy.
-pub fn mark_exec(state: &State, sandbox_id: &str, at: u64) -> State {
-    let mark = |e: &Entry| {
-        if e.sandbox_id != sandbox_id {
-            return e.clone();
-        }
-        Entry {
-            last_busy_at: Some(e.last_busy_at.map_or(at, |old| old.max(at))),
-            ..e.clone()
-        }
-    };
-    State {
-        version: state.version,
-        sandboxes: state.sandboxes.iter().map(mark).collect(),
-    }
+fn later(old: Option<u64>, at: u64) -> Option<u64> {
+    Some(old.map_or(at, |o| o.max(at)))
+}
+
+/// Returns a new state where a T3 thread of `sandbox_id` was busy at `at`.
+/// `last_busy_at` and `last_thread_at` take the later of the old value and
+/// `at`, so an old thread time never moves a clock back. `first_busy_at`
+/// takes the earlier one.
+pub fn mark_busy(state: &State, sandbox_id: &str, at: u64) -> State {
+    update_entry(state, sandbox_id, |e| Entry {
+        last_busy_at: later(e.last_busy_at, at),
+        last_thread_at: later(e.last_thread_at, at),
+        first_busy_at: Some(e.first_busy_at.map_or(at, |old| old.min(at))),
+        ever_busy: true,
+        ..e.clone()
+    })
+}
+
+/// Returns a new state where a `boat_exec` call started at `at` and runs
+/// until at most `until`. Only `last_busy_at` and `busy_until` move, and
+/// never back. The thread fields stay, because the stats log reads them as
+/// a delegated job.
+pub fn start_exec(state: &State, sandbox_id: &str, at: u64, until: u64) -> State {
+    update_entry(state, sandbox_id, |e| Entry {
+        last_busy_at: later(e.last_busy_at, at),
+        busy_until: later(e.busy_until, until),
+        ..e.clone()
+    })
+}
+
+/// Returns a new state where the `boat_exec` call that `start_exec` marked
+/// with `until` ended at `at`. It clears `busy_until` only when no later
+/// exec moved it, so a parallel exec keeps its own mark.
+pub fn end_exec(state: &State, sandbox_id: &str, at: u64, until: u64) -> State {
+    update_entry(state, sandbox_id, |e| Entry {
+        last_busy_at: later(e.last_busy_at, at),
+        busy_until: e.busy_until.filter(|u| *u != until),
+        ..e.clone()
+    })
+}
+
+/// Returns a new state where `up` handed `sandbox_id` to the agent at `at`.
+/// A second call keeps the first time.
+pub fn mark_ready(state: &State, sandbox_id: &str, at: u64) -> State {
+    update_entry(state, sandbox_id, |e| Entry {
+        ready_at: e.ready_at.or(Some(at)),
+        ..e.clone()
+    })
 }
 
 #[derive(Debug, Clone)]
@@ -334,6 +371,7 @@ mod tests {
             last_busy_at: None,
             ever_busy: false,
             first_busy_at: None,
+            ..Default::default()
         }
     }
 
@@ -375,21 +413,35 @@ mod tests {
     }
 
     #[test]
-    fn mark_exec_moves_only_the_idle_clock() {
+    fn exec_marks_move_only_the_idle_clock_and_busy_until() {
         let s = with_entry(&State::default(), entry("a"));
-        let ran = mark_exec(&s, "a", 500);
-        assert_eq!(ran.sandboxes[0].last_busy_at, Some(500));
-        assert!(!ran.sandboxes[0].ever_busy, "an exec is not a T3 thread");
-        assert_eq!(ran.sandboxes[0].first_busy_at, None);
-        assert_eq!(mark_exec(&ran, "a", 400), ran, "never moves back");
-        assert_eq!(mark_exec(&s, "zzz", 1), s);
-        let busy = mark_busy(&s, "a", 300);
-        let both = mark_exec(&busy, "a", 600);
-        assert!(
-            both.sandboxes[0].ever_busy,
-            "keeps an earlier thread sighting"
+        let ran = start_exec(&s, "a", 500, 1200);
+        let e = &ran.sandboxes[0];
+        assert_eq!((e.last_busy_at, e.busy_until), (Some(500), Some(1200)));
+        assert!(!e.ever_busy, "an exec is not a T3 thread");
+        assert_eq!((e.first_busy_at, e.last_thread_at), (None, None));
+        let other = start_exec(&ran, "a", 510, 1300);
+        let one_done = end_exec(&other, "a", 600, 1200);
+        assert_eq!(
+            one_done.sandboxes[0].busy_until,
+            Some(1300),
+            "the later exec keeps its mark"
         );
-        assert_eq!(both.sandboxes[0].first_busy_at, Some(300));
+        let done = end_exec(&one_done, "a", 700, 1300);
+        assert_eq!(done.sandboxes[0].busy_until, None);
+        assert_eq!(done.sandboxes[0].last_busy_at, Some(700));
+        assert_eq!(end_exec(&done, "a", 100, 1), done, "never moves back");
+        assert_eq!(start_exec(&s, "zzz", 1, 2), s);
+    }
+
+    #[test]
+    fn thread_marks_move_the_thread_clock_and_ready_keeps_the_first_time() {
+        let s = with_entry(&State::default(), entry("a"));
+        let busy = mark_busy(&start_exec(&s, "a", 900, 1000), "a", 300);
+        let e = &busy.sandboxes[0];
+        assert_eq!((e.last_busy_at, e.last_thread_at), (Some(900), Some(300)));
+        let ready = mark_ready(&mark_ready(&s, "a", 50), "a", 80);
+        assert_eq!(ready.sandboxes[0].ready_at, Some(50));
     }
 
     #[test]

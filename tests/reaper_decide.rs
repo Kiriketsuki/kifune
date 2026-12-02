@@ -11,6 +11,7 @@ use kifune::reaper::{
     Action, Probe, decide, parse_busy, parse_probe, parse_rfc3339, probe_command, probe_threads,
     project_path,
 };
+use kifune::state::Entry;
 
 const NOW: u64 = 1_000_000;
 const MIN: u64 = 60;
@@ -95,12 +96,52 @@ fn ever_busy_without_last_busy_uses_created_at() {
     assert_eq!(one(e, Some(false)), reap("idle"));
 }
 
+/// The never-used clock starts when `up` hands the sandbox over, so a
+/// slow `up` does not use up the agent's window.
 #[test]
-fn never_used_sandbox_waits_one_idle_window() {
-    let young = entry("bx_aaaa0001", NOW - (IDLE - 1) * MIN, None, false);
+fn never_used_sandbox_waits_one_idle_window_after_up() {
+    let ready = |at: u64| Entry {
+        ready_at: Some(at),
+        ..entry("bx_aaaa0001", NOW - 50 * MIN, None, false)
+    };
+    assert_eq!(
+        one(ready(NOW - (IDLE - 1) * MIN), Some(false)),
+        Action::Keep
+    );
+    assert_eq!(
+        one(ready(NOW - (IDLE + 1) * MIN), Some(false)),
+        reap("never-used")
+    );
+}
+
+/// An `up` that never finished keeps three windows from creation.
+#[test]
+fn unfinished_up_waits_three_idle_windows_from_creation() {
+    let young = entry("bx_aaaa0001", NOW - (3 * IDLE - 1) * MIN, None, false);
     assert_eq!(one(young, Some(false)), Action::Keep);
-    let old = entry("bx_aaaa0001", NOW - (IDLE + 1) * MIN, None, false);
+    let old = entry("bx_aaaa0001", NOW - (3 * IDLE + 1) * MIN, None, false);
     assert_eq!(one(old, Some(false)), reap("never-used"));
+}
+
+/// A long exec holds the sandbox past the idle window, even with
+/// `idle_minutes` at 1, and the idle clock starts when the exec ends.
+#[test]
+fn a_running_exec_keeps_the_sandbox_with_a_one_minute_window() {
+    let running = Entry {
+        busy_until: Some(NOW + 30),
+        ready_at: Some(NOW - 20 * MIN),
+        ..entry("bx_aaaa0001", NOW - 20 * MIN, Some(NOW - 9 * MIN), false)
+    };
+    let ids = vec![running.sandbox_id.clone()];
+    let probes = BTreeMap::from([(running.sandbox_id.clone(), simple(false))]);
+    let out = decide(NOW, std::slice::from_ref(&running), &ids, &probes, 1, TTL);
+    assert_eq!(out[0].1, Action::Keep);
+    let ended = Entry {
+        busy_until: None,
+        ..running
+    };
+    let out = decide(NOW, &[ended], &ids, &probes, 1, TTL);
+    assert_eq!(out[0].1, reap("idle"));
 }
 
 /// A `boat_exec` call writes `last_busy_at` but leaves `ever_busy` false,
