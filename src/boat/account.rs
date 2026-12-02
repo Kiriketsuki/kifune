@@ -210,7 +210,10 @@ pub struct Me {
 pub enum Block {
     /// `blockedReason` is set, for example after a trial ends. Only a
     /// billing change clears it.
-    Billing { reason: String },
+    Billing {
+        #[serde(serialize_with = "crate::stats::email::masked")]
+        reason: String,
+    },
     /// A rolling start window is full. It clears on its own when the
     /// window moves on.
     StartWindow {
@@ -220,7 +223,10 @@ pub enum Block {
         resets_at: Option<String>,
     },
     /// `canStart` is false for a reason that kifune does not know.
-    Other { reason: String },
+    Other {
+        #[serde(serialize_with = "crate::stats::email::masked")]
+        reason: String,
+    },
 }
 
 /// The window name when boat says a window is full but not which one.

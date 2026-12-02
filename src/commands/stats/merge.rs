@@ -8,6 +8,7 @@ use super::peers::PeerRead;
 use super::settings::StatsConfig;
 use crate::error::Result;
 use crate::events::{self, Body, Event};
+use crate::stats::email;
 use crate::stats::peers::{Note, NoteCode, PeerStatus};
 use crate::stats::scope::{self, Context};
 
@@ -116,8 +117,9 @@ fn repo_of(e: &Event) -> Option<&str> {
 
 /// Returns the export: one owners line, then this machine's events as
 /// JSON lines. Each `explicit` line keeps its repo and account but loses
-/// the reason, so a peer never sees the text of a request. The export
-/// reads no peer and no cache.
+/// the reason, so a peer never sees the text of a request. Each `up` line
+/// masks the email-shaped text in its boat error code and message. The
+/// export reads no peer and no cache.
 pub fn export(log: &[Event], cfg: &StatsConfig) -> Result<String> {
     let head = import::owners_line(&private_owners(log, cfg))?;
     let body: Result<String> = log
@@ -128,6 +130,14 @@ pub fn export(log: &[Event], cfg: &StatsConfig) -> Result<String> {
                     body: Body::Explicit(events::Explicit {
                         reason: String::new(),
                         ..x.clone()
+                    }),
+                    ..e.clone()
+                },
+                Body::Up(u) => Event {
+                    body: Body::Up(events::Up {
+                        error_code: u.error_code.as_deref().map(email::mask),
+                        error_message: u.error_message.as_deref().map(email::mask),
+                        ..u.clone()
                     }),
                     ..e.clone()
                 },

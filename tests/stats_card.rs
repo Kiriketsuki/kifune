@@ -149,3 +149,30 @@ fn a_far_future_generated_at_clamps_to_year_9999() {
     };
     assert_eq!(raw.date(), "9999-12-31");
 }
+
+/// An email-shaped boat login must not reach the card, its page, its
+/// summary or the gist body.
+#[test]
+fn an_email_login_never_reaches_the_card_or_the_gist() {
+    let email = "octo.user@example.com";
+    let mut report = private_report();
+    if let Some(kifune::stats::plan::PlanSection::Live(p)) = report.plan.as_mut() {
+        p.login = Some(email.into());
+    } else {
+        panic!("the private report holds a live plan");
+    }
+    let c = CardData::from_report(&report);
+    let gh = FakeGh::new("octo-user");
+    let tmp = temp_dir("card-email");
+    let cfg = Config {
+        github_user: "octo-user".into(),
+        ..Config::default()
+    };
+    publish_with(&gh, &c, &cfg, true, &tmp).unwrap_err();
+    let body = gh.bodies.borrow().first().cloned().unwrap_or_default();
+    assert!(!body.is_empty(), "the fake saw the gist body");
+    for out in [card_svg::svg(&c), card_svg::html(&c), c.summary(), body] {
+        assert!(!out.contains("octo.user"), "the login leaked:\n{out}");
+        assert!(!out.contains("example.com"), "the domain leaked:\n{out}");
+    }
+}
