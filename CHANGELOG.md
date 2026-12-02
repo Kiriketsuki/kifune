@@ -48,6 +48,8 @@ All notable changes to kifune are listed here. The format follows
   stdin, and the user must type the repo name. It refuses with no
   terminal. A grant allows many runs and expires after 30 minutes by
   default, at most 8 hours (#19).
+- `kifune approve --list` shows each live grant, and `kifune approve
+  --revoke <owner/repo|grant-id|all>` removes grants with no terminal (#63).
 
 ### Changed
 

@@ -252,3 +252,14 @@ fn one_grant_allows_many_uses_and_each_logs_it() {
         assert_eq!(line.reason, REASON);
     }
 }
+
+#[test]
+fn a_revoked_grant_is_refused_before_any_call() {
+    let rig = approved();
+    let target = grant::parse_revoke("example-org/sample-repo").unwrap();
+    assert_eq!(
+        grant::revoke(&rig.tmp.store, &target, now()).unwrap().len(),
+        1
+    );
+    assert_no_grant(&rig);
+}

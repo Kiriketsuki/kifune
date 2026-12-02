@@ -149,6 +149,51 @@ pub fn run(repo: &str, ttl: Option<&str>) -> Result<i32> {
     Ok(0)
 }
 
+/// `kifune approve --list`: prints each live grant. It needs no terminal
+/// and no config, because it changes nothing.
+pub fn run_list() -> Result<i32> {
+    let store = Store::open(&config::data_dir()?);
+    let grants = grant::load(&store)?;
+    for line in list_lines(&grants, grant::now()?) {
+        println!("{line}");
+    }
+    Ok(0)
+}
+
+/// Returns one line per live grant: repo, grant id and time left. A grant
+/// holds no reason, so no line can show one.
+pub fn list_lines(grants: &grant::Grants, now: u64) -> Vec<String> {
+    let live = grant::list_live(grants, now);
+    if live.is_empty() {
+        return vec!["no live approval grants".into()];
+    }
+    live.iter()
+        .map(|g| {
+            format!(
+                "{}  grant {}  {} left",
+                g.repo,
+                g.id,
+                duration(g.expires_at - now)
+            )
+        })
+        .collect()
+}
+
+/// `kifune approve --revoke <target>`: removes the matching grants. It
+/// needs no terminal, because it only takes access away.
+pub fn run_revoke(target: &str) -> Result<i32> {
+    let target = grant::parse_revoke(target)?;
+    let store = Store::open(&config::data_dir()?);
+    let removed = grant::revoke(&store, &target, grant::now()?)?;
+    let noun = if removed.len() == 1 {
+        "grant"
+    } else {
+        "grants"
+    };
+    println!("revoked {} {noun}", removed.len());
+    Ok(0)
+}
+
 /// Checks the repo, asks the user to type its name, and saves the grant.
 /// Only an owner in `explicit_owners` takes a grant.
 pub fn approve_with(
