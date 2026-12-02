@@ -141,15 +141,30 @@ impl FileId {
 /// Returns the busy slots and the total slots for the slot files `slots`
 /// and the `/proc/locks` text `locks`. The busy count is `None` when
 /// `locks` is `None`.
+///
+/// When no slot matches by device and inode, the count falls back to the
+/// inode only. A file system whose devices disagree, such as bcachefs,
+/// then still shows its busy slots. The cost is the old #40 collision on
+/// an idle governor. The count is stats telemetry only, so either error
+/// is small.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 fn count_slots(slots: &[FileId], locks: Option<&str>) -> (Option<u32>, Option<u32>) {
     let total = u32::try_from(slots.len()).unwrap_or(u32::MAX);
     let busy = locks.map(|text| {
         let held = locked_files(text);
-        let n = slots
-            .iter()
-            .filter(|s| held.iter().any(|l| s.matches(l)))
-            .count();
+        let count = |strict: bool| {
+            slots
+                .iter()
+                .filter(|s| {
+                    held.iter()
+                        .any(|l| if strict { s.matches(l) } else { s.ino == l.ino })
+                })
+                .count()
+        };
+        let n = match count(true) {
+            0 => count(false),
+            n => n,
+        };
         u32::try_from(n).unwrap_or(u32::MAX)
     });
     (busy, Some(total))
@@ -357,6 +372,35 @@ mod tests {
         assert_eq!(count_slots(&slots, Some(text)), (Some(1), Some(2)));
         let inode_only = [11, 12].map(|ino| FileId { dev: None, ino });
         assert_eq!(count_slots(&inode_only, Some(text)), (Some(2), Some(2)));
+    }
+
+    /// When no slot matches by device, the count falls back to the inode,
+    /// so a file system whose devices disagree still shows busy slots.
+    #[test]
+    fn no_device_match_falls_back_to_the_inode() {
+        let text = "\
+1: FLOCK  ADVISORY  WRITE 1234 00:2b:11 0 EOF
+2: FLOCK  ADVISORY  WRITE 1235 00:2b:12 0 EOF
+";
+        let slots = [on_1a(11), on_1a(12), on_1a(13)];
+        assert_eq!(count_slots(&slots, Some(text)), (Some(2), Some(3)));
+    }
+
+    /// A real dir on a file system with matching devices keeps the device
+    /// check. A path that `statfs` cannot read falls back to the inode.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn inode_only_reads_the_file_system() {
+        let dir = std::env::temp_dir();
+        let fs = std::process::Command::new("stat")
+            .args(["-f", "-c", "%T"])
+            .arg(&dir)
+            .output()
+            .unwrap();
+        let btrfs = String::from_utf8_lossy(&fs.stdout).trim() == "btrfs";
+        assert_eq!(inode_only(&dir), btrfs);
+        assert!(inode_only(std::path::Path::new("/kifune/no/such/dir")));
+        assert!(inode_only(std::path::Path::new("bad\0path")));
     }
 
     /// Builds a Linux `st_dev` as glibc `makedev` does.
