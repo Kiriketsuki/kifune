@@ -13,6 +13,7 @@ use crate::config::{self, Config};
 use crate::error::{Error, Result};
 use crate::grant::{self, DEFAULT_TTL_SECS, Grant};
 use crate::guard;
+use crate::owners;
 use crate::state::Store;
 
 /// A terminal that asks one question and returns the typed line.
@@ -192,6 +193,52 @@ pub fn run_revoke(target: &str) -> Result<i32> {
     };
     println!("revoked {} {noun}", removed.len());
     Ok(0)
+}
+
+/// `kifune approve --owners`: confirms each owner that left
+/// `explicit_owners` since the last confirm. With no such owner it records
+/// the list and needs no terminal, because that only takes access away.
+pub fn run_owners() -> Result<i32> {
+    let cfg = config::load()?;
+    let store = Store::open(&config::data_dir()?);
+    if owners::removed(&store, &cfg)?.is_empty() {
+        owners::confirm(&store, &cfg, &[])?;
+        println!("no owner left explicit_owners, so there is nothing to confirm");
+        return Ok(0);
+    }
+    let mut tty = Tty::open()?;
+    let confirmed = confirm_owners_with(&mut tty, &store, &cfg)?;
+    println!(
+        "confirmed: {} no longer need an approval",
+        confirmed.join(", ")
+    );
+    Ok(0)
+}
+
+/// Asks the user to type the name of each owner that left
+/// `explicit_owners`, then updates the record. One wrong answer cancels
+/// the whole confirm and keeps the record. It returns the confirmed
+/// owners.
+pub fn confirm_owners_with(
+    term: &mut dyn Terminal,
+    store: &Store,
+    cfg: &Config,
+) -> Result<Vec<String>> {
+    let removed = owners::removed(store, cfg)?;
+    for owner in &removed {
+        let prompt = format!(
+            "Owner {owner} left explicit_owners. Agents can then run its repos with no reason and no grant, if allowed_owners has it.\n\
+             Type the owner name ({owner}) to confirm: "
+        );
+        let answer = term.ask(&prompt)?;
+        if !answer.eq_ignore_ascii_case(owner) {
+            return Err(Error::Guard(
+                "confirm cancelled: the typed name does not match. Nothing changed".into(),
+            ));
+        }
+    }
+    owners::confirm(store, cfg, &removed)?;
+    Ok(removed)
 }
 
 /// Checks the repo, asks the user to type its name, and saves the grant.

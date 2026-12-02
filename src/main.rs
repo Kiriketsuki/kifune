@@ -34,6 +34,9 @@ Commands:
   approve --list           Show each live grant, its id and the time left
   approve --revoke <owner/repo|grant-id|all>
                            Remove grants. It needs no terminal
+  approve --owners         Confirm each owner that left explicit_owners.
+                           Until then, kifune refuses its repos. It asks
+                           you to type each owner name at the terminal
   list [--json]            Show the managed sandboxes
   reap                     Delete idle, expired and orphan sandboxes
   stats [--json] [--since 7d|30d|all|<YYYY-MM-DD>] [--repo <owner/name>]
@@ -99,6 +102,7 @@ enum Command {
         ttl: Option<String>,
     },
     ApproveList,
+    ApproveOwners,
     ApproveRevoke {
         target: String,
     },
@@ -211,6 +215,7 @@ fn dispatch(cmd: Command) -> Result<i32> {
         Command::Down { target, outcome } => commands::down::run(&target, outcome),
         Command::Approve { repo, ttl } => commands::approve::run(&repo, ttl.as_deref()),
         Command::ApproveList => commands::approve::run_list(),
+        Command::ApproveOwners => commands::approve::run_owners(),
         Command::ApproveRevoke { target } => commands::approve::run_revoke(&target),
         Command::List { json } => commands::list::run(json),
         Command::Reap => commands::reap::run(),
@@ -399,7 +404,7 @@ fn parse_down(parser: &mut lexopt::Parser) -> Result<Command> {
 }
 
 /// Reads `<owner/repo>` and an optional `--ttl <duration>`, in any order,
-/// or `--list`, or `--revoke <target>`. The three forms do not mix, so a
+/// or `--list`, or `--revoke <target>`, or `--owners`. The forms do not mix, so a
 /// call that lists or revokes never makes a grant. `approve::run` checks
 /// the duration, so the error names the range.
 fn parse_approve(parser: &mut lexopt::Parser) -> Result<Command> {
@@ -408,26 +413,29 @@ fn parse_approve(parser: &mut lexopt::Parser) -> Result<Command> {
     let mut repo = None;
     let mut ttl = None;
     let mut list = false;
+    let mut owners = false;
     let mut revoke = None;
     while let Some(arg) = parser.next()? {
         match arg {
             Value(v) if repo.is_none() => repo = Some(v.string()?),
             Long("ttl") if ttl.is_none() => ttl = Some(parser.value()?.string()?),
             Long("list") if !list => list = true,
+            Long("owners") if !owners => owners = true,
             Long("revoke") if revoke.is_none() => revoke = Some(parser.value()?.string()?),
             other => return Err(other.unexpected().into()),
         }
     }
     let grant_args = repo.is_some() || ttl.is_some();
-    match (list, revoke) {
-        (true, None) if !grant_args => Ok(Command::ApproveList),
-        (false, Some(target)) if !grant_args => Ok(Command::ApproveRevoke { target }),
-        (false, None) => {
+    match (list, owners, revoke) {
+        (true, false, None) if !grant_args => Ok(Command::ApproveList),
+        (false, true, None) if !grant_args => Ok(Command::ApproveOwners),
+        (false, false, Some(target)) if !grant_args => Ok(Command::ApproveRevoke { target }),
+        (false, false, None) => {
             let repo = repo.ok_or_else(|| Error::Usage("approve needs <owner/repo>".into()))?;
             Ok(Command::Approve { repo, ttl })
         }
         _ => Err(Error::Usage(
-            "approve takes <owner/repo> [--ttl], or --list, or --revoke <target>, one at a time"
+            "approve takes <owner/repo> [--ttl], or --list, or --revoke <target>, or --owners, one at a time"
                 .into(),
         )),
     }
@@ -748,6 +756,10 @@ mod tests {
     fn approve_list_and_revoke_take_no_repo_and_no_ttl() {
         assert_eq!(parse(&["approve", "--list"]).unwrap(), Command::ApproveList);
         assert_eq!(
+            parse(&["approve", "--owners"]).unwrap(),
+            Command::ApproveOwners
+        );
+        assert_eq!(
             parse(&["approve", "--revoke", "all"]).unwrap(),
             Command::ApproveRevoke {
                 target: "all".into()
@@ -763,6 +775,11 @@ mod tests {
             &["approve", "--list", "--revoke", "all"],
             &["approve", "--revoke", "all", "--list"],
             &["approve", "--list", "--list"],
+            &["approve", "--owners", "a/b"],
+            &["approve", "--owners", "--ttl", "2h"],
+            &["approve", "--owners", "--list"],
+            &["approve", "--owners", "--revoke", "all"],
+            &["approve", "--owners", "--owners"],
             &["approve", "--revoke"],
         ] {
             assert!(usage_err(bad), "{bad:?}");

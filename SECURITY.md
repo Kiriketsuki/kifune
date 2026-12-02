@@ -35,18 +35,36 @@ stated protections is in scope.
 needs before it runs on boat. The command opens the controlling terminal
 and asks the user to type the repo name. It refuses with no terminal.
 
+kifune also keeps a record of the confirmed explicit owners in
+`owners.json` in the data directory. An owner in the record that leaves
+`explicit_owners`, through `--config-set`, a `KIFUNE_*` variable or a
+config file edit, stays refused until the user runs
+`kifune approve --owners` at a terminal and types the owner name. With no
+record, kifune seeds one from the config file only, never from env or
+flags (#62).
+
 The grant is not a security boundary against an agent that runs as the
 same OS user as kifune:
 
 - The agent can write `grants.json` in the kifune data directory itself.
 - The agent can start `kifune approve` under a pseudo terminal that it
   controls, and type the answer.
-- The agent can move the owner out of `explicit_owners` for one run, for
-  example with `--config-set explicit_owners= --config-set
-  allowed_owners=<owner>`, or by editing the config file. The guard then
-  treats the owner as allowed and asks for no reason and no grant. This
-  gap is older than the grant. Issue #62 tracks a fix:
-  https://github.com/Kiriketsuki/kifune/issues/62
+- The cheapest route is `KIFUNE_HOME`. It moves both the config dir and
+  the data dir. An agent that points it at a new dir gets its own config
+  file and an empty record, and never touches the real config. On Windows
+  and macOS the boat API key comes from the OS credential store, which
+  `KIFUNE_HOME` does not move, so `up` still works there.
+  `KIFUNE_BOAT_API_KEY` gives the key on every platform.
+- The agent can edit the config file and delete or rewrite `owners.json`
+  in the same step.
+- `kifune uninstall --yes` deletes the record with no terminal. A later
+  `kifune init` then starts with no record.
+- The record raises the cost of an owner list change, as the grant does.
+  It is not a boundary.
+- Every command that loads the config writes the record when it is
+  missing, and the MCP server does so at start. A file edit before the
+  first such command after the upgrade to this check is not caught,
+  because the seed then reads the edited file.
 
 The grant gates only the start of a sandbox. A sandbox that started under
 a grant keeps working after the grant expires: `boat_exec` and

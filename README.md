@@ -275,6 +275,7 @@ trevize-dev/t3boat for a throwaway sandbox per job.
 | `kifune doctor [--json]` | Check the local setup |
 | `kifune config show` | Print each config key, its value and its layer |
 | `kifune approve <owner/repo> [--ttl 30m]` | Allow runs of one `explicit_owners` repo for a short time. You type the repo name at the terminal to confirm |
+| `kifune approve --owners` | Confirm each owner that left `explicit_owners`. You type each owner name at the terminal |
 | `kifune approve --list` | Show each live grant: repo, grant id and time left |
 | `kifune approve --revoke <owner/repo\|grant-id\|all>` | Remove grants at once. It needs no terminal, because it only takes access away |
 | `kifune up --repo <repo> [--ref <branch>] [--explicit <request>] [--job <cmd>]` | Start a sandbox and link it to T3. `--explicit` is for an owner in `explicit_owners`. `--job` names the work for stats. kifune keeps only its kind and a label from a fixed list, never the text. Prefer the MCP `job` input, because a CLI argument shows in `ps` and the shell history |
@@ -446,6 +447,9 @@ For an owner in this list:
   cannot answer it. On Windows, run it in PowerShell or Windows Terminal.
   Git Bash (mintty) is not a console, so the command refuses there. See [SECURITY.md](SECURITY.md) for its
   limit.
+- An owner that leaves `explicit_owners`, by a file edit, `--config-set` or
+  a `KIFUNE_*` variable, stays refused until you run
+  `kifune approve --owners` in your own terminal and type the owner name.
 - `kifune approve --list` shows the live grants. `kifune approve --revoke
   <owner/repo|grant-id|all>` removes grants before they expire.
 - kifune writes one `explicit` line to the event log `events.jsonl` in the

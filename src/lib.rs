@@ -16,6 +16,7 @@ pub mod grant;
 pub mod guard;
 pub mod install;
 pub mod mcp;
+pub mod owners;
 pub mod paths;
 pub mod reaper;
 pub mod secrets;

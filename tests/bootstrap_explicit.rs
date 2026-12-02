@@ -263,3 +263,26 @@ fn a_revoked_grant_is_refused_before_any_call() {
     );
     assert_no_grant(&rig);
 }
+
+/// An owner moved from explicit_owners into allowed_owners for one run
+/// still meets the owner list refusal before any call (#62).
+#[test]
+fn an_owner_moved_to_allowed_owners_is_refused_before_any_call() {
+    let rig = approved();
+    let explicit = rig.cfg.clone();
+    // A run with the real list records example-org as an explicit owner.
+    rig.up_explicit(&explicit, "example-org/sample-repo", None, Some(REASON))
+        .unwrap();
+    let calls = rig.boat.calls().len();
+    let mut moved = explicit.clone();
+    moved.explicit_owners.clear();
+    moved.allowed_owners.push("example-org".into());
+    let err = rig
+        .up_explicit(&moved, "example-org/sample-repo", None, None)
+        .unwrap_err();
+    match &err {
+        Error::Guard(m) => assert_eq!(m, &kifune::owners::owner_left_refusal("example-org")),
+        other => panic!("want a guard error, got {other:?}"),
+    }
+    assert_eq!(rig.boat.calls().len(), calls);
+}

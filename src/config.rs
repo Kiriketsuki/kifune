@@ -86,6 +86,12 @@ pub struct Config {
     /// The id of the secret gist that `kifune stats --publish` updates.
     /// The first publish writes it, so the embed URL never changes.
     pub stats_gist_id: Option<String>,
+    /// The `explicit_owners` names that the config file itself sets, or
+    /// `None` when the file does not set the key. It is not a config key:
+    /// `layers::merge` fills it, and it seeds `crate::owners` so that env
+    /// and flags cannot. A config built in code has `None`.
+    #[serde(skip)]
+    pub file_explicit_owners: Option<Vec<String>>,
 }
 
 /// One `explicit_owners` entry: a repo owner and the GitHub account whose
@@ -114,6 +120,7 @@ impl Default for Config {
             install_id: String::new(),
             peers: Vec::new(),
             stats_gist_id: None,
+            file_explicit_owners: None,
         }
     }
 }
@@ -379,6 +386,7 @@ const CONFIG_LOCK: &str = "config.lock";
 pub fn load() -> Result<Config> {
     let resolved = resolve()?;
     require_initialised(&resolved)?;
+    sync_owner_record(&resolved.config);
     if !resolved.config.install_id.is_empty() {
         return Ok(resolved.config);
     }
@@ -398,6 +406,20 @@ pub fn load() -> Result<Config> {
         }
     }
     Ok(resolve()?.config)
+}
+
+/// Writes the record of confirmed explicit owners when it is missing, and
+/// adds new explicit owners to it (see `crate::owners`). An early record
+/// means that a later file edit cannot change its seed. A failure only
+/// prints a note: `grant::authorize` syncs again and refuses on an error.
+fn sync_owner_record(cfg: &Config) {
+    let result = data_dir().and_then(|dir| {
+        std::fs::create_dir_all(&dir)?;
+        crate::owners::sync(&crate::state::Store::open(&dir), cfg)
+    });
+    if let Err(e) = result {
+        eprintln!("kifune: cannot update the owner record: {e}");
+    }
 }
 
 /// Loads the merged config like `load`, but never adds the install id.
