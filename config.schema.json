@@ -73,7 +73,7 @@
       "default": "default"
     },
     "max_sandbox_type": {
-      "description": "The largest sandbox size that sandbox_type, kifune up --type or the boat_up sandbox_type input can pick.",
+      "description": "The largest sandbox size that sandbox_type, kifune up --type or the boat_up sandbox_type input can pick. Only the config file can raise it. With no value, the cap is the larger of large and the file sandbox_type.",
       "enum": ["small", "default", "large", "xlarge"],
       "default": "large"
     },

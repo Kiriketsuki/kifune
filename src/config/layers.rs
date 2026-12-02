@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use serde_json::{Map, Value};
 
 use super::keys::{self, KEYS};
-use super::{Config, validate};
+use super::{Config, SANDBOX_TYPES, type_rank, validate};
 use crate::error::{Error, Result};
 use crate::paths::Env;
 
@@ -74,6 +74,9 @@ pub struct Resolved {
     pub file: PathBuf,
     /// True when `kifune init` set kifune up. See `is_initialised`.
     pub initialised: bool,
+    /// Lines for stderr about values that the merge ignored, such as an
+    /// env or flag value that tries to raise `max_sandbox_type`.
+    pub notes: Vec<String>,
 }
 
 /// Reads the config file. A missing file gives an empty layer. The errors
@@ -198,6 +201,9 @@ pub fn merge(file: &FileLayer, env: &Values, flags: &Values) -> Result<Resolved>
     let mut config: Config = serde_json::from_value(Value::Object(merged))
         .map_err(|e| Error::Config(format!("config: {e}")))?;
     config.file_explicit_owners = file_explicit_owners(file);
+    let notes = cap_from_file(file, &mut config, &mut sources)
+        .into_iter()
+        .collect();
     validate(&config)?;
     let initialised = is_initialised(file, &config);
     Ok(Resolved {
@@ -205,7 +211,54 @@ pub fn merge(file: &FileLayer, env: &Values, flags: &Values) -> Result<Resolved>
         sources,
         file: file.path.clone(),
         initialised,
+        notes,
     })
+}
+
+/// The key that only the config file can raise.
+const CAP_KEY: &str = "max_sandbox_type";
+
+/// Sets `max_sandbox_type` from the file layer. An env or flag value may
+/// lower the cap, but a value above the file cap is ignored, so an agent
+/// cannot raise it for one run. The returned note says what was ignored.
+fn cap_from_file(
+    file: &FileLayer,
+    config: &mut Config,
+    sources: &mut BTreeMap<&'static str, Layer>,
+) -> Option<String> {
+    let cap = file_cap(file);
+    let file_layer = if file.values.contains_key(CAP_KEY) {
+        Layer::File
+    } else {
+        Layer::Default
+    };
+    let layer = sources.get(CAP_KEY).copied().unwrap_or(Layer::Default);
+    let asked = config.max_sandbox_type.clone();
+    let above = SANDBOX_TYPES.contains(&asked.as_str()) && type_rank(&asked) > type_rank(&cap);
+    let note = match layer {
+        Layer::Env | Layer::Flag if above => Some(format!(
+            "kifune: ignored max_sandbox_type {asked:?} from {layer}: it is above the config file cap {cap:?}. Only the user can raise max_sandbox_type in the config file"
+        )),
+        Layer::Env | Layer::Flag => return None,
+        Layer::Default | Layer::File => None,
+    };
+    config.max_sandbox_type = cap;
+    sources.insert(CAP_KEY, file_layer);
+    note
+}
+
+/// The cap that the file sets. A file with no `max_sandbox_type` gets the
+/// larger of `large` and its own `sandbox_type`, so a file from before
+/// the cap keeps working.
+fn file_cap(file: &FileLayer) -> String {
+    if let Some(cap) = file.values.get(CAP_KEY).and_then(Value::as_str) {
+        return cap.to_string();
+    }
+    let base = Config::default().max_sandbox_type;
+    match file.values.get("sandbox_type").and_then(Value::as_str) {
+        Some(t) if SANDBOX_TYPES.contains(&t) && type_rank(t) > type_rank(&base) => t.to_string(),
+        _ => base,
+    }
 }
 
 /// Returns the owner names of the `explicit_owners` key in the file layer,

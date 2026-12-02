@@ -115,6 +115,18 @@ fn fake_boat() -> (String, Seen) {
 /// Runs `kifune up --repo octo-user/sample-repo --type <size>` with a
 /// fresh home. `key` is false to leave the boat key unset.
 fn run_up(name: &str, size: &str, key: bool) -> (Output, Seen) {
+    run_up_with(name, size, key, &[], &[])
+}
+
+/// Like `run_up`, with `env` set on the process and `pre` arguments
+/// before `up`, such as `--config-set` items.
+fn run_up_with(
+    name: &str,
+    size: &str,
+    key: bool,
+    env: &[(&str, &str)],
+    pre: &[&str],
+) -> (Output, Seen) {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
         .join(format!("up-type-{name}-{}", std::process::id()));
     let home = dir.join("home");
@@ -145,7 +157,9 @@ fn run_up(name: &str, size: &str, key: bool) -> (Output, Seen) {
         cmd.env("BOAT_API_KEY", FAKE_KEY)
             .env("KIFUNE_T3_CLI", build_fake_t3(&dir));
     }
+    cmd.envs(env.iter().copied());
     let out = cmd
+        .args(pre)
         .args(["up", "--repo", "octo-user/sample-repo", "--type", size])
         .env("KIFUNE_HOME", &home)
         .env("T3CODE_HOME", &t3_home)
@@ -196,4 +210,50 @@ fn an_allowed_type_reaches_the_create_request() {
         .unwrap_or_else(|| panic!("no create: {seen:?}"));
     let body: serde_json::Value = serde_json::from_str(&create.1).unwrap();
     assert_eq!(body["type"], "small", "{body}");
+}
+
+/// An agent cannot raise the cap with an env variable or a flag. kifune
+/// ignores the value, says so, and refuses the size.
+#[test]
+fn env_or_flag_cannot_raise_the_cap() {
+    let env = [("KIFUNE_MAX_SANDBOX_TYPE", "xlarge")];
+    let flag = ["--config-set", "max_sandbox_type=xlarge"];
+    let runs = [
+        run_up_with("env-raise", "xlarge", false, &env, &[]),
+        run_up_with("flag-raise", "xlarge", false, &[], &flag),
+    ];
+    for (out, seen) in runs {
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(2), "{stderr}");
+        assert!(
+            stderr.contains(r#"ignored max_sandbox_type "xlarge""#),
+            "{stderr}"
+        );
+        assert!(
+            stderr.contains(r#"refused: sandbox_type "xlarge" is above max_sandbox_type "large". Only the user can raise max_sandbox_type in the config file"#),
+            "{stderr}"
+        );
+        assert!(seen.lock().unwrap().is_empty());
+    }
+}
+
+/// An env variable or a flag can lower the cap for one run.
+#[test]
+fn env_or_flag_can_lower_the_cap() {
+    let env = [("KIFUNE_MAX_SANDBOX_TYPE", "default")];
+    let flag = ["--config-set", "max_sandbox_type=default"];
+    let runs = [
+        run_up_with("env-lower", "large", false, &env, &[]),
+        run_up_with("flag-lower", "large", false, &[], &flag),
+    ];
+    for (out, seen) in runs {
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(2), "{stderr}");
+        assert!(!stderr.contains("ignored"), "{stderr}");
+        assert!(
+            stderr.contains(r#"refused: sandbox_type "large" is above max_sandbox_type "default""#),
+            "{stderr}"
+        );
+        assert!(seen.lock().unwrap().is_empty());
+    }
 }

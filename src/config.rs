@@ -74,7 +74,8 @@ pub struct Config {
     /// The sandbox type of a job that asks for no type.
     pub sandbox_type: String,
     /// The largest sandbox type that `sandbox_type` or one job can pick.
-    /// It stops an agent from picking a costly machine on its own.
+    /// It stops an agent from picking a costly machine on its own. Only
+    /// the config file can raise it. See `layers::merge`.
     pub max_sandbox_type: String,
     /// The boat environment. The scoped API key works only for it.
     pub environment: String,
@@ -219,12 +220,12 @@ fn check_sandbox_type(t: &str, max: &str) -> Result<()> {
 /// must be known types.
 fn above_cap(t: &str, max: &str) -> Option<String> {
     (type_rank(t) > type_rank(max)).then(|| {
-        format!("{t:?} is above max_sandbox_type {max:?}. Raise max_sandbox_type in the config to allow it")
+        format!("{t:?} is above max_sandbox_type {max:?}. Only the user can raise max_sandbox_type in the config file")
     })
 }
 
 /// The place of a type in `SANDBOX_TYPES`, from small to large.
-fn type_rank(t: &str) -> usize {
+pub(crate) fn type_rank(t: &str) -> usize {
     SANDBOX_TYPES
         .iter()
         .position(|x| *x == t)
@@ -401,7 +402,11 @@ fn resolve_with(config_dir: &Path, env: Env, flags: &[String], write: bool) -> R
     };
     let env_values = layers::env_layer(env)?;
     let flag_values = layers::flag_layer(flags)?;
-    layers::merge(&file, &env_values, &flag_values)
+    let resolved = layers::merge(&file, &env_values, &flag_values)?;
+    for note in &resolved.notes {
+        crate::stderr_line!("{note}");
+    }
+    Ok(resolved)
 }
 
 /// Reads the config file layer for `kifune init`. A version 1 file comes
@@ -797,7 +802,6 @@ mod tests {
             (r#"{"ttl_minutes": 10081}"#, "ttl_minutes"),
             (r#"{"idle_minutes": 30, "ttl_minutes": 30}"#, "ttl_minutes"),
             (r#"{"sandbox_type": "huge"}"#, "sandbox_type"),
-            (r#"{"sandbox_type": "xlarge"}"#, "sandbox_type"),
             (r#"{"max_sandbox_type": "huge"}"#, "max_sandbox_type"),
             (
                 r#"{"sandbox_type": "large", "max_sandbox_type": "default"}"#,

@@ -74,13 +74,12 @@ to `kifune up`. Leave it out to use the config `sandbox_type`.
 | `xlarge` | 16 | 32 GB | needs a boat plan of $100 or more |
 
 kifune refuses a size above `max_sandbox_type` (default `large`) before it
-calls boat. To let agents pick `xlarge`, set `"max_sandbox_type": "xlarge"`
-in the config file, then restart the agent so that its kifune MCP server
-reads the file again. For one shell run, a flag is enough:
-
-```sh
-kifune --config-set max_sandbox_type=xlarge up --repo octo-user/sample-repo --type xlarge
-```
+calls boat. Only the config file can raise the cap. To allow `xlarge`, set
+`"max_sandbox_type": "xlarge"` in the config file, then restart the agent
+so that its kifune MCP server reads the file again. An env variable or a
+`--config-set` flag can lower the cap for one run, but kifune ignores one
+that raises it. See [SECURITY.md](SECURITY.md) for the limit of this
+guard.
 
 ### From your shell
 
@@ -382,7 +381,7 @@ values as you type.
 | `idle_minutes` | `10` | 1 to 1440 |
 | `ttl_minutes` | `60` | 5 to 10080, and greater than `idle_minutes` |
 | `sandbox_type` | `"default"` | `small`, `default`, `large`, `xlarge`. The size of a job that asks for no size. It must not be above `max_sandbox_type` |
-| `max_sandbox_type` | `"large"` | `small`, `default`, `large`, `xlarge`. The largest size that `sandbox_type`, `kifune up --type` or the `boat_up` `sandbox_type` input can pick |
+| `max_sandbox_type` | `"large"`, or the file `sandbox_type` when that is larger | `small`, `default`, `large`, `xlarge`. The largest size that `sandbox_type`, `kifune up --type` or the `boat_up` `sandbox_type` input can pick. Only the config file can raise it. An env variable or a flag can only lower it |
 | `environment` | `"kifune"` | A boat environment name. The API key from `init` works only for this environment |
 | `t3_access` | `"full-access"` | `read-only`, `approval-required`, `auto-accept-edits`, `auto`, `full-access` |
 | `base_snapshot` | `null` | A boat snapshot name to start each sandbox from |
