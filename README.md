@@ -438,7 +438,8 @@ For an owner in this list:
   number of runs, and expires after `--ttl` (default 30m, at most 8h).
   `kifune approve` refuses when stdin is not a terminal, and reads the
   answer from the terminal device, never stdin. A pipe or an agent shell
-  cannot answer it. See [SECURITY.md](SECURITY.md) for its
+  cannot answer it. On Windows, run it in PowerShell or Windows Terminal.
+  Git Bash (mintty) is not a console, so the command refuses there. See [SECURITY.md](SECURITY.md) for its
   limit.
 - kifune writes one `explicit` line to the event log `events.jsonl` in the
   data directory, before it creates the sandbox. The line holds the time,

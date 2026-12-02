@@ -11,7 +11,6 @@ use crate::error::Result;
 use crate::github::GhCli;
 use crate::grant;
 use crate::guard;
-use crate::reaper;
 use crate::state::Store;
 use crate::t3::ProcessT3;
 
@@ -27,7 +26,7 @@ pub fn run(
     let cfg = config::load()?;
     let parsed = guard::parse(repo)?;
     let store = Store::open(&config::data_dir()?);
-    grant::authorize(&parsed, &cfg, explicit, &store, reaper::now_secs())?;
+    grant::authorize(&parsed, &cfg, explicit, &store, grant::now()?)?;
     if let Some(r) = git_ref {
         bootstrap::check_git_ref(r)?;
     }

@@ -285,9 +285,20 @@ fn invalid_data(msg: String) -> Error {
 /// The temp file sits in the same directory, so the rename stays on one
 /// file system and replaces the target in one step. `grant` uses it too.
 pub(crate) fn write_atomic<T: Serialize>(path: &Path, value: &T) -> Result<()> {
+    write_json(path, value, false)
+}
+
+/// Like `write_atomic`, but the file gets mode 600 on Unix from the start,
+/// so no other user can read it, not even for a moment.
+pub(crate) fn write_atomic_private<T: Serialize>(path: &Path, value: &T) -> Result<()> {
+    write_json(path, value, true)
+}
+
+fn write_json<T: Serialize>(path: &Path, value: &T, private: bool) -> Result<()> {
     let text = serde_json::to_string_pretty(value)? + "\n";
     let tmp = temp_path(path);
-    let written = write_synced(&tmp, text.as_bytes()).and_then(|()| fs::rename(&tmp, path));
+    let written =
+        write_synced(&tmp, text.as_bytes(), private).and_then(|()| fs::rename(&tmp, path));
     if written.is_err() {
         // The write already failed and that error goes back to the caller.
         // A failed cleanup leaves only a stray temp file, which is harmless.
@@ -305,8 +316,17 @@ fn temp_path(path: &Path) -> PathBuf {
     path.with_file_name(format!("{name}.tmp-{}-{nanos}", std::process::id()))
 }
 
-fn write_synced(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    let mut file = fs::File::create(path)?;
+fn write_synced(path: &Path, bytes: &[u8], private: bool) -> io::Result<()> {
+    let mut options = OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    if private {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    #[cfg(not(unix))]
+    let _ = private;
+    let mut file = options.open(path)?;
     file.write_all(bytes)?;
     file.flush()?;
     file.sync_all()

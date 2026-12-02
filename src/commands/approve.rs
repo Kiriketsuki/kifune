@@ -13,7 +13,6 @@ use crate::config::{self, Config};
 use crate::error::{Error, Result};
 use crate::grant::{self, DEFAULT_TTL_SECS, Grant};
 use crate::guard;
-use crate::reaper;
 use crate::state::Store;
 
 /// A terminal that asks one question and returns the typed line.
@@ -37,12 +36,48 @@ impl Tty {
         if !std::io::stdin().is_terminal() {
             return Err(no_terminal());
         }
+        check_console()?;
         let (input, output) = open_terminal().map_err(|_| no_terminal())?;
         Ok(Tty {
             input: BufReader::new(input),
             output,
         })
     }
+}
+
+#[cfg(unix)]
+fn check_console() -> Result<()> {
+    Ok(())
+}
+
+/// On Windows, `is_terminal` is also true for the msys pty pipe of mintty
+/// (Git Bash). There `CONIN$` is a hidden console that the user cannot
+/// type into, so the command would hang. Only a real console passes:
+/// `GetConsoleMode` fails on any pipe.
+#[cfg(windows)]
+fn check_console() -> Result<()> {
+    if stdin_is_console() {
+        return Ok(());
+    }
+    Err(Error::Guard(
+        "kifune approve needs a Windows console. Git Bash (mintty) is not one. Run it in PowerShell or Windows Terminal"
+            .into(),
+    ))
+}
+
+#[cfg(windows)]
+fn stdin_is_console() -> bool {
+    use std::os::windows::io::AsRawHandle;
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetConsoleMode(handle: *mut std::ffi::c_void, mode: *mut u32) -> i32;
+    }
+    let handle = std::io::stdin().as_raw_handle();
+    let mut mode = 0u32;
+    // SAFETY: the handle comes from the live stdin of this process, and
+    // `mode` is a valid place for one u32. The call only reads the mode.
+    unsafe { GetConsoleMode(handle.cast(), &mut mode) != 0 }
 }
 
 #[cfg(unix)]
@@ -78,17 +113,37 @@ fn no_terminal() -> Error {
     )
 }
 
+/// Returns the exact TTL as `1 h 59 min 30 s`, leaving out zero parts.
+/// A rounded value would show `--ttl 119s` as 1 min.
+pub fn duration(secs: u64) -> String {
+    let parts = [
+        (secs / 3600, "h"),
+        (secs % 3600 / 60, "min"),
+        (secs % 60, "s"),
+    ];
+    let shown: Vec<String> = parts
+        .iter()
+        .filter(|(n, _)| *n > 0)
+        .map(|(n, unit)| format!("{n} {unit}"))
+        .collect();
+    if shown.is_empty() {
+        "0 s".into()
+    } else {
+        shown.join(" ")
+    }
+}
+
 /// Returns the process exit code on success.
 pub fn run(repo: &str, ttl: Option<&str>) -> Result<i32> {
     let cfg = config::load()?;
     let ttl_secs = ttl.map_or(Ok(DEFAULT_TTL_SECS), grant::parse_ttl)?;
     let store = Store::open(&config::data_dir()?);
     let mut tty = Tty::open()?;
-    let g = approve_with(&mut tty, &store, &cfg, repo, ttl_secs, reaper::now_secs())?;
+    let g = approve_with(&mut tty, &store, &cfg, repo, ttl_secs, grant::now()?)?;
     println!(
-        "approved {} for {} min (grant {})",
+        "approved {} for {} (grant {})",
         g.repo,
-        ttl_secs / 60,
+        duration(ttl_secs),
         g.id
     );
     Ok(0)
@@ -117,9 +172,9 @@ pub fn approve_with(
     }
     let slug = parsed.slug();
     let prompt = format!(
-        "Allow agents to run {slug} on boat for {} min, any number of times.\n\
+        "Allow agents to run {slug} on boat for {}, any number of times.\n\
          Type the repo name ({slug}) to approve: ",
-        ttl_secs / 60
+        duration(ttl_secs)
     );
     let answer = term.ask(&prompt)?;
     if !answer.eq_ignore_ascii_case(&slug) {

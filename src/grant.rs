@@ -77,15 +77,42 @@ pub fn load(store: &Store) -> Result<Grants> {
     }
 }
 
+/// A grant made this far in the future still counts, because two clocks on
+/// one machine can differ by a little. More than that is a forged or
+/// broken grant.
+pub const CLOCK_SLACK_SECS: u64 = 60;
+
+/// Returns the current unix time in seconds. A clock that reads before
+/// 1970 is an error, so a broken clock never makes an old grant live.
+pub fn now() -> Result<u64> {
+    std::time::UNIX_EPOCH
+        .elapsed()
+        .map(|d| d.as_secs())
+        .map_err(|_| {
+            Error::Config(
+                "the system clock reads before 1970, so kifune cannot check an approval".into(),
+            )
+        })
+}
+
 /// Returns the grant that is live for `repo` at `now`, the one that lasts
-/// longest when there are several.
+/// longest when there are several. A grant made in the future, or one that
+/// lasts longer than `MAX_TTL_SECS`, never counts.
 pub fn live<'a>(grants: &'a Grants, repo: &RepoRef, now: u64) -> Option<&'a Grant> {
     let key = key(repo);
     grants
         .grants
         .iter()
-        .filter(|g| g.repo == key && g.expires_at > now)
+        .filter(|g| g.repo == key && is_sane(g, now) && g.expires_at > now)
         .max_by_key(|g| g.expires_at)
+}
+
+/// True when `kifune approve` could have made the grant: made no later
+/// than `now` plus the slack, and no longer than the TTL cap.
+fn is_sane(g: &Grant, now: u64) -> bool {
+    g.created_at <= now.saturating_add(CLOCK_SLACK_SECS)
+        && g.expires_at >= g.created_at
+        && g.expires_at - g.created_at <= MAX_TTL_SECS
 }
 
 /// Adds a grant for `repo` that expires `ttl_secs` after `now`. It drops
@@ -108,7 +135,7 @@ pub fn add(store: &Store, repo: &RepoRef, now: u64, ttl_secs: u64) -> Result<Gra
                 .chain(std::iter::once(grant.clone()))
                 .collect(),
         };
-        state::write_atomic(&path(store), &next)
+        state::write_atomic_private(&path(store), &next)
     })?;
     Ok(grant)
 }
@@ -230,6 +257,41 @@ mod tests {
         assert_eq!(live(&all, &repo("example-org/SAMPLE-repo"), 2799), Some(&g));
         assert_eq!(live(&all, &repo("example-org/sample-repo"), 2800), None);
         assert_eq!(live(&all, &repo("example-org/other-repo"), 1500), None);
+        let _ = fs::remove_dir_all(store.dir());
+    }
+
+    fn grant(created_at: u64, expires_at: u64) -> Grants {
+        Grants {
+            version: 1,
+            grants: vec![Grant {
+                id: "00112233aabbccdd".into(),
+                repo: "example-org/sample-repo".into(),
+                created_at,
+                expires_at,
+            }],
+        }
+    }
+
+    #[test]
+    fn a_grant_from_the_future_or_too_long_never_counts() {
+        let r = repo("example-org/sample-repo");
+        let now = 10_000;
+        assert!(live(&grant(now - 10, now + 100), &r, now).is_some());
+        assert!(live(&grant(now + CLOCK_SLACK_SECS, now + 100), &r, now).is_some());
+        assert!(live(&grant(now + CLOCK_SLACK_SECS + 1, now + 100), &r, now).is_none());
+        assert!(live(&grant(now - 10, now - 10 + MAX_TTL_SECS), &r, now).is_some());
+        assert!(live(&grant(now - 10, now - 9 + MAX_TTL_SECS), &r, now).is_none());
+        assert!(live(&grant(now + 50, now + 40), &r, now).is_none());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_grants_file_is_private() {
+        use std::os::unix::fs::PermissionsExt;
+        let store = temp_store("mode");
+        add(&store, &repo("example-org/a"), 0, 100).unwrap();
+        let mode = fs::metadata(path(&store)).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
         let _ = fs::remove_dir_all(store.dir());
     }
 

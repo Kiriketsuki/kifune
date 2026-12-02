@@ -141,8 +141,8 @@ fn str_arg<'a>(args: &'a Map<String, Value>, key: &str) -> Result<&'a str, Strin
 fn boat_up(args: &Map<String, Value>, ctx: &Ctx, opts: &Options) -> Outcome {
     let repo = guard::parse(str_arg(args, "repo")?).map_err(|e| e.to_string())?;
     let explicit = explicit_arg(args)?;
-    grant::authorize(&repo, &ctx.cfg, explicit, &ctx.store, reaper::now_secs())
-        .map_err(|e| e.to_string())?;
+    let now = grant::now().map_err(|e| e.to_string())?;
+    grant::authorize(&repo, &ctx.cfg, explicit, &ctx.store, now).map_err(|e| e.to_string())?;
     let git_ref = match args.get("ref") {
         None | Some(Value::Null) => None,
         Some(_) => Some(str_arg(args, "ref")?),

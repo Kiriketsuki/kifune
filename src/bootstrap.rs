@@ -150,7 +150,7 @@ fn up_steps(
 ) -> Result<UpOutcome> {
     progress("guard");
     // An explicit owner also needs a live grant from `kifune approve`.
-    let now = UNIX_EPOCH.elapsed().map_or(0, |d| d.as_secs());
+    let now = crate::grant::now()?;
     let (access, grant) = crate::grant::authorize(repo, cfg, explicit, deps.store, now)?;
     // Every later step reads the token account and `gh_signin` from this
     // config, so an explicit owner never uses `github_user` or gh sign-in.

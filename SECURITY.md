@@ -45,7 +45,17 @@ same OS user as kifune:
   example with `--config-set explicit_owners= --config-set
   allowed_owners=<owner>`, or by editing the config file. The guard then
   treats the owner as allowed and asks for no reason and no grant. This
-  gap is older than the grant.
+  gap is older than the grant. Issue #62 tracks a fix:
+  https://github.com/Kiriketsuki/kifune/issues/62
+
+The grant gates only the start of a sandbox. A sandbox that started under
+a grant keeps working after the grant expires: `boat_exec` and
+`delegate_task` still run on it until `boat_down`, the idle reaper or the
+TTL deletes it.
+
+On Windows, `kifune approve` needs a real console, such as PowerShell or
+Windows Terminal. Git Bash (mintty) gives a pipe, not a console, so the
+command refuses there.
 
 The grant stops an agent that follows its instructions and has only the
 MCP tools or a plain shell with no terminal. It also ties each use to a
