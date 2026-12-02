@@ -356,6 +356,54 @@ fn a_huge_message_cannot_leak_a_split_signin_token() {
     assert!(!raw_log(&rig.tmp).contains(&PLAIN_TOKEN[..10]));
 }
 
+/// Returns the step and the detail of the error that a failed create
+/// returns from `up`.
+fn create_error(rig: &Rig, code: &str, message: &str) -> (String, String) {
+    rig.boat.fail_with(
+        "create",
+        FakeError::Boat {
+            code: code.into(),
+            message: message.into(),
+        },
+    );
+    step_error(rig.up("octo-user/sample-repo", None).unwrap_err())
+}
+
+/// The error that `up` returns gets the same clean step as the log line,
+/// so a split token cannot pass the literal scrub there either.
+#[test]
+fn an_invisible_character_cannot_hide_the_token_in_the_create_error() {
+    let (head, tail) = PLAIN_TOKEN.split_at(8);
+    for c in ['\u{200B}', '\u{034F}', '\u{3164}', '\u{FE0F}'] {
+        let rig = signin_rig(PLAIN_TOKEN);
+        let msg = format!("bad {head}{c}{tail} end");
+        let (step, detail) = create_error(&rig, "bad_request", &msg);
+        let at = format!("U+{:04X}", u32::from(c));
+        assert_eq!(step, "create", "{at}");
+        assert!(detail.contains("bad *** end"), "{at}: {detail}");
+        assert!(!detail.contains(tail), "{at}: {detail}");
+    }
+}
+
+#[test]
+fn the_create_error_drops_bidi_and_control_characters() {
+    let rig = Rig::new(signin_off_config());
+    let (_, detail) = create_error(&rig, "bad\u{202E}_request", "line1\nline2\u{2066}x");
+    assert!(detail.contains("bad_request"), "{detail}");
+    assert!(detail.contains("line1 line2x"), "{detail}");
+    assert!(!detail.chars().any(char::is_control), "{detail:?}");
+}
+
+#[test]
+fn a_huge_create_error_is_cut() {
+    let rig = signin_rig(PLAIN_TOKEN);
+    let msg = format!("{PLAIN_TOKEN} {}", "word ".repeat(100_000));
+    let (_, detail) = create_error(&rig, "bad_request", &msg);
+    assert_eq!(detail.chars().count(), bootstrap::MAX_DETAIL_CHARS);
+    assert!(detail.contains("bad_request: *** word"), "{detail}");
+    assert!(!detail.contains(PLAIN_TOKEN));
+}
+
 #[test]
 fn a_blank_boat_code_is_not_logged() {
     let rig = Rig::new(signin_off_config());

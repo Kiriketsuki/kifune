@@ -52,6 +52,11 @@ All notable changes to kifune are listed here. The format follows
   found` (#45, #49).
 - CI fails when `release.yml` lacks the `kifune edit (#45)` install steps,
   so a `dist generate` cannot drop the retry with no warning (#49).
+- The create error that `up` returns gets the same clean step as the
+  `up` log line. kifune drops each invisible and control character
+  before the scrub, so a character such as U+200B cannot split the
+  sign-in token past the scrub, and a bidi mark cannot reorder the
+  terminal text. The detail is cut to 1000 characters (#57).
 
 ## [0.3.0] - 2026-12-02
 

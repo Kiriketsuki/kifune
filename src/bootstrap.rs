@@ -23,10 +23,11 @@ mod step;
 mod teardown;
 mod timing;
 
-use step::{Secrets, wrap};
+use step::{Secrets, wrap, wrap_remote};
 use timing::StepTimer;
 
 pub use events::DownReason;
+pub use step::MAX_DETAIL_CHARS;
 pub use teardown::Why;
 
 /// The longest git ref that `up` accepts.
@@ -196,7 +197,7 @@ fn up_steps(
                 let pair = (clean(code), clean(message));
                 seen.create_error.replace(Some(pair));
             }
-            wrap("create", e, &secrets)
+            wrap_remote("create", e, &secrets)
         })?;
     seen.sandbox_id.replace(Some(sandbox.id.clone()));
     let mut run = provision::Run {
