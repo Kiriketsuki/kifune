@@ -46,11 +46,14 @@ pub fn merge(
         }
         let mut notes = r.status.notes;
         if !dropped.is_empty() {
+            let code = NoteCode::SharedInstallId;
+            let n = dropped.len();
+            let lines = if n == 1 { "line" } else { "lines" };
             notes.push(Note::new(
-                NoteCode::SharedInstallId,
+                code,
                 format!(
-                    "{} lines share an install id with another machine",
-                    dropped.len()
+                    "{}. kifune dropped {n} {lines}",
+                    code.phrase(&r.status.name)
                 ),
             ));
         }

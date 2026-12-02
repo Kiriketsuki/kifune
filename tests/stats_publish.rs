@@ -8,6 +8,7 @@ use std::path::Path;
 use card_support::*;
 use kifune::Error;
 use kifune::commands::stats::card::publish_with;
+use kifune::commands::stats::publish::CANNOT_RUN;
 use kifune::config::{self, Config, layers};
 use kifune::stats::card::CardData;
 use serde_json::json;
@@ -234,4 +235,19 @@ fn a_gh_that_does_not_start_says_so() {
         .to_string();
     assert!(msg.contains("cannot run gh"), "{msg}");
     assert!(!msg.contains("no token"), "{msg}");
+}
+
+#[test]
+fn a_gh_that_stops_after_the_token_read_says_so() {
+    let dir = temp_dir("publish-api-spawn");
+    let cfg = config_in(&dir, Some(GIST));
+    let mut gh = FakeGh::new(USER);
+    gh.gists = vec![(GIST.into(), USER.into())];
+    gh.api_spawn_fails = true;
+    let err = publish_with(&gh, &card(), &cfg, false, &dir).unwrap_err();
+    assert!(matches!(&err, Error::Config(m) if m == CANNOT_RUN), "{err}");
+    let msg = err.to_string();
+    assert!(!msg.contains(TOKEN), "{msg}");
+    assert!(!msg.contains("spawn failed"), "{msg}");
+    assert!(gh.writes().is_empty());
 }

@@ -169,9 +169,10 @@ fn skip_escape(chars: &mut std::str::Chars<'_>) {
     }
 }
 
-/// True for a control character, a Unicode format (Cf) character, or a
-/// character that renders as blank space but counts as a letter or symbol.
-fn is_invisible(c: char) -> bool {
+/// True for a control character, a Unicode format (Cf) character, a line
+/// or paragraph separator (Zl, Zp), a variation selector, or a character
+/// that renders as blank space but counts as a letter or symbol.
+pub fn is_invisible(c: char) -> bool {
     const CF: &[(u32, u32)] = &[
         (0x00AD, 0x00AD),
         (0x0600, 0x0605),
@@ -200,8 +201,13 @@ fn is_invisible(c: char) -> bool {
     const BLANK: &[u32] = &[
         0x034F, 0x115F, 0x1160, 0x17B4, 0x17B5, 0x2800, 0x3164, 0xFFA0,
     ];
+    // The line separator, the paragraph separator, and the two blocks of
+    // variation selectors. A selector changes the look of the character
+    // before it and shows nothing by itself.
+    const OTHER: &[(u32, u32)] = &[(0x2028, 0x2029), (0xFE00, 0xFE0F), (0xE0100, 0xE01EF)];
     let n = u32::from(c);
-    c.is_control() || CF.iter().any(|&(lo, hi)| (lo..=hi).contains(&n)) || BLANK.contains(&n)
+    let in_ranges = |ranges: &[(u32, u32)]| ranges.iter().any(|&(lo, hi)| (lo..=hi).contains(&n));
+    c.is_control() || in_ranges(CF) || in_ranges(OTHER) || BLANK.contains(&n)
 }
 
 /// Checks the owner against both owner lists. An allowed owner passes and

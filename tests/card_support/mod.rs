@@ -42,6 +42,10 @@ pub struct FakeGh {
     pub new_id: String,
     /// True makes every call fail as a `gh` that does not start.
     pub spawn_fails: bool,
+    /// True makes each call after the token read fail as a `gh` that does
+    /// not start. The error holds the token and is not `CANNOT_RUN`, so a
+    /// test sees whether kifune passes the raw error on.
+    pub api_spawn_fails: bool,
     pub calls: RefCell<Vec<Call>>,
     pub bodies: RefCell<Vec<String>>,
 }
@@ -105,6 +109,9 @@ impl GhRunner for FakeGh {
             } else {
                 fail("no oauth token found for github.com")
             });
+        }
+        if self.api_spawn_fails {
+            return Err(kifune::Error::Http(format!("spawn failed with {TOKEN}")));
         }
         if token != Some(TOKEN) {
             return Ok(fail("HTTP 401: Bad credentials"));
