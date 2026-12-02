@@ -147,7 +147,7 @@ it ends. An older kifune skips the `explicit` kind, like any unknown kind.
 |---|---|---|
 | `user` | `kifune down` or the `boat_down` tool | you |
 | `idle` | The reaper saw no thread activity for the idle window | idle reaper |
-| `never_used` | The reaper saw no thread at all for three idle windows | idle reaper |
+| `never_used` | The reaper saw no thread and no exec for one idle window (three windows before #47) | idle reaper |
 | `ttl` | The sandbox passed its time to live | ttl |
 | `gone` | boat no longer listed the sandbox | other |
 | `untracked` | boat listed a sandbox of this install that state did not track | other |

@@ -19,8 +19,10 @@ pub use clock::{now_secs, parse_rfc3339};
 pub use threads::{BUSY_STATUSES, Probe, parse_busy, parse_probe};
 
 /// A never-used sandbox lives this many idle windows before the reaper
-/// deletes it. The agent needs time to send its first delegated thread.
-const NEVER_USED_FACTOR: u64 = 3;
+/// deletes it. An agent sends its first thread or exec within a minute or
+/// two of `boat_up`, so one window is enough. Each never-used sandbox used
+/// to cost three windows of pure idle time. See issue #47.
+const NEVER_USED_FACTOR: u64 = 1;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Action {
@@ -112,7 +114,12 @@ fn decide_entry(
     }
     let seen = seen_activity(now, entry, probe);
     let fallback = entry.last_busy_at.unwrap_or(entry.created_at);
-    match seen.or(entry.ever_busy.then_some(fallback)) {
+    // A `boat_exec` call writes `last_busy_at` without `ever_busy`, so an
+    // exec-only sandbox counts as used and reaps as `idle`.
+    let last = seen
+        .or(entry.ever_busy.then_some(fallback))
+        .or(entry.last_busy_at);
+    match last {
         Some(last) if now.saturating_sub(last) > limits.idle => reap("idle"),
         None if age > limits.idle.saturating_mul(NEVER_USED_FACTOR) => reap("never-used"),
         _ => match seen {

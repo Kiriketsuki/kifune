@@ -102,6 +102,27 @@ pub fn mark_busy(state: &State, sandbox_id: &str, at: u64) -> State {
     }
 }
 
+/// Returns a new state where a `boat_exec` call ran on `sandbox_id` at
+/// `at`. Only `last_busy_at` moves, and never back. `ever_busy` and
+/// `first_busy_at` stay as they are, because they record T3 thread
+/// activity, and the stats log reads them as a delegated job. An unknown
+/// id gives an unchanged copy.
+pub fn mark_exec(state: &State, sandbox_id: &str, at: u64) -> State {
+    let mark = |e: &Entry| {
+        if e.sandbox_id != sandbox_id {
+            return e.clone();
+        }
+        Entry {
+            last_busy_at: Some(e.last_busy_at.map_or(at, |old| old.max(at))),
+            ..e.clone()
+        }
+    };
+    State {
+        version: state.version,
+        sandboxes: state.sandboxes.iter().map(mark).collect(),
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Store {
     dir: PathBuf,
@@ -351,6 +372,24 @@ mod tests {
             "never moves back"
         );
         assert_eq!(earlier.sandboxes[1].first_busy_at, Some(400));
+    }
+
+    #[test]
+    fn mark_exec_moves_only_the_idle_clock() {
+        let s = with_entry(&State::default(), entry("a"));
+        let ran = mark_exec(&s, "a", 500);
+        assert_eq!(ran.sandboxes[0].last_busy_at, Some(500));
+        assert!(!ran.sandboxes[0].ever_busy, "an exec is not a T3 thread");
+        assert_eq!(ran.sandboxes[0].first_busy_at, None);
+        assert_eq!(mark_exec(&ran, "a", 400), ran, "never moves back");
+        assert_eq!(mark_exec(&s, "zzz", 1), s);
+        let busy = mark_busy(&s, "a", 300);
+        let both = mark_exec(&busy, "a", 600);
+        assert!(
+            both.sandboxes[0].ever_busy,
+            "keeps an earlier thread sighting"
+        );
+        assert_eq!(both.sandboxes[0].first_busy_at, Some(300));
     }
 
     #[test]

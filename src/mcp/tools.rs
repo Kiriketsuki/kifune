@@ -17,6 +17,7 @@ use crate::events;
 use crate::guard;
 use crate::install;
 use crate::reaper;
+use crate::state;
 
 const DEFAULT_EXEC_TIMEOUT: u64 = 120;
 
@@ -58,7 +59,7 @@ pub fn definitions() -> Value {
         ),
         tool(
             "boat_down",
-            "Unlink and delete one sandbox, or every kifune sandbox with \"all\".",
+            "Unlink and delete one sandbox, or every kifune sandbox with \"all\". Call it as soon as the delegated task ends: an idle sandbox still costs money.",
             json!({
                 "sandbox_id": {"type": "string", "description": "Sandbox id, or \"all\""},
                 "outcome": {"type": "string", "enum": ["pass", "fail", "cancel"], "description": OUTCOME_DOC}
@@ -269,7 +270,13 @@ fn boat_exec(args: &Map<String, Value>, ctx: &Ctx) -> Outcome {
         timeout_seconds: timeout,
         ..ExecRequest::default()
     };
-    let out = ctx.boat.exec(id, &req).map_err(|e| e.to_string())?;
+    // The marks before and after the exec tell the reaper that the sandbox
+    // is in use. With the default 10 idle minutes, the start mark alone
+    // covers the longest exec of 600 s.
+    mark_exec(ctx, id);
+    let out = ctx.boat.exec(id, &req);
+    mark_exec(ctx, id);
+    let out = out.map_err(|e| e.to_string())?;
     let text = serde_json::to_string_pretty(&json!({
         "exitCode": out.exit_code,
         "timedOut": out.timed_out,
@@ -281,6 +288,18 @@ fn boat_exec(args: &Map<String, Value>, ctx: &Ctx) -> Outcome {
         return Err(text);
     }
     Ok(text)
+}
+
+/// Records exec activity for a tracked sandbox. A failed write goes to
+/// stderr and never fails the exec, because the mark only delays a reap.
+fn mark_exec(ctx: &Ctx, id: &str) {
+    let now = reaper::now_secs();
+    if let Err(e) = ctx.store.update(|s| state::mark_exec(&s, id, now)) {
+        eprintln!(
+            "kifune: cannot mark exec activity: {}",
+            redact(&e.to_string())
+        );
+    }
 }
 
 fn exec_timeout(value: Option<&Value>) -> Result<u32, String> {

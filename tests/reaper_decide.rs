@@ -96,11 +96,21 @@ fn ever_busy_without_last_busy_uses_created_at() {
 }
 
 #[test]
-fn never_used_sandbox_waits_three_idle_windows() {
-    let young = entry("bx_aaaa0001", NOW - (3 * IDLE - 1) * MIN, None, false);
+fn never_used_sandbox_waits_one_idle_window() {
+    let young = entry("bx_aaaa0001", NOW - (IDLE - 1) * MIN, None, false);
     assert_eq!(one(young, Some(false)), Action::Keep);
-    let old = entry("bx_aaaa0001", NOW - (3 * IDLE + 1) * MIN, None, false);
+    let old = entry("bx_aaaa0001", NOW - (IDLE + 1) * MIN, None, false);
     assert_eq!(one(old, Some(false)), reap("never-used"));
+}
+
+/// A `boat_exec` call writes `last_busy_at` but leaves `ever_busy` false,
+/// because no T3 thread ran. The reaper counts the exec as activity.
+#[test]
+fn exec_activity_keeps_a_sandbox_without_threads() {
+    let recent = entry("bx_aaaa0001", NOW - 50 * MIN, Some(NOW - 2 * MIN), false);
+    assert_eq!(one(recent, Some(false)), Action::Keep);
+    let stale = entry("bx_aaaa0001", NOW - 50 * MIN, Some(NOW - 11 * MIN), false);
+    assert_eq!(one(stale, Some(false)), reap("idle"));
 }
 
 #[test]
