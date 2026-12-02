@@ -57,28 +57,13 @@ fn check_console() -> Result<()> {
 /// `GetConsoleMode` fails on any pipe.
 #[cfg(windows)]
 fn check_console() -> Result<()> {
-    if stdin_is_console() {
+    if crate::console::stdin_is_console() {
         return Ok(());
     }
     Err(Error::Guard(
         "kifune approve needs a Windows console. Git Bash (mintty) is not one. Run it in PowerShell or Windows Terminal"
             .into(),
     ))
-}
-
-#[cfg(windows)]
-fn stdin_is_console() -> bool {
-    use std::os::windows::io::AsRawHandle;
-
-    #[link(name = "kernel32")]
-    unsafe extern "system" {
-        fn GetConsoleMode(handle: *mut std::ffi::c_void, mode: *mut u32) -> i32;
-    }
-    let handle = std::io::stdin().as_raw_handle();
-    let mut mode = 0u32;
-    // SAFETY: the handle comes from the live stdin of this process, and
-    // `mode` is a valid place for one u32. The call only reads the mode.
-    unsafe { GetConsoleMode(handle.cast(), &mut mode) != 0 }
 }
 
 #[cfg(unix)]

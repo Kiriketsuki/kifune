@@ -6,7 +6,7 @@ use super::health::Health;
 use super::money::{CostRow, Money};
 use super::peers::{PeerState, PeerStatus};
 use super::render::{Charset, WIDTH};
-use super::render_parts::{bar, clip, dur, dur_ms, heading, pct, usd};
+use super::render_parts::{bar, clean, clip, dur, dur_ms, heading, pct, usd};
 use super::worth::{MachineWorth, SlotCount};
 
 /// How many rows each cost group shows.
@@ -192,8 +192,12 @@ fn peer_lines(peers: &[PeerStatus], cs: Charset) -> Vec<String> {
                 ),
                 PeerState::Missing => "no data".to_string(),
             };
-            let note: String = p.notes.iter().map(|n| format!(". {}", n.text)).collect();
-            format!("  peer {}: {state}{note}", clip(&p.name, NAME, cs))
+            let note: String = p
+                .notes
+                .iter()
+                .map(|n| format!(". {}", clean(&n.text)))
+                .collect();
+            format!("  peer {}: {state}{note}", clip(&clean(&p.name), NAME, cs))
         })
         .collect()
 }

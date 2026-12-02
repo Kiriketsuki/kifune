@@ -16,6 +16,7 @@ use crate::guard;
 use crate::paths;
 use crate::reaper;
 use crate::stats::calendar;
+use crate::stats::color;
 use crate::stats::plan::{self, PlanSection};
 use crate::stats::render::{self, Charset, Style};
 use crate::stats::{self, Clock, Filter};
@@ -51,6 +52,8 @@ pub struct Options {
     pub publish: bool,
     /// Lets `--publish` make the gist the first time.
     pub yes: bool,
+    /// The `--color` flag of the terminal report.
+    pub color: color::Choice,
 }
 
 impl Default for Options {
@@ -68,6 +71,7 @@ impl Default for Options {
             card: None,
             publish: false,
             yes: false,
+            color: color::Choice::Auto,
         }
     }
 }
@@ -181,8 +185,28 @@ pub fn run(o: &Options) -> Result<i32> {
     } else {
         render::charset(&paths::process_env, cfg!(windows))
     };
-    print!("{}", render::render(&report, o.style, cs));
+    let text = render::render(&report, o.style, cs);
+    print!("{}", colorize(text, o.color, cs));
     Ok(0)
+}
+
+/// Paints the report when `color::decide` says so. On Windows it first
+/// turns on virtual terminal processing for the console.
+fn colorize(text: String, choice: color::Choice, cs: Charset) -> String {
+    use std::io::IsTerminal;
+    let inputs = color::Inputs {
+        choice,
+        ascii: cs == Charset::Ascii,
+        tty: std::io::stdout().is_terminal(),
+        console: crate::console::stdout_is_console(),
+        windows: cfg!(windows),
+        env: &paths::process_env,
+    };
+    let mut enable_vt = || anstyle_query::windows::enable_ansi_colors().unwrap_or(false);
+    match color::decide(&inputs, &mut enable_vt) {
+        Some(depth) => stats::paint::paint(&text, depth),
+        None => text,
+    }
 }
 
 /// Reads the plan from boat with the stored key. `--offline`, a missing

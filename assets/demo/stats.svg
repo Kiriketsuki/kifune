@@ -1,0 +1,152 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="704" height="554" viewBox="0 0 704 554">
+<rect width="704" height="554" rx="6" fill="#121c33" stroke="#5fa8c4"/>
+<g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="14" xml:space="preserve">
+<text x="16.0" y="29" fill="#e6edf3" textLength="109.2" font-weight="bold">kifune stats:</text>
+<text x="125.2" y="29" fill="#e6edf3" textLength="176.4"> all time (UTC+08:00)</text>
+<text x="16.0" y="47" fill="#5fa8c4" textLength="25.2">── </text>
+<text x="41.2" y="47" fill="#f2b84b" textLength="50.4" font-weight="bold">Totals</text>
+<text x="91.6" y="47" fill="#5fa8c4" textLength="596.4"> ──────────────────────────────────────────────────────────────────────</text>
+<text x="32.8" y="65" fill="#e6edf3" textLength="33.6" fill-opacity="0.6">runs</text>
+<text x="66.4" y="65" fill="#e6edf3" textLength="42.0"> 68  </text>
+<text x="108.4" y="65" fill="#e6edf3" textLength="50.4" fill-opacity="0.6">linked</text>
+<text x="167.2" y="65" fill="#87d787" textLength="16.8">64</text>
+<text x="200.8" y="65" fill="#ff5f5f" textLength="218.4" font-weight="bold">4 failed: clone 2, serve 2</text>
+<text x="436.0" y="65" fill="#f2b84b" textLength="75.6">refused 2</text>
+<text x="32.8" y="83" fill="#e6edf3" textLength="75.6" fill-opacity="0.6">sandboxes</text>
+<text x="108.4" y="83" fill="#e6edf3" textLength="42.0"> 70  </text>
+<text x="150.4" y="83" fill="#e6edf3" textLength="33.6" fill-opacity="0.6">boat</text>
+<text x="192.4" y="83" fill="#e6edf3" textLength="33.6" fill-opacity="0.6">time</text>
+<text x="226.0" y="83" fill="#e6edf3" textLength="75.6"> 13h21m  </text>
+<text x="301.6" y="83" fill="#e6edf3" textLength="33.6" fill-opacity="0.6">cost</text>
+<text x="343.6" y="83" fill="#b4d3de" textLength="42.0">$0.47</text>
+<text x="32.8" y="101" fill="#e6edf3" textLength="33.6" fill-opacity="0.6">unit</text>
+<text x="66.4" y="101" fill="#e6edf3" textLength="84.0">  $0.0068 </text>
+<text x="150.4" y="101" fill="#e6edf3" textLength="25.2" fill-opacity="0.6">per</text>
+<text x="184.0" y="101" fill="#e6edf3" textLength="58.8" fill-opacity="0.6">sandbox</text>
+<text x="242.8" y="101" fill="#e6edf3" textLength="84.0">  $0.0011 </text>
+<text x="326.8" y="101" fill="#e6edf3" textLength="25.2" fill-opacity="0.6">per</text>
+<text x="360.4" y="101" fill="#e6edf3" textLength="84.0" fill-opacity="0.6">job-minute</text>
+<text x="444.4" y="101" fill="#e6edf3" textLength="16.8"> (</text>
+<text x="461.2" y="101" fill="#e6edf3" textLength="75.6" fill-opacity="0.6">sandboxes</text>
+<text x="545.2" y="101" fill="#e6edf3" textLength="33.6" fill-opacity="0.6">with</text>
+<text x="578.8" y="101" fill="#e6edf3" textLength="25.2"> a </text>
+<text x="604.0" y="101" fill="#e6edf3" textLength="25.2" fill-opacity="0.6">job</text>
+<text x="637.6" y="101" fill="#e6edf3" textLength="33.6" fill-opacity="0.6">only</text>
+<text x="671.2" y="101" fill="#e6edf3" textLength="8.4">)</text>
+<text x="16.0" y="119" fill="#5fa8c4" textLength="25.2">── </text>
+<text x="41.2" y="119" fill="#f2b84b" textLength="42.0" font-weight="bold">Speed</text>
+<text x="83.2" y="119" fill="#5fa8c4" textLength="604.8"> ───────────────────────────────────────────────────────────────────────</text>
+<text x="32.8" y="137" fill="#e6edf3" textLength="33.6" fill-opacity="0.6">link</text>
+<text x="83.2" y="137" fill="#e6edf3" textLength="25.2" fill-opacity="0.6">p50</text>
+<text x="108.4" y="137" fill="#e6edf3" textLength="67.2"> 37.7s  </text>
+<text x="175.6" y="137" fill="#e6edf3" textLength="25.2" fill-opacity="0.6">p95</text>
+<text x="200.8" y="137" fill="#e6edf3" textLength="67.2"> 47.6s  </text>
+<text x="268.0" y="137" fill="#e6edf3" textLength="25.2" fill-opacity="0.6">max</text>
+<text x="293.2" y="137" fill="#e6edf3" textLength="50.4"> 47.7s</text>
+<text x="16.0" y="155" fill="#e6edf3" textLength="134.4">    30-40s   32 </text>
+<text x="150.4" y="155" fill="#5fa8c4" textLength="336.0">████████████████████████████████████████</text>
+<text x="16.0" y="173" fill="#e6edf3" textLength="134.4">    40-50s   32 </text>
+<text x="150.4" y="173" fill="#5fa8c4" textLength="336.0">████████████████████████████████████████</text>
+<text x="32.8" y="191" fill="#e6edf3" textLength="25.2" fill-opacity="0.6">job</text>
+<text x="83.2" y="191" fill="#e6edf3" textLength="25.2" fill-opacity="0.6">p50</text>
+<text x="108.4" y="191" fill="#e6edf3" textLength="67.2"> 6m00s  </text>
+<text x="175.6" y="191" fill="#e6edf3" textLength="25.2" fill-opacity="0.6">p95</text>
+<text x="200.8" y="191" fill="#e6edf3" textLength="75.6"> 12m00s  </text>
+<text x="276.4" y="191" fill="#e6edf3" textLength="25.2" fill-opacity="0.6">max</text>
+<text x="301.6" y="191" fill="#e6edf3" textLength="58.8"> 12m00s</text>
+<text x="32.8" y="209" fill="#e6edf3" textLength="50.4" fill-opacity="0.6">laptop</text>
+<text x="91.6" y="209" fill="#e6edf3" textLength="50.4" fill-opacity="0.6">relief</text>
+<text x="158.8" y="209" fill="#87d787" textLength="50.4">~6h06m</text>
+<text x="217.6" y="209" fill="#e6edf3" textLength="16.8" fill-opacity="0.6">of</text>
+<text x="242.8" y="209" fill="#e6edf3" textLength="25.2" fill-opacity="0.6">job</text>
+<text x="276.4" y="209" fill="#e6edf3" textLength="33.6" fill-opacity="0.6">time</text>
+<text x="318.4" y="209" fill="#e6edf3" textLength="25.2" fill-opacity="0.6">ran</text>
+<text x="352.0" y="209" fill="#e6edf3" textLength="16.8" fill-opacity="0.6">on</text>
+<text x="377.2" y="209" fill="#e6edf3" textLength="33.6" fill-opacity="0.6">boat</text>
+<text x="410.8" y="209" fill="#e6edf3" textLength="16.8"> (</text>
+<text x="427.6" y="209" fill="#e6edf3" textLength="67.2" fill-opacity="0.6">estimate</text>
+<text x="494.8" y="209" fill="#e6edf3" textLength="8.4">)</text>
+<text x="16.0" y="227" fill="#5fa8c4" textLength="25.2">── </text>
+<text x="41.2" y="227" fill="#f2b84b" textLength="58.8" font-weight="bold">Records</text>
+<text x="100.0" y="227" fill="#5fa8c4" textLength="588.0"> ─────────────────────────────────────────────────────────────────────</text>
+<text x="32.8" y="245" fill="#e6edf3" textLength="58.8" fill-opacity="0.6">fastest</text>
+<text x="100.0" y="245" fill="#e6edf3" textLength="33.6" fill-opacity="0.6">link</text>
+<text x="133.6" y="245" fill="#e6edf3" textLength="378.0">   30.0s     2026-11-02 octo-user/sample-repo</text>
+<text x="32.8" y="263" fill="#e6edf3" textLength="58.8" fill-opacity="0.6">longest</text>
+<text x="100.0" y="263" fill="#e6edf3" textLength="25.2" fill-opacity="0.6">job</text>
+<text x="125.2" y="263" fill="#e6edf3" textLength="361.2">    12m00s    2026-11-09 octo-org/tool-repo</text>
+<text x="32.8" y="281" fill="#e6edf3" textLength="67.2" fill-opacity="0.6">cheapest</text>
+<text x="108.4" y="281" fill="#e6edf3" textLength="25.2" fill-opacity="0.6">run</text>
+<text x="133.6" y="281" fill="#e6edf3" textLength="352.8">   $0.0003   2026-11-04 octo-org/tool-repo</text>
+<text x="32.8" y="299" fill="#e6edf3" textLength="67.2" fill-opacity="0.6">priciest</text>
+<text x="108.4" y="299" fill="#e6edf3" textLength="25.2" fill-opacity="0.6">run</text>
+<text x="133.6" y="299" fill="#e6edf3" textLength="378.0">   $0.0085   2026-11-05 octo-user/sample-repo</text>
+<text x="16.0" y="317" fill="#5fa8c4" textLength="25.2">── </text>
+<text x="41.2" y="317" fill="#f2b84b" textLength="50.4" font-weight="bold">Health</text>
+<text x="91.6" y="317" fill="#5fa8c4" textLength="596.4"> ──────────────────────────────────────────────────────────────────────</text>
+<text x="32.8" y="335" fill="#e6edf3" textLength="33.6" fill-opacity="0.6">step</text>
+<text x="167.2" y="335" fill="#e6edf3" textLength="33.6" fill-opacity="0.6">runs</text>
+<text x="226.0" y="335" fill="#e6edf3" textLength="50.4" fill-opacity="0.6">failed</text>
+<text x="335.2" y="335" fill="#e6edf3" textLength="25.2" fill-opacity="0.6">p50</text>
+<text x="32.8" y="353" fill="#e6edf3" textLength="50.4" fill-opacity="0.6">create</text>
+<text x="83.2" y="353" fill="#e6edf3" textLength="277.2">            68   0   0%     18.8s</text>
+<text x="32.8" y="371" fill="#e6edf3" textLength="33.6" fill-opacity="0.6">link</text>
+<text x="66.4" y="371" fill="#e6edf3" textLength="294.0">              68   0   0%     18.8s</text>
+<text x="32.8" y="389" fill="#e6edf3" textLength="42.0" fill-opacity="0.6">clone</text>
+<text x="74.8" y="389" fill="#e6edf3" textLength="151.2">              2   </text>
+<text x="226.0" y="389" fill="#ff5f5f" textLength="8.4" font-weight="bold">2</text>
+<text x="242.8" y="389" fill="#ff5f5f" textLength="33.6" font-weight="bold">100%</text>
+<text x="276.4" y="389" fill="#e6edf3" textLength="84.0">         -</text>
+<text x="32.8" y="407" fill="#e6edf3" textLength="42.0" fill-opacity="0.6">serve</text>
+<text x="74.8" y="407" fill="#e6edf3" textLength="151.2">              2   </text>
+<text x="226.0" y="407" fill="#ff5f5f" textLength="8.4" font-weight="bold">2</text>
+<text x="242.8" y="407" fill="#ff5f5f" textLength="33.6" font-weight="bold">100%</text>
+<text x="276.4" y="407" fill="#e6edf3" textLength="84.0">         -</text>
+<text x="32.8" y="425" fill="#e6edf3" textLength="33.6" fill-opacity="0.6">link</text>
+<text x="74.8" y="425" fill="#e6edf3" textLength="33.6" fill-opacity="0.6">time</text>
+<text x="116.8" y="425" fill="#e6edf3" textLength="16.8" fill-opacity="0.6">by</text>
+<text x="142.0" y="425" fill="#e6edf3" textLength="33.6" fill-opacity="0.6">week</text>
+<text x="49.6" y="443" fill="#e6edf3" textLength="33.6" fill-opacity="0.6">week</text>
+<text x="91.6" y="443" fill="#e6edf3" textLength="16.8" fill-opacity="0.6">of</text>
+<text x="108.4" y="443" fill="#e6edf3" textLength="109.2"> 2026-11-02  </text>
+<text x="217.6" y="443" fill="#e6edf3" textLength="25.2" fill-opacity="0.6">p50</text>
+<text x="242.8" y="443" fill="#e6edf3" textLength="109.2">  37.5s   32 </text>
+<text x="352.0" y="443" fill="#e6edf3" textLength="50.4" fill-opacity="0.6">linked</text>
+<text x="410.8" y="443" fill="#5fa8c4" textLength="243.6">████████████████████████████▏</text>
+<text x="49.6" y="461" fill="#e6edf3" textLength="33.6" fill-opacity="0.6">week</text>
+<text x="91.6" y="461" fill="#e6edf3" textLength="16.8" fill-opacity="0.6">of</text>
+<text x="108.4" y="461" fill="#e6edf3" textLength="109.2"> 2026-11-09  </text>
+<text x="217.6" y="461" fill="#e6edf3" textLength="25.2" fill-opacity="0.6">p50</text>
+<text x="242.8" y="461" fill="#e6edf3" textLength="109.2">  40.0s   28 </text>
+<text x="352.0" y="461" fill="#e6edf3" textLength="50.4" fill-opacity="0.6">linked</text>
+<text x="410.8" y="461" fill="#5fa8c4" textLength="252.0">██████████████████████████████</text>
+<text x="49.6" y="479" fill="#e6edf3" textLength="33.6" fill-opacity="0.6">week</text>
+<text x="91.6" y="479" fill="#e6edf3" textLength="16.8" fill-opacity="0.6">of</text>
+<text x="108.4" y="479" fill="#e6edf3" textLength="109.2"> 2026-11-16  </text>
+<text x="217.6" y="479" fill="#e6edf3" textLength="25.2" fill-opacity="0.6">p50</text>
+<text x="242.8" y="479" fill="#e6edf3" textLength="109.2">  35.0s    4 </text>
+<text x="352.0" y="479" fill="#e6edf3" textLength="50.4" fill-opacity="0.6">linked</text>
+<text x="410.8" y="479" fill="#5fa8c4" textLength="226.8">██████████████████████████▎</text>
+<text x="49.6" y="497" fill="#e6edf3" textLength="33.6" fill-opacity="0.6">week</text>
+<text x="91.6" y="497" fill="#e6edf3" textLength="16.8" fill-opacity="0.6">of</text>
+<text x="108.4" y="497" fill="#e6edf3" textLength="109.2"> 2026-11-23  </text>
+<text x="217.6" y="497" fill="#e6edf3" textLength="25.2" fill-opacity="0.6">p50</text>
+<text x="242.8" y="497" fill="#e6edf3" textLength="109.2">      -    0 </text>
+<text x="352.0" y="497" fill="#e6edf3" textLength="50.4" fill-opacity="0.6">linked</text>
+<text x="49.6" y="515" fill="#e6edf3" textLength="33.6" fill-opacity="0.6">week</text>
+<text x="91.6" y="515" fill="#e6edf3" textLength="16.8" fill-opacity="0.6">of</text>
+<text x="108.4" y="515" fill="#e6edf3" textLength="109.2"> 2026-11-30  </text>
+<text x="217.6" y="515" fill="#e6edf3" textLength="25.2" fill-opacity="0.6">p50</text>
+<text x="242.8" y="515" fill="#e6edf3" textLength="109.2">      -    0 </text>
+<text x="352.0" y="515" fill="#e6edf3" textLength="50.4" fill-opacity="0.6">linked</text>
+<text x="32.8" y="533" fill="#e6edf3" textLength="67.2" fill-opacity="0.6">outcomes</text>
+<text x="116.8" y="533" fill="#e6edf3" textLength="33.6" fill-opacity="0.6">pass</text>
+<text x="150.4" y="533" fill="#e6edf3" textLength="33.6"> 0  </text>
+<text x="184.0" y="533" fill="#e6edf3" textLength="33.6" fill-opacity="0.6">fail</text>
+<text x="217.6" y="533" fill="#e6edf3" textLength="33.6"> 0  </text>
+<text x="251.2" y="533" fill="#e6edf3" textLength="50.4" fill-opacity="0.6">cancel</text>
+<text x="301.6" y="533" fill="#e6edf3" textLength="33.6"> 0  </text>
+<text x="335.2" y="533" fill="#e6edf3" textLength="25.2" fill-opacity="0.6">not</text>
+<text x="368.8" y="533" fill="#e6edf3" textLength="67.2" fill-opacity="0.6">reported</text>
+<text x="436.0" y="533" fill="#e6edf3" textLength="25.2"> 70</text>
+</g></svg>

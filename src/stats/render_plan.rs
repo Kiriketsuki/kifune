@@ -4,7 +4,7 @@
 
 use super::plan::{Forecast, Plan, PlanSection};
 use super::render::Charset;
-use super::render_parts::{bar, clip, dur, usd};
+use super::render_parts::{bar, clean, clip, dur, usd};
 use crate::boat::account::Block;
 use crate::boat::account::StartWindow;
 
@@ -25,7 +25,7 @@ pub fn lines(section: &PlanSection, dense: bool, cs: Charset) -> Option<Vec<Stri
         PlanSection::Skipped { .. } => None,
         PlanSection::Unavailable { reason } => Some(vec![format!(
             "plan: unavailable ({})",
-            clip(reason, 56, cs)
+            clip(&clean(reason), 56, cs)
         )]),
         PlanSection::Live(p) if dense => Some(dense_lines(p, cs)),
         PlanSection::Live(p) => Some(sectioned_lines(p, cs)),
@@ -54,14 +54,14 @@ fn account(p: &Plan, cs: Charset) -> String {
         .as_deref()
         .or(p.email.as_deref())
         .unwrap_or("unknown account");
-    clip(text, 44, cs)
+    clip(&clean(text), 44, cs)
 }
 
 fn plan_name(p: &Plan) -> String {
-    let key = p.plan_key.as_deref().unwrap_or("-");
-    match p.access_tier.as_deref() {
+    let key = clean(p.plan_key.as_deref().unwrap_or("-"));
+    match p.access_tier.as_deref().map(clean) {
         Some(t) if t != key => format!("{key} ({t})"),
-        _ => key.to_string(),
+        _ => key,
     }
 }
 
@@ -150,7 +150,7 @@ fn warning_line(p: &Plan, cs: Charset) -> Option<String> {
     let room = 64 - fix.chars().count();
     p.warning
         .as_ref()
-        .map(|w| format!("WARNING {} fix: {fix}", clip(w, room, cs)))
+        .map(|w| format!("WARNING {} fix: {fix}", clip(&clean(w), room, cs)))
 }
 
 fn sectioned_lines(p: &Plan, cs: Charset) -> Vec<String> {
@@ -184,7 +184,7 @@ fn dense_lines(p: &Plan, cs: Charset) -> Vec<String> {
     out.extend(warning_line(p, cs));
     out.push(format!(
         "plan {}  {} left of {}, ends {}  24h {}  avg {}/day",
-        p.plan_key.as_deref().unwrap_or("-"),
+        clean(p.plan_key.as_deref().unwrap_or("-")),
         opt(p.remaining_secs, hours),
         opt(p.quota_secs, hours),
         p.period_end.as_deref().unwrap_or("-"),

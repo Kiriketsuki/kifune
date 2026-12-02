@@ -80,6 +80,14 @@ kifune stats --since 7d
 | `kifune doctor [--json]` | Check the setup. Each FAIL or WARN line ends with the command that fixes it |
 | `kifune approve <owner/repo> [--ttl 30m]` | Allow runs of one repo of an explicit owner for a short time |
 
+`kifune stats` prints a report in colour on a terminal. Headings, bars
+and good numbers stand out, and failures, blocks and spend warnings show
+in red or yellow. The colours come from the stats card.
+
+<p align="center">
+  <img src="assets/demo/stats.svg" width="704" alt="kifune stats in colour: the Totals, Speed, Records and Health sections. Gold headings, blue bars, the job time moved in green, and the failed runs and failed steps in red.">
+</p>
+
 `kifune stats` takes these filters and outputs:
 
 - `--since 7d`, `--since 30d`, `--since all` or `--since <YYYY-MM-DD>` sets
@@ -91,6 +99,18 @@ kifune stats --since 7d
 - `--publish` puts the card in one secret gist of `github_user` and prints
   its raw URL. The first publish needs `--yes`. A secret gist is unlisted,
   not private. Anyone with the URL can read it.
+- `--color auto`, `--color always` or `--color never` sets the colour. The
+  default `auto` colours the report only when stdout is a terminal.
+  `NO_COLOR` with any value turns colour off. `CLICOLOR_FORCE` or
+  `FORCE_COLOR` turns it on for a pipe. `--color` wins over each variable.
+  `--json`, `--export` and `--ascii` always print plain text.
+
+To share your numbers, get the card:
+
+```sh
+kifune stats --card kifune-stats.svg    # write the card and an HTML page
+kifune stats --publish --yes            # put the card in a secret gist
+```
 
 See [Stats](#stats) for every flag.
 
@@ -282,7 +302,7 @@ trevize-dev/t3boat for a throwaway sandbox per job.
 | `kifune down <id\|all> [--outcome pass\|fail\|cancel]` | Unlink and delete one sandbox, or all of them. `--outcome` records how the work ended |
 | `kifune list [--json]` | Show the managed sandboxes with state, age, idle time and cost |
 | `kifune reap` | Run one reaper pass |
-| `kifune stats [--json] [--since 7d\|30d\|all\|<date>] [--repo <repo>] [--machine <host>] [--offline] [--show-private]` | Show stats from the kifune history of this machine and its peers, and the live boat plan. See [Stats](#stats) |
+| `kifune stats [--json] [--since 7d\|30d\|all\|<date>] [--repo <repo>] [--machine <host>] [--offline] [--show-private] [--color auto\|always\|never]` | Show stats from the kifune history of this machine and its peers, and the live boat plan. See [Stats](#stats) |
 | `kifune stats --export` | Print this machine's events as JSON lines, for a peer to read |
 | `kifune stats --card <path.svg>` | Write the stats card as SVG, with an HTML page next to it |
 | `kifune stats --publish [--yes]` | Put the stats card in one secret gist of `github_user` and print its raw URL. The first publish needs `--yes` |
@@ -612,6 +632,20 @@ kifune stats: all time (UTC+08:00)
   names it in the terminal. `--json` always shows `private work`.
 - `--ascii` replaces the block characters. kifune also falls back to ASCII
   with `TERM=dumb` or a non-UTF-8 Unix locale.
+- `--color auto|always|never` sets the colour of the report. `auto`, the
+  default, colours it only when stdout is a terminal. The order is: ASCII
+  output is always plain, then `--color`, then `NO_COLOR` (any non-empty
+  value turns colour off), then `CLICOLOR_FORCE` or `FORCE_COLOR` (any
+  value but `0` turns it on), then the terminal test. `--json`, `--export`,
+  `--card` and `--publish` never print colour.
+- kifune removes each control and invisible character from boat and peer
+  text before it prints the report. An escape code from boat cannot move
+  the cursor, hide text or change a colour.
+- On Windows, kifune turns on virtual terminal processing for the console.
+  If that fails, `auto` prints plain text. Git Bash (mintty) is not a
+  console and sets `TERM`, so kifune colours the report there too. With `COLORTERM=truecolor`, or on a
+  Windows console, the colours match the card exactly. Other terminals get
+  the nearest of 256 colours.
 - The `Plan` section reads the boat plan live with the stored key: the
   account, the VM hours left, the burn rate, a run-out forecast, the starts,
   the wallet and the kifune share. It counts every machine of the account.
