@@ -9,7 +9,9 @@ use crate::bootstrap;
 use crate::config;
 use crate::error::Result;
 use crate::github::GhCli;
+use crate::grant;
 use crate::guard;
+use crate::reaper;
 use crate::state::Store;
 use crate::t3::ProcessT3;
 
@@ -24,13 +26,13 @@ pub fn run(
 ) -> Result<i32> {
     let cfg = config::load()?;
     let parsed = guard::parse(repo)?;
-    guard::authorize(&parsed, &cfg, explicit)?;
+    let store = Store::open(&config::data_dir()?);
+    grant::authorize(&parsed, &cfg, explicit, &store, reaper::now_secs())?;
     if let Some(r) = git_ref {
         bootstrap::check_git_ref(r)?;
     }
     let boat = HttpBoat::new(cfg.api_base.clone(), config::api_key()?);
     let t3 = ProcessT3::discover()?;
-    let store = Store::open(&config::data_dir()?);
     let deps = bootstrap::Deps {
         boat: &boat,
         t3: &t3,

@@ -149,7 +149,9 @@ fn up_steps(
     seen: &Seen,
 ) -> Result<UpOutcome> {
     progress("guard");
-    let access = guard::authorize(repo, cfg, explicit)?;
+    // An explicit owner also needs a live grant from `kifune approve`.
+    let now = UNIX_EPOCH.elapsed().map_or(0, |d| d.as_secs());
+    let (access, grant) = crate::grant::authorize(repo, cfg, explicit, deps.store, now)?;
     // Every later step reads the token account and `gh_signin` from this
     // config, so an explicit owner never uses `github_user` or gh sign-in.
     let cfg = &access.effective(cfg);
@@ -162,7 +164,8 @@ fn up_steps(
         check_git_ref(r)?;
     }
     if let Some(reason) = access.reason() {
-        log_explicit(deps.store, cfg, repo, reason)?;
+        let grant_id = grant.as_ref().map(|g| g.id.clone());
+        log_explicit(deps.store, cfg, repo, reason, grant_id)?;
     }
     progress("t3-version");
     let version = local_version(deps.t3)?;
@@ -212,12 +215,20 @@ fn up_steps(
 
 /// Appends the `explicit` line to the event log before any network call.
 /// It uses `events::append`, not `events::record`, so a failed write
-/// refuses the `up` and no explicit use goes unlogged.
-fn log_explicit(store: &Store, cfg: &Config, repo: &RepoRef, reason: &str) -> Result<()> {
+/// refuses the `up` and no explicit use goes unlogged. `grant` is the id
+/// of the grant that allowed the use, so the log ties each use to it.
+fn log_explicit(
+    store: &Store,
+    cfg: &Config,
+    repo: &RepoRef,
+    reason: &str,
+    grant: Option<String>,
+) -> Result<()> {
     let body = Body::Explicit(events::Explicit {
         repo: repo.slug(),
         github_user: cfg.github_user.clone(),
         reason: log_safe_reason(reason),
+        grant,
     });
     events::append(store, &Event::now(&cfg.install_id, body)).map_err(|e| {
         Error::Config(format!(

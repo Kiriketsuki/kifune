@@ -1,7 +1,7 @@
 //! `bootstrap::up` for an owner in `explicit_owners`: the guard needs a
 //! reason, the token comes from the mapped account, gh sign-in stays off,
 //! and each use writes one `explicit` line to the event log before any
-//! network call.
+//! network call. A use also needs a live grant from `kifune approve`.
 
 mod bootstrap_support;
 
@@ -9,7 +9,8 @@ use bootstrap_support::*;
 use kifune::Error;
 use kifune::config::{Config, ExplicitOwner};
 use kifune::events::{self, Body, Explicit};
-use kifune::guard::explicit_refusal;
+use kifune::grant::{self, Grant, no_grant_refusal};
+use kifune::guard::{self, explicit_refusal};
 
 const REASON: &str = "please run the tests for example-org/sample-repo on boat";
 
@@ -25,9 +26,27 @@ fn explicit_config() -> Config {
     }
 }
 
+fn now() -> u64 {
+    kifune::reaper::now_secs()
+}
+
+/// Saves a grant for `repo` that started `age` seconds ago and lasts
+/// `ttl` seconds, as `kifune approve` does.
+fn grant_for(rig: &Rig, repo: &str, age: u64, ttl: u64) -> Grant {
+    let parsed = guard::parse(repo).unwrap();
+    grant::add(&rig.tmp.store, &parsed, now() - age, ttl).unwrap()
+}
+
+/// A rig with a live 30-minute grant for example-org/sample-repo.
+fn approved() -> Rig {
+    let rig = Rig::new(explicit_config());
+    grant_for(&rig, "example-org/sample-repo", 0, 1800);
+    rig
+}
+
 /// A rig whose probe fails, as `git ls-remote` does for a private repo.
 fn private_rig() -> Rig {
-    let rig = Rig::new(explicit_config());
+    let rig = approved();
     rig.boat.on_exec(
         "ls-remote",
         failed(128, "", "fatal: could not read Username"),
@@ -93,7 +112,7 @@ fn explicit_owner_with_a_reason_uses_the_mapped_account_and_no_signin() {
 
 #[test]
 fn explicit_use_writes_one_event_line() {
-    let rig = Rig::new(explicit_config());
+    let rig = approved();
     let cfg = rig.cfg.clone();
     let quoted = format!("  {REASON}\n\"forged\": 1  ");
     rig.up_explicit(&cfg, "Example-Org/sample-repo", None, Some(&quoted))
@@ -113,7 +132,7 @@ fn explicit_use_writes_one_event_line() {
 
 #[test]
 fn log_write_failure_refuses_before_create() {
-    let rig = Rig::new(explicit_config());
+    let rig = approved();
     let path = events::path(&rig.tmp.store);
     std::fs::create_dir_all(&path).unwrap();
     let cfg = rig.cfg.clone();
@@ -152,7 +171,7 @@ fn unknown_owner_with_a_reason_is_still_refused() {
 
 #[test]
 fn a_long_reason_is_cut() {
-    let rig = Rig::new(explicit_config());
+    let rig = approved();
     let cfg = rig.cfg.clone();
     let long = "x".repeat(events::MAX_REASON_CHARS + 50);
     rig.up_explicit(&cfg, "example-org/sample-repo", None, Some(&long))
@@ -163,7 +182,7 @@ fn a_long_reason_is_cut() {
 
 #[test]
 fn a_token_and_an_escape_in_the_reason_never_reach_the_log() {
-    let rig = Rig::new(explicit_config());
+    let rig = approved();
     let cfg = rig.cfg.clone();
     let token = format!("ghp_{}", "a1B2c3D4e5".repeat(4));
     let reason = format!("run the tests \u{1b}[31mwith {token}\u{1b}[0m please");
@@ -179,4 +198,57 @@ fn a_token_and_an_escape_in_the_reason_never_reach_the_log() {
     let logged = &lines[0].1.reason;
     assert!(logged.starts_with("run the tests with "), "{logged}");
     assert!(logged.ends_with(" please"), "{logged}");
+}
+
+/// Refuses with the no-grant text before any call, and logs nothing.
+fn assert_no_grant(rig: &Rig) {
+    let cfg = rig.cfg.clone();
+    let err = rig
+        .up_explicit(&cfg, "example-org/sample-repo", None, Some(REASON))
+        .unwrap_err();
+    match &err {
+        Error::Guard(m) => assert_eq!(m, &no_grant_refusal("example-org/sample-repo")),
+        other => panic!("want a guard error, got {other:?}"),
+    }
+    assert!(err.to_string().contains("kifune approve"), "{err}");
+    assert!(rig.boat.calls().is_empty(), "{:?}", rig.boat.calls());
+    assert!(rig.gh.asked().is_empty());
+    assert!(explicit_lines(rig).is_empty());
+}
+
+#[test]
+fn explicit_owner_with_a_reason_and_no_grant_is_refused() {
+    assert_no_grant(&Rig::new(explicit_config()));
+}
+
+#[test]
+fn an_expired_grant_is_refused() {
+    let rig = Rig::new(explicit_config());
+    grant_for(&rig, "example-org/sample-repo", 1900, 1800);
+    assert_no_grant(&rig);
+}
+
+#[test]
+fn a_grant_for_another_repo_is_refused() {
+    let rig = Rig::new(explicit_config());
+    grant_for(&rig, "example-org/other-repo", 0, 1800);
+    assert_no_grant(&rig);
+}
+
+/// One grant allows many uses, and each use logs the grant id.
+#[test]
+fn one_grant_allows_many_uses_and_each_logs_it() {
+    let rig = Rig::new(explicit_config());
+    let g = grant_for(&rig, "Example-Org/Sample-Repo", 0, 1800);
+    let cfg = rig.cfg.clone();
+    for _ in 0..2 {
+        rig.up_explicit(&cfg, "example-org/sample-repo", None, Some(REASON))
+            .unwrap();
+    }
+    let lines = explicit_lines(&rig);
+    assert_eq!(lines.len(), 2, "{lines:?}");
+    for (_, line) in &lines {
+        assert_eq!(line.grant.as_deref(), Some(g.id.as_str()));
+        assert_eq!(line.reason, REASON);
+    }
 }

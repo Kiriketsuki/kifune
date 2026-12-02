@@ -18,7 +18,8 @@ Commands:
   up --repo <repo> [--ref <branch>] [--explicit <request>] [--job <cmd>]
                            Start a sandbox for <repo> and link it to T3.
                            An owner in explicit_owners needs --explicit
-                           with the user's own words from the request.
+                           with the user's own words from the request,
+                           and a live grant from kifune approve.
                            --job names the work, such as \"cargo test\",
                            for stats. kifune keeps only its kind and a
                            label from a fixed list. Prefer the MCP job
@@ -26,6 +27,10 @@ Commands:
   down <id|all> [--outcome pass|fail|cancel]
                            Unlink and delete one sandbox, or all of them.
                            --outcome records how the work ended
+  approve <owner/repo> [--ttl 30m]
+                           Let agents run a repo of an explicit owner for
+                           a short time (default 30m, at most 8h). It asks
+                           you to type the repo name at the terminal
   list [--json]            Show the managed sandboxes
   reap                     Delete idle, expired and orphan sandboxes
   stats [--json] [--since 7d|30d|all|<YYYY-MM-DD>] [--repo <owner/name>]
@@ -85,6 +90,10 @@ enum Command {
     Down {
         target: String,
         outcome: Option<Outcome>,
+    },
+    Approve {
+        repo: String,
+        ttl: Option<String>,
     },
     List {
         json: bool,
@@ -193,6 +202,7 @@ fn dispatch(cmd: Command) -> Result<i32> {
             job.as_deref(),
         ),
         Command::Down { target, outcome } => commands::down::run(&target, outcome),
+        Command::Approve { repo, ttl } => commands::approve::run(&repo, ttl.as_deref()),
         Command::List { json } => commands::list::run(json),
         Command::Reap => commands::reap::run(),
         Command::Stats(opts) => commands::stats::run(&opts),
@@ -287,6 +297,7 @@ fn parse_command(name: &str, parser: &mut lexopt::Parser) -> Result<Command> {
     let cmd = match name {
         "up" => parse_up(parser)?,
         "down" => parse_down(parser)?,
+        "approve" => parse_approve(parser)?,
         "exec" => parse_exec(parser)?,
         "list" => parse_list(parser)?,
         "reap" => Command::Reap,
@@ -376,6 +387,24 @@ fn parse_down(parser: &mut lexopt::Parser) -> Result<Command> {
     }
     let target = target.ok_or_else(|| Error::Usage("down needs <id|all>".into()))?;
     Ok(Command::Down { target, outcome })
+}
+
+/// Reads `<owner/repo>` and an optional `--ttl <duration>`, in any order.
+/// `approve::run` checks the duration, so the error names the range.
+fn parse_approve(parser: &mut lexopt::Parser) -> Result<Command> {
+    use lexopt::prelude::*;
+
+    let mut repo = None;
+    let mut ttl = None;
+    while let Some(arg) = parser.next()? {
+        match arg {
+            Value(v) if repo.is_none() => repo = Some(v.string()?),
+            Long("ttl") if ttl.is_none() => ttl = Some(parser.value()?.string()?),
+            other => return Err(other.unexpected().into()),
+        }
+    }
+    let repo = repo.ok_or_else(|| Error::Usage("approve needs <owner/repo>".into()))?;
+    Ok(Command::Approve { repo, ttl })
 }
 
 /// Reads the `init` flags. A repeated single flag, or both `--gh-signin`
@@ -666,6 +695,27 @@ mod tests {
         assert!(usage_err(&["up"]));
         assert!(usage_err(&["up", "--repo"]));
         assert!(usage_err(&["up", "octo-user/sample-repo"]));
+    }
+
+    #[test]
+    fn approve_takes_a_repo_and_an_optional_ttl() {
+        assert_eq!(
+            parse(&["approve", "example-org/sample-repo"]).unwrap(),
+            Command::Approve {
+                repo: "example-org/sample-repo".into(),
+                ttl: None
+            }
+        );
+        assert_eq!(
+            parse(&["approve", "--ttl", "2h", "example-org/sample-repo"]).unwrap(),
+            Command::Approve {
+                repo: "example-org/sample-repo".into(),
+                ttl: Some("2h".into())
+            }
+        );
+        assert!(parse(&["approve"]).is_err());
+        assert!(parse(&["approve", "a/b", "--yes"]).is_err());
+        assert!(parse(&["approve", "a/b", "c/d"]).is_err());
     }
 
     #[test]

@@ -204,6 +204,7 @@ fn explicit_lines_count_in_json_only() {
             repo: repo.into(),
             github_user: "example-user".into(),
             reason: reason.into(),
+            grant: None,
         }),
         ..base.clone()
     };

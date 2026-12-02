@@ -14,6 +14,7 @@ use crate::bootstrap;
 use crate::commands::{list, reap::KIFUNE_LABEL};
 use crate::error::redact;
 use crate::events;
+use crate::grant;
 use crate::guard;
 use crate::install;
 use crate::reaper;
@@ -23,7 +24,7 @@ const DEFAULT_EXEC_TIMEOUT: u64 = 120;
 
 /// The `explicit_reason` description. The model reads it, so it says what
 /// the value must be and that it must never be made up.
-const EXPLICIT_REASON_DOC: &str = "Only for an owner in explicit_owners. Quote the user's own words from the current request that ask to run this repo on a sandbox. Never infer it, never reuse an earlier request, and never write it yourself. Leave it out when the user did not ask in this request. kifune logs it for the user to audit.";
+const EXPLICIT_REASON_DOC: &str = "Only for an owner in explicit_owners. Quote the user's own words from the current request that ask to run this repo on a sandbox. Never infer it, never reuse an earlier request, and never write it yourself. Leave it out when the user did not ask in this request. kifune logs it for the user to audit. The repo also needs a live approval that the user makes with kifune approve in their own terminal.";
 const MAX_EXEC_TIMEOUT: u64 = 600;
 
 /// The `job` description. kifune keeps only the kind and a fixed label,
@@ -140,7 +141,8 @@ fn str_arg<'a>(args: &'a Map<String, Value>, key: &str) -> Result<&'a str, Strin
 fn boat_up(args: &Map<String, Value>, ctx: &Ctx, opts: &Options) -> Outcome {
     let repo = guard::parse(str_arg(args, "repo")?).map_err(|e| e.to_string())?;
     let explicit = explicit_arg(args)?;
-    guard::authorize(&repo, &ctx.cfg, explicit).map_err(|e| e.to_string())?;
+    grant::authorize(&repo, &ctx.cfg, explicit, &ctx.store, reaper::now_secs())
+        .map_err(|e| e.to_string())?;
     let git_ref = match args.get("ref") {
         None | Some(Value::Null) => None,
         Some(_) => Some(str_arg(args, "ref")?),

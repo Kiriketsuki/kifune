@@ -271,6 +271,7 @@ kifune down all
 | `kifune init` | Set up boat, GitHub, T3 and the MCP entries |
 | `kifune doctor [--json]` | Check the local setup |
 | `kifune config show` | Print each config key, its value and its layer |
+| `kifune approve <owner/repo> [--ttl 30m]` | Allow runs of one `explicit_owners` repo for a short time. You type the repo name at the terminal to confirm |
 | `kifune up --repo <repo> [--ref <branch>] [--explicit <request>] [--job <cmd>]` | Start a sandbox and link it to T3. `--explicit` is for an owner in `explicit_owners`. `--job` names the work for stats. kifune keeps only its kind and a label from a fixed list, never the text. Prefer the MCP `job` input, because a CLI argument shows in `ps` and the shell history |
 | `kifune down <id\|all> [--outcome pass\|fail\|cancel]` | Unlink and delete one sandbox, or all of them. `--outcome` records how the work ended |
 | `kifune list [--json]` | Show the managed sandboxes with state, age, idle time and cost |
@@ -431,10 +432,18 @@ For an owner in this list:
   blank: `kifune up --explicit "<request>"`, or `explicit_reason` in the MCP
   tool `boat_up`. The reason must quote your own words from the current
   request. The MCP tool description tells the agent never to infer it.
+- The guard also refuses the repo unless it has a live grant. Make one at
+  your own terminal with `kifune approve <owner/repo> [--ttl 30m]`. kifune
+  asks you to type the repo name. A grant covers one repo, allows any
+  number of runs, and expires after `--ttl` (default 30m, at most 8h).
+  `kifune approve` reads only the terminal, never stdin, so an agent with
+  no terminal cannot answer it. See [SECURITY.md](SECURITY.md) for its
+  limit.
 - kifune writes one `explicit` line to the event log `events.jsonl` in the
   data directory, before it creates the sandbox. The line holds the time,
-  the repo, the token account, the install id and the reason. If kifune
-  cannot write the line, `up` stops. See [docs/stats.md](docs/stats.md).
+  the repo, the token account, the install id, the reason and the grant id.
+  If kifune cannot write the line, `up` stops. See
+  [docs/stats.md](docs/stats.md).
 - kifune clones with the token of the entry's `github_user`, from
   `gh auth token --user <github_user>`. It never uses the active `gh`
   account.
@@ -450,6 +459,12 @@ An owner cannot be in both `allowed_owners` and `explicit_owners`.
 
 ```text
 kifune: refused: repo owner "example-org" needs an explicit request. Pass the user's own words from this request with kifune up --explicit "<request>" or boat_up explicit_reason
+```
+
+With a reason but no live grant, it refuses with:
+
+```text
+kifune: refused: repo "example-org/sample-repo" has no live approval. Ask the user to run `kifune approve example-org/sample-repo` in their own terminal, then try again
 ```
 
 ## Supported T3 versions

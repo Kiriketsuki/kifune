@@ -1,0 +1,125 @@
+//! `kifune approve <owner/repo> [--ttl 30m]`: let an explicit owner repo
+//! run on boat for a short time.
+//!
+//! The command talks to the controlling terminal itself: `/dev/tty` on
+//! Unix, `CONIN$` and `CONOUT$` on Windows. It never reads stdin, so a
+//! pipe cannot answer it. With no terminal it refuses. The user must type
+//! the repo name to confirm. There is no flag that skips the question.
+
+use std::fs::{File, OpenOptions};
+use std::io::{BufRead, BufReader, Write};
+
+use crate::config::{self, Config};
+use crate::error::{Error, Result};
+use crate::grant::{self, DEFAULT_TTL_SECS, Grant};
+use crate::guard;
+use crate::reaper;
+use crate::state::Store;
+
+/// A terminal that asks one question and returns the typed line.
+pub trait Terminal {
+    fn ask(&mut self, prompt: &str) -> Result<String>;
+}
+
+/// The controlling terminal of the process.
+pub struct Tty {
+    input: BufReader<File>,
+    output: File,
+}
+
+impl Tty {
+    /// Opens the controlling terminal. It fails when the process has none,
+    /// for example under an agent or in CI without a console.
+    pub fn open() -> Result<Tty> {
+        let (input, output) = open_terminal().map_err(|_| no_terminal())?;
+        Ok(Tty {
+            input: BufReader::new(input),
+            output,
+        })
+    }
+}
+
+#[cfg(unix)]
+fn open_terminal() -> std::io::Result<(File, File)> {
+    let tty = OpenOptions::new().read(true).write(true).open("/dev/tty")?;
+    let out = tty.try_clone()?;
+    Ok((tty, out))
+}
+
+#[cfg(windows)]
+fn open_terminal() -> std::io::Result<(File, File)> {
+    let input = OpenOptions::new().read(true).write(true).open("CONIN$")?;
+    let output = OpenOptions::new().read(true).write(true).open("CONOUT$")?;
+    Ok((input, output))
+}
+
+impl Terminal for Tty {
+    fn ask(&mut self, prompt: &str) -> Result<String> {
+        self.output.write_all(prompt.as_bytes())?;
+        self.output.flush()?;
+        let mut line = String::new();
+        if self.input.read_line(&mut line)? == 0 {
+            return Err(no_terminal());
+        }
+        Ok(line.trim().to_string())
+    }
+}
+
+fn no_terminal() -> Error {
+    Error::Guard(
+        "kifune approve needs an interactive terminal. Run it yourself in a terminal, not through an agent or a pipe"
+            .into(),
+    )
+}
+
+/// Returns the process exit code on success.
+pub fn run(repo: &str, ttl: Option<&str>) -> Result<i32> {
+    let cfg = config::load()?;
+    let ttl_secs = ttl.map_or(Ok(DEFAULT_TTL_SECS), grant::parse_ttl)?;
+    let store = Store::open(&config::data_dir()?);
+    let mut tty = Tty::open()?;
+    let g = approve_with(&mut tty, &store, &cfg, repo, ttl_secs, reaper::now_secs())?;
+    println!(
+        "approved {} for {} min (grant {})",
+        g.repo,
+        ttl_secs / 60,
+        g.id
+    );
+    Ok(0)
+}
+
+/// Checks the repo, asks the user to type its name, and saves the grant.
+/// Only an owner in `explicit_owners` takes a grant.
+pub fn approve_with(
+    term: &mut dyn Terminal,
+    store: &Store,
+    cfg: &Config,
+    repo: &str,
+    ttl_secs: u64,
+    now: u64,
+) -> Result<Grant> {
+    let parsed = guard::parse(repo)?;
+    let explicit = cfg
+        .explicit_owners
+        .iter()
+        .any(|e| e.owner.eq_ignore_ascii_case(&parsed.owner));
+    if !explicit {
+        return Err(Error::Guard(format!(
+            "repo owner {:?} is not in explicit_owners, so it needs no approval",
+            parsed.owner
+        )));
+    }
+    let slug = parsed.slug();
+    let prompt = format!(
+        "Allow agents to run {slug} on boat for {} min, any number of times.\n\
+         Type the repo name ({slug}) to approve: ",
+        ttl_secs / 60
+    );
+    let answer = term.ask(&prompt)?;
+    if !answer.eq_ignore_ascii_case(&slug) {
+        return Err(Error::Guard(
+            "approval cancelled: the typed name does not match".into(),
+        ));
+    }
+    grant::add(store, &parsed, now, ttl_secs)
+}

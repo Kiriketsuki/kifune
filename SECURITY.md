@@ -28,3 +28,23 @@ The threat model in [docs/threat-model.md](docs/threat-model.md) lists the
 known risks and the trade-offs that kifune makes on purpose, such as the
 public T3 port on each sandbox. A report that shows a way around one of the
 stated protections is in scope.
+
+## Known limit: explicit owner approval
+
+`kifune approve` makes a short-lived grant that an `explicit_owners` repo
+needs before it runs on boat. The command opens the controlling terminal
+and asks the user to type the repo name. It refuses with no terminal.
+
+The grant is not a security boundary against an agent that runs as the
+same OS user as kifune:
+
+- The agent can write `grants.json` in the kifune data directory itself.
+- The agent can start `kifune approve` under a pseudo terminal that it
+  controls, and type the answer.
+
+The grant stops an agent that follows its instructions and has only the
+MCP tools or a plain shell with no terminal. It also ties each use to a
+grant id in the event log. To keep an agent away from an employer's code,
+run the agent as a different OS user, or leave the owner out of
+`explicit_owners`. A report that shows a bypass without same-user access
+is in scope.

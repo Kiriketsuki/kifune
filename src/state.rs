@@ -283,9 +283,9 @@ fn invalid_data(msg: String) -> Error {
 
 /// Writes `state` to a temp file, syncs it, then renames it over `path`.
 /// The temp file sits in the same directory, so the rename stays on one
-/// file system and replaces the target in one step.
-fn write_atomic(path: &Path, state: &State) -> Result<()> {
-    let text = serde_json::to_string_pretty(state)? + "\n";
+/// file system and replaces the target in one step. `grant` uses it too.
+pub(crate) fn write_atomic<T: Serialize>(path: &Path, value: &T) -> Result<()> {
+    let text = serde_json::to_string_pretty(value)? + "\n";
     let tmp = temp_path(path);
     let written = write_synced(&tmp, text.as_bytes()).and_then(|()| fs::rename(&tmp, path));
     if written.is_err() {
@@ -298,7 +298,11 @@ fn write_atomic(path: &Path, state: &State) -> Result<()> {
 
 fn temp_path(path: &Path) -> PathBuf {
     let nanos = UNIX_EPOCH.elapsed().map_or(0, |d| d.as_nanos());
-    path.with_file_name(format!("{STATE_FILE}.tmp-{}-{nanos}", std::process::id()))
+    let name = path.file_name().map_or_else(
+        || STATE_FILE.to_string(),
+        |n| n.to_string_lossy().into_owned(),
+    );
+    path.with_file_name(format!("{name}.tmp-{}-{nanos}", std::process::id()))
 }
 
 fn write_synced(path: &Path, bytes: &[u8]) -> io::Result<()> {
