@@ -261,6 +261,22 @@ fn explicit_owner_without_a_reason_is_a_tool_error_with_zero_calls() {
     assert!(calls(&log).is_empty());
 }
 
+/// A reason alone is not enough: the model must ask the user to run
+/// `kifune approve`, and no boat call happens first.
+#[test]
+fn explicit_owner_without_a_grant_is_a_tool_error_with_zero_calls() {
+    let log = Log::default();
+    let args = json!({"repo": "example-org/x", "explicit_reason": "please run the tests on boat"});
+    let out = session(FakeBoat::new(&log), &log, &[call(8, "boat_up", args)]);
+    assert_eq!(out[0]["result"]["isError"], true);
+    let text = text_of(&out[0]);
+    assert!(
+        text.contains("Ask the user to run `kifune approve example-org/x`"),
+        "{text}"
+    );
+    assert!(calls(&log).is_empty(), "{:?}", calls(&log));
+}
+
 #[test]
 fn protocol_faults_get_json_rpc_errors() {
     let log = Log::default();

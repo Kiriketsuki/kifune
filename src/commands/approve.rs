@@ -1,0 +1,186 @@
+//! `kifune approve <owner/repo> [--ttl 30m]`: let an explicit owner repo
+//! run on boat for a short time.
+//!
+//! The command talks to the controlling terminal itself: `/dev/tty` on
+//! Unix, `CONIN$` and `CONOUT$` on Windows. It never reads stdin, so a
+//! pipe cannot answer it. With no terminal it refuses. The user must type
+//! the repo name to confirm. There is no flag that skips the question.
+
+use std::fs::{File, OpenOptions};
+use std::io::{BufRead, BufReader, IsTerminal, Write};
+
+use crate::config::{self, Config};
+use crate::error::{Error, Result};
+use crate::grant::{self, DEFAULT_TTL_SECS, Grant};
+use crate::guard;
+use crate::state::Store;
+
+/// A terminal that asks one question and returns the typed line.
+pub trait Terminal {
+    fn ask(&mut self, prompt: &str) -> Result<String>;
+}
+
+/// The controlling terminal of the process.
+pub struct Tty {
+    input: BufReader<File>,
+    output: File,
+}
+
+impl Tty {
+    /// Opens the controlling terminal. It fails when the process has none,
+    /// for example in CI without a console. It also fails when stdin is not
+    /// a terminal. An agent shell on Windows often has a hidden console, so
+    /// `CONIN$` opens there, and the command would wait for input that
+    /// nobody types. The answer still comes from the terminal, never stdin.
+    pub fn open() -> Result<Tty> {
+        if !std::io::stdin().is_terminal() {
+            return Err(no_terminal());
+        }
+        check_console()?;
+        let (input, output) = open_terminal().map_err(|_| no_terminal())?;
+        Ok(Tty {
+            input: BufReader::new(input),
+            output,
+        })
+    }
+}
+
+#[cfg(unix)]
+fn check_console() -> Result<()> {
+    Ok(())
+}
+
+/// On Windows, `is_terminal` is also true for the msys pty pipe of mintty
+/// (Git Bash). There `CONIN$` is a hidden console that the user cannot
+/// type into, so the command would hang. Only a real console passes:
+/// `GetConsoleMode` fails on any pipe.
+#[cfg(windows)]
+fn check_console() -> Result<()> {
+    if stdin_is_console() {
+        return Ok(());
+    }
+    Err(Error::Guard(
+        "kifune approve needs a Windows console. Git Bash (mintty) is not one. Run it in PowerShell or Windows Terminal"
+            .into(),
+    ))
+}
+
+#[cfg(windows)]
+fn stdin_is_console() -> bool {
+    use std::os::windows::io::AsRawHandle;
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetConsoleMode(handle: *mut std::ffi::c_void, mode: *mut u32) -> i32;
+    }
+    let handle = std::io::stdin().as_raw_handle();
+    let mut mode = 0u32;
+    // SAFETY: the handle comes from the live stdin of this process, and
+    // `mode` is a valid place for one u32. The call only reads the mode.
+    unsafe { GetConsoleMode(handle.cast(), &mut mode) != 0 }
+}
+
+#[cfg(unix)]
+fn open_terminal() -> std::io::Result<(File, File)> {
+    let tty = OpenOptions::new().read(true).write(true).open("/dev/tty")?;
+    let out = tty.try_clone()?;
+    Ok((tty, out))
+}
+
+#[cfg(windows)]
+fn open_terminal() -> std::io::Result<(File, File)> {
+    let input = OpenOptions::new().read(true).write(true).open("CONIN$")?;
+    let output = OpenOptions::new().read(true).write(true).open("CONOUT$")?;
+    Ok((input, output))
+}
+
+impl Terminal for Tty {
+    fn ask(&mut self, prompt: &str) -> Result<String> {
+        self.output.write_all(prompt.as_bytes())?;
+        self.output.flush()?;
+        let mut line = String::new();
+        if self.input.read_line(&mut line)? == 0 {
+            return Err(no_terminal());
+        }
+        Ok(line.trim().to_string())
+    }
+}
+
+fn no_terminal() -> Error {
+    Error::Guard(
+        "kifune approve needs an interactive terminal. Run it yourself in a terminal, not through an agent or a pipe"
+            .into(),
+    )
+}
+
+/// Returns the exact TTL as `1 h 59 min 30 s`, leaving out zero parts.
+/// A rounded value would show `--ttl 119s` as 1 min.
+pub fn duration(secs: u64) -> String {
+    let parts = [
+        (secs / 3600, "h"),
+        (secs % 3600 / 60, "min"),
+        (secs % 60, "s"),
+    ];
+    let shown: Vec<String> = parts
+        .iter()
+        .filter(|(n, _)| *n > 0)
+        .map(|(n, unit)| format!("{n} {unit}"))
+        .collect();
+    if shown.is_empty() {
+        "0 s".into()
+    } else {
+        shown.join(" ")
+    }
+}
+
+/// Returns the process exit code on success.
+pub fn run(repo: &str, ttl: Option<&str>) -> Result<i32> {
+    let cfg = config::load()?;
+    let ttl_secs = ttl.map_or(Ok(DEFAULT_TTL_SECS), grant::parse_ttl)?;
+    let store = Store::open(&config::data_dir()?);
+    let mut tty = Tty::open()?;
+    let g = approve_with(&mut tty, &store, &cfg, repo, ttl_secs, grant::now()?)?;
+    println!(
+        "approved {} for {} (grant {})",
+        g.repo,
+        duration(ttl_secs),
+        g.id
+    );
+    Ok(0)
+}
+
+/// Checks the repo, asks the user to type its name, and saves the grant.
+/// Only an owner in `explicit_owners` takes a grant.
+pub fn approve_with(
+    term: &mut dyn Terminal,
+    store: &Store,
+    cfg: &Config,
+    repo: &str,
+    ttl_secs: u64,
+    now: u64,
+) -> Result<Grant> {
+    let parsed = guard::parse(repo)?;
+    let explicit = cfg
+        .explicit_owners
+        .iter()
+        .any(|e| e.owner.eq_ignore_ascii_case(&parsed.owner));
+    if !explicit {
+        return Err(Error::Guard(format!(
+            "repo owner {:?} is not in explicit_owners, so it needs no approval",
+            parsed.owner
+        )));
+    }
+    let slug = parsed.slug();
+    let prompt = format!(
+        "Allow agents to run {slug} on boat for {}, any number of times.\n\
+         Type the repo name ({slug}) to approve: ",
+        duration(ttl_secs)
+    );
+    let answer = term.ask(&prompt)?;
+    if !answer.eq_ignore_ascii_case(&slug) {
+        return Err(Error::Guard(
+            "approval cancelled: the typed name does not match".into(),
+        ));
+    }
+    grant::add(store, &parsed, now, ttl_secs)
+}

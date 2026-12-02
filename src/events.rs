@@ -254,6 +254,10 @@ pub struct Explicit {
     pub github_user: String,
     /// At most `MAX_REASON_CHARS` characters.
     pub reason: String,
+    /// The id of the `kifune approve` grant that allowed this use. Lines
+    /// from kifune before the grants lack it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grant: Option<String>,
 }
 
 /// The longest reason that an `explicit` line keeps, in characters. A
@@ -364,6 +368,7 @@ pub(crate) mod tests {
                 repo: "example-org/sample-repo".into(),
                 github_user: "example-user".into(),
                 reason: "run the tests".into(),
+                grant: Some("00112233aabbccdd".into()),
             }),
             ..down_event()
         };
@@ -371,7 +376,20 @@ pub(crate) mod tests {
         assert_eq!(v["kind"], "explicit");
         assert_eq!(v["github_user"], "example-user");
         assert_eq!(v["reason"], "run the tests");
+        assert_eq!(v["grant"], "00112233aabbccdd");
         assert_eq!(parse(&serde_json::to_string(&e).unwrap()), vec![e]);
+    }
+
+    /// An `explicit` line from kifune before the grants reads with no grant.
+    #[test]
+    fn old_explicit_line_reads_without_a_grant() {
+        let old = r#"{"v":1,"install_id":"0123456789abcdef","at":1700000000,"tz_offset_min":480,"kind":"explicit","repo":"example-org/sample-repo","github_user":"example-user","reason":"run the tests"}"#;
+        let got = parse(old);
+        assert_eq!(got.len(), 1);
+        match &got[0].body {
+            Body::Explicit(x) => assert_eq!(x.grant, None),
+            other => panic!("{other:?}"),
+        }
     }
 
     /// An `up` line and a `down` line as v0.2.1 wrote them.

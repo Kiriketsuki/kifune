@@ -40,7 +40,7 @@ Every line carries these fields:
 | `up` | Every `kifune up` and `boat_up` call, when it ends | `sandbox_id` (null before `create`), `repo`, `git_ref`, `sandbox_type`, `steps` (name and ms per step, with a repeated step summed), `total_ms`, `failed_step` (null on success). From v0.3.0, also these optional fields: `job_kind`, `job_label`, `load_1m_x100`, `free_ram_mib`, `governor_busy`, `governor_slots`, `error_code`, `error_message`. See [Job and machine fields](#job-and-machine-fields) |
 | `delegate` | Every teardown of a sandbox where the reaper saw thread activity, just before the `down` line | `sandbox_id`, `repo`, `first_activity`, `last_activity` |
 | `down` | Every successful delete: `kifune down`, `boat_down`, the reaper and the `up` rollback | `sandbox_id`, `repo`, `reason`, `cost_micros`, `cost_source`, `lifetime_secs`, `idle_secs`, and from v0.3.0 an optional `outcome` |
-| `explicit` | Every `up` for an owner in `explicit_owners` that passed the guard, before any network call | `repo`, `github_user` (the account whose token clones the repo), `reason` (the user's request, at most 2000 characters) |
+| `explicit` | Every `up` for an owner in `explicit_owners` that passed the guard, before any network call | `repo`, `github_user` (the account whose token clones the repo), `reason` (the user's request, at most 2000 characters), `grant` (the id of the `kifune approve` grant that allowed the run. Lines from kifune before #19 lack it. `--export` keeps it) |
 
 ### Job and machine fields
 

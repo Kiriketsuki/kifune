@@ -6,6 +6,14 @@ All notable changes to kifune are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `kifune approve <owner/repo> [--ttl 30m]` makes a short-lived grant for
+  one `explicit_owners` repo. It opens the controlling terminal, never
+  stdin, and the user must type the repo name. It refuses with no
+  terminal. A grant allows many runs and expires after 30 minutes by
+  default, at most 8 hours (#19).
+
 ### Changed
 
 - The reaper deletes a sandbox that never ran a T3 thread or a
@@ -26,6 +34,12 @@ All notable changes to kifune are listed here. The format follows
 - The MCP instructions and the `boat_down` description tell the agent to
   call `boat_down` as soon as the delegated task ends. The old text told
   the agent to leave the sandbox for the reaper (#47).
+- `kifune up --explicit` and MCP `boat_up` with `explicit_reason` now also
+  need a live grant for the repo. Without one, they refuse before any
+  network call and tell the agent to ask the user to run `kifune
+  approve`. The reason stays as an audit field. Each `explicit` line in
+  the event log now holds the grant id (#19).
+- `kifune uninstall` also removes `grants.json` (#19).
 
 ### Fixed
 

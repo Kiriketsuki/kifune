@@ -12,6 +12,7 @@ pub mod config;
 pub mod error;
 pub mod events;
 pub mod github;
+pub mod grant;
 pub mod guard;
 pub mod install;
 pub mod mcp;

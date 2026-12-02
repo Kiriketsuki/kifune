@@ -113,6 +113,7 @@ pub fn clean(e: Event) -> Event {
             repo: c(&x.repo),
             github_user: c(&x.github_user),
             reason: c(&x.reason),
+            grant: x.grant.as_ref().map(|g| c(g)),
         }),
     };
     Event {

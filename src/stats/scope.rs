@@ -132,6 +132,7 @@ mod tests {
                 repo: "Peer-Org/tool".into(),
                 github_user: "example-user".into(),
                 reason: String::new(),
+                grant: None,
             }),
         };
         let got = private_owners(&[line], &["Example-Org".to_string()]);

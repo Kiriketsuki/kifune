@@ -232,8 +232,22 @@ environment. That is part of T3 Code.
   - No push from the sandbox: for these owners, kifune clones with the token
     of the entry's `github_user` and keeps `gh_signin` off. Agents on the
     sandbox cannot push to that owner.
-- Not built yet: a confirmation outside the agent's channel, such as a
-  prompt that only the user can answer. That is a follow-up.
+  - Approval grant (issue #19): each use also needs a live grant for that
+    repo. The user makes one with `kifune approve <owner/repo>`. The command
+    opens the controlling terminal itself (`/dev/tty`, or `CONIN$` and
+    `CONOUT$` on Windows), never stdin, and the user must type the repo
+    name. It refuses when stdin is not a terminal or no terminal opens. An
+    agent shell on Windows can hold a hidden console, so the stdin check
+    makes a piped run refuse at once and not wait. A grant binds to one repo, allows
+    many uses, and expires after 30 minutes by default, at most 8 hours.
+    The `explicit` line holds the grant id. An agent that follows its
+    instructions, but has no terminal of its own, cannot make a grant.
+  - The limit of the grant: kifune runs as the same OS user as the agent.
+    An agent with a shell as that user can write `grants.json`, or start
+    `kifune approve` under a fake terminal and answer it. The grant raises
+    the cost of a made-up request. It is not a security boundary. The same
+    user can also move the owner into `allowed_owners` with `--config-set`
+    for one run, and skip the gate. See SECURITY.md.
 
 ### R9. Orphan sandboxes and cost
 
