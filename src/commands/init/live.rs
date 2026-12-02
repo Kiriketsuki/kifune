@@ -3,6 +3,7 @@
 
 use std::io::{BufRead, IsTerminal, Write};
 use std::process::{Command, Stdio};
+use std::time::Duration;
 
 use super::{Deps, GhLogin, Options, Prompter, T3Found, run_with};
 use crate::boat::{BoatApi, HttpBoat};
@@ -11,7 +12,6 @@ use crate::clients::{self, McpClient};
 use crate::commands::reap::KIFUNE_LABEL;
 use crate::config;
 use crate::error::{Error, Result, redact};
-use crate::github::GH_TIMEOUT;
 use crate::install;
 use crate::secrets::ENV_KIFUNE_BOAT_API_KEY;
 use crate::t3::{ProcessT3, hide_window, run_captured_tree};
@@ -119,20 +119,25 @@ fn first_line(reader: &mut dyn BufRead) -> Result<String> {
     Ok(line.trim().to_string())
 }
 
+/// The limit for `gh api user`. The call goes to the GitHub API, and a slow
+/// link can take more than the 10 s of `GH_TIMEOUT` (#23).
+const GH_LOGIN_TIMEOUT: Duration = Duration::from_secs(30);
+
 /// Runs `gh api user --jq .login`, which reads the active account.
 struct GhCliLogin;
 
 impl GhLogin for GhCliLogin {
     fn login(&self) -> Option<String> {
-        // `gh api user` reads the token from the keyring, so it gets the gh
-        // limit and the tree kill. A timeout counts as no login (#21).
+        // `gh api user` reads the token from the keyring, so it gets the
+        // tree kill. It also goes to the network, so it gets the longer
+        // login limit. A timeout counts as no login (#21, #23).
         let mut cmd = Command::new("gh");
         cmd.args(["api", "user", "--jq", ".login"])
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         hide_window(&mut cmd);
-        let out = run_captured_tree(cmd, GH_TIMEOUT).ok()??;
+        let out = run_captured_tree(cmd, GH_LOGIN_TIMEOUT).ok()??;
         let login = out.stdout.trim();
         (out.status.success() && !login.is_empty()).then(|| login.to_string())
     }
@@ -178,6 +183,14 @@ impl Prompter for TerminalPrompter {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::github::GH_TIMEOUT;
+
+    /// Issue #23: the network call gets 30 s, more than the keyring limit.
+    #[test]
+    fn the_login_call_gets_a_longer_limit_than_other_gh_calls() {
+        assert_eq!(GH_LOGIN_TIMEOUT, Duration::from_secs(30));
+        assert!(GH_LOGIN_TIMEOUT > GH_TIMEOUT);
+    }
 
     /// Issue #12: a terminal gets the prompt line, a pipe gets none.
     #[test]

@@ -53,8 +53,9 @@ pub fn run_captured(cmd: Command, timeout: Duration) -> std::io::Result<Option<R
 /// Runs `cmd` like `run_captured`, but a timeout kills the whole process
 /// tree, not only the child. A helper that the child starts, such as a
 /// keyring prompt, then cannot outlive kifune. On Unix the child leads a
-/// new process group, so it no longer gets Ctrl+C from the terminal. Use it
-/// only for short calls that have a timeout.
+/// new process group, so it no longer gets Ctrl+C from the terminal. A
+/// SIGINT handler in kifune kills that group instead (#23). Use it only
+/// for short calls that have a timeout.
 pub fn run_captured_tree(
     mut cmd: Command,
     timeout: Duration,
@@ -98,6 +99,9 @@ fn run(
     input: Option<Vec<u8>>,
 ) -> std::io::Result<Option<(RunOutput, bool)>> {
     let mut child = cmd.spawn()?;
+    // The guard drops when `run` returns, so a Ctrl+C before then kills
+    // the group of this child.
+    let _group = whole_tree.then(|| super::interrupt::track(child.id()));
     if let (Some(bytes), Some(mut pipe)) = (input, child.stdin.take()) {
         // A child that exits before it reads all input breaks the pipe.
         // The exit status reports that case, so the write error is moot.

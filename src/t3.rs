@@ -11,6 +11,7 @@ use std::time::Duration;
 
 use crate::error::{Error, Result};
 
+mod interrupt;
 mod parse;
 mod run;
 pub mod version;
