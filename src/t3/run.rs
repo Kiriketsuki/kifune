@@ -98,10 +98,15 @@ fn run(
     cap: Option<usize>,
     input: Option<Vec<u8>>,
 ) -> std::io::Result<Option<(RunOutput, bool)>> {
-    let mut child = cmd.spawn()?;
-    // The guard drops when `run` returns, so a Ctrl+C before then kills
+    // The guard holds the group in the signal table until `run` returns,
+    // or on a timeout until the group is dead. A Ctrl+C before then kills
     // the group of this child.
-    let _group = whole_tree.then(|| super::interrupt::track(child.id()));
+    let (mut child, group) = if whole_tree {
+        let (child, guard) = super::interrupt::spawn_tracked(&mut cmd)?;
+        (child, Some(guard))
+    } else {
+        (cmd.spawn()?, None)
+    };
     if let (Some(bytes), Some(mut pipe)) = (input, child.stdin.take()) {
         // A child that exits before it reads all input breaks the pipe.
         // The exit status reports that case, so the write error is moot.
@@ -118,9 +123,18 @@ fn run(
             tree::kill(&child);
         }
         let _ = child.kill();
+        // The group is dead now. After the reap below, the system can
+        // give its id to a new group, so the guard must drop first.
+        // The Windows guard holds nothing, so clippy sees no drop there.
+        #[cfg_attr(not(unix), allow(clippy::drop_non_drop))]
+        drop(group);
         let _ = child.wait();
         return Ok(None);
     };
+    // `wait_until` has reaped the leader. The guard keeps the group id for
+    // up to two `PIPE_GRACE` waits more, so a Ctrl+C still kills a child
+    // that holds a pipe open. When no member is left, a signal in that
+    // window reaches a reused id only if the pids wrap in that time.
     let (out, over) = stdout.recv_timeout(PIPE_GRACE).unwrap_or_default();
     let (err, _) = stderr.recv_timeout(PIPE_GRACE).unwrap_or_default();
     Ok(Some((

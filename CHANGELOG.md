@@ -8,6 +8,15 @@ All notable changes to kifune are listed here. The format follows
 
 ### Fixed
 
+- kifune kills the process group of a hung `gh` on SIGTERM and SIGHUP
+  too, not only on SIGINT. It reads each old signal disposition before
+  it installs its handler, so a `nohup` run keeps SIGHUP and SIGINT
+  ignored at all times. The signals stay blocked from before the `gh`
+  spawn until kifune records the group, so a signal in that gap no
+  longer skips the group. On a timeout, kifune drops the group id before
+  it reaps the child, so a later signal cannot reach a reused id (#59).
+- The governor slot count matches bcachefs locks by inode only, as it
+  does for btrfs (#59).
 - A closed stderr no longer panics `kifune up` or MCP `boat_up`. Before,
   `kifune up 2>&1 | head -3` ended with exit code 101 at the next
   progress line, skipped the rollback and left the sandbox alive. kifune

@@ -171,12 +171,17 @@ fn count_slots(slots: &[FileId], locks: Option<&str>) -> (Option<u32>, Option<u3
 }
 
 /// The `statfs` magic numbers of the file systems where the device in
-/// `/proc/locks` differs from `st_dev`. btrfs gives each subvolume its
-/// own `st_dev`, but `/proc/locks` shows the device of the whole file
-/// system. overlayfs is not here: on kernel 6.8 both show the overlay
-/// device.
+/// `/proc/locks` differs from `st_dev`. btrfs (`0x9123683E`) and bcachefs
+/// (`0xCA451A4E`) give each subvolume its own `st_dev`, but `/proc/locks`
+/// shows the device of the whole file system.
+///
+/// overlayfs is not here. On kernel 6.8 both show the overlay device, so
+/// the device match works. An older kernel can show the device of the
+/// upper layer in `/proc/locks`. Then no slot matches by device, and the
+/// inode-only fall back in `count_slots` gives the same count as this
+/// list would.
 #[cfg(target_os = "linux")]
-const INODE_ONLY_FS: [u64; 1] = [0x9123_683E];
+const INODE_ONLY_FS: [u64; 2] = [0x9123_683E, 0xCA45_1A4E];
 
 /// True when the file system of `dir` is in `INODE_ONLY_FS`. A failed
 /// `statfs` also gives true, so the count keeps the old inode-only match.

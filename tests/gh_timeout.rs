@@ -325,45 +325,102 @@ fn doctor_ends_and_prints_every_line_when_gh_hangs() {
     assert_grandchild_dead(&bin);
 }
 
-/// Sends SIGINT to `kifune doctor` while it waits on the hung `gh`, as a
-/// Ctrl+C in a terminal does. The `gh` leads its own process group, so the
-/// terminal SIGINT never reaches it. kifune must kill that group before it
-/// exits, or `gh` stays orphaned on the keyring (#23).
+/// Starts `kifune doctor` with `sig` at the default or ignored, and
+/// waits until the hung `gh` has started its grandchild.
 #[cfg(unix)]
-#[test]
-fn ctrl_c_during_a_gh_wait_kills_the_gh_tree() {
-    use std::os::unix::process::{CommandExt, ExitStatusExt};
+fn doctor_in_a_gh_wait(bin: &Path, sig: libc::c_int, ignored: bool) -> std::process::Child {
+    use std::os::unix::process::CommandExt;
 
-    let bin = fake_bin();
-    let mut cmd = doctor_command(&bin);
-    // A runner can start the tests with SIGINT ignored, and kifune then
-    // inherits that. This resets SIGINT to the default in the child.
+    let mut cmd = doctor_command(bin);
+    let disposition = if ignored {
+        libc::SIG_IGN
+    } else {
+        libc::SIG_DFL
+    };
+    // A runner can start the tests with a signal ignored, and kifune then
+    // inherits that. This sets the disposition that the test needs.
     // SAFETY: `signal` is async-signal-safe and touches no Rust state.
     unsafe {
-        cmd.pre_exec(|| {
-            libc::signal(libc::SIGINT, libc::SIG_DFL);
+        cmd.pre_exec(move || {
+            libc::signal(sig, disposition);
             Ok(())
         });
     }
     let child = cmd.spawn().unwrap();
-    let kifune_pid = child.id();
     let pid_file = bin.join("grandchild.pid");
     let deadline = Instant::now() + Duration::from_secs(8);
     while !pid_file.is_file() {
         assert!(Instant::now() < deadline, "the fake gh never started");
         std::thread::sleep(Duration::from_millis(50));
     }
+    child
+}
+
+/// Sends `sig` to `kifune doctor` while it waits on the hung `gh`, as a
+/// Ctrl+C, a `kill` or a closed terminal does. The `gh` leads its own
+/// process group, so the signal never reaches it. kifune must kill that
+/// group before it exits, or `gh` stays orphaned on the keyring (#23,
+/// #59).
+#[cfg(unix)]
+fn signal_during_a_gh_wait_kills_the_gh_tree(sig: libc::c_int, name: &str) {
+    use std::os::unix::process::ExitStatusExt;
+
+    let bin = fake_bin();
+    let child = doctor_in_a_gh_wait(&bin, sig, false);
     let sent = Command::new("kill")
-        .args(["-INT", &kifune_pid.to_string()])
+        .args([format!("-{name}"), child.id().to_string()])
         .status()
         .unwrap();
-    assert!(sent.success(), "kill -INT ran");
+    assert!(sent.success(), "kill -{name} ran");
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || tx.send(child.wait_with_output()));
     let out = rx
         .recv_timeout(Duration::from_secs(5))
-        .expect("kifune ends within 5 s of SIGINT")
+        .expect("kifune ends within 5 s of the signal")
         .unwrap();
-    assert_eq!(out.status.signal(), Some(libc::SIGINT), "{:?}", out.status);
+    assert_eq!(out.status.signal(), Some(sig), "{:?}", out.status);
+    assert_grandchild_dead(&bin);
+}
+
+#[cfg(unix)]
+#[test]
+fn ctrl_c_during_a_gh_wait_kills_the_gh_tree() {
+    signal_during_a_gh_wait_kills_the_gh_tree(libc::SIGINT, "INT");
+}
+
+#[cfg(unix)]
+#[test]
+fn sigterm_during_a_gh_wait_kills_the_gh_tree() {
+    signal_during_a_gh_wait_kills_the_gh_tree(libc::SIGTERM, "TERM");
+}
+
+#[cfg(unix)]
+#[test]
+fn sighup_during_a_gh_wait_kills_the_gh_tree() {
+    signal_during_a_gh_wait_kills_the_gh_tree(libc::SIGHUP, "HUP");
+}
+
+/// A `nohup` run starts with SIGHUP ignored. kifune must keep it ignored,
+/// so a SIGHUP neither ends kifune nor kills the `gh` group early. The
+/// doctor then ends on its own after the 10 s gh limit.
+#[cfg(unix)]
+#[test]
+fn an_ignored_sighup_stays_ignored() {
+    let bin = fake_bin();
+    let child = doctor_in_a_gh_wait(&bin, libc::SIGHUP, true);
+    let sent = Command::new("kill")
+        .args(["-HUP", &child.id().to_string()])
+        .status()
+        .unwrap();
+    assert!(sent.success(), "kill -HUP ran");
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || tx.send(child.wait_with_output()));
+    let out = rx
+        .recv_timeout(Duration::from_secs(40))
+        .expect("doctor ends within 40 s")
+        .unwrap();
+    assert!(out.status.code().is_some(), "{:?}", out.status);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains("WARN gh token octo-user"), "{stdout}");
     assert_grandchild_dead(&bin);
 }
