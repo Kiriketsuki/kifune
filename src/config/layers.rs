@@ -195,8 +195,9 @@ pub fn merge(file: &FileLayer, env: &Values, flags: &Values) -> Result<Resolved>
             }
         }
     }
-    let config: Config = serde_json::from_value(Value::Object(merged))
+    let mut config: Config = serde_json::from_value(Value::Object(merged))
         .map_err(|e| Error::Config(format!("config: {e}")))?;
+    config.file_explicit_owners = file_explicit_owners(file);
     validate(&config)?;
     let initialised = is_initialised(file, &config);
     Ok(Resolved {
@@ -205,6 +206,19 @@ pub fn merge(file: &FileLayer, env: &Values, flags: &Values) -> Result<Resolved>
         file: file.path.clone(),
         initialised,
     })
+}
+
+/// Returns the owner names of the `explicit_owners` key in the file layer,
+/// or `None` when the file does not set it. `merge` has already checked
+/// the shape of the value.
+fn file_explicit_owners(file: &FileLayer) -> Option<Vec<String>> {
+    let entries = file.values.get("explicit_owners")?.as_array()?;
+    Some(
+        entries
+            .iter()
+            .filter_map(|e| e.get("owner")?.as_str().map(str::to_string))
+            .collect(),
+    )
 }
 
 /// True when the file exists at version 2 and itself sets a non-empty

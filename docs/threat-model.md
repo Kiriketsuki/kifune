@@ -243,11 +243,22 @@ environment. That is part of T3 Code.
     The `explicit` line holds the grant id. An agent that follows its
     instructions, but has no terminal of its own, cannot make a grant.
   - The limit of the grant: kifune runs as the same OS user as the agent.
-    An agent with a shell as that user can write `grants.json`, or start
+    An agent with a shell as that user can write `grants.json` or
+    `owners.json`, or start
     `kifune approve` under a fake terminal and answer it. The grant raises
-    the cost of a made-up request. It is not a security boundary. The same
-    user can also move the owner into `allowed_owners` with `--config-set`
-    for one run, and skip the gate. See SECURITY.md.
+    the cost of a made-up request. It is not a security boundary. See
+    SECURITY.md.
+  - Owner list changes: `owners.json` in the data dir records the confirmed
+    explicit owners. Before any network call, `up` and `boat_up` refuse a
+    repo whose owner is in the record but not in the merged
+    `explicit_owners`. So `--config-set`, a `KIFUNE_*` variable or a file
+    edit cannot move an owner into `allowed_owners` and skip the reason
+    and the grant. The user confirms a removal with
+    `kifune approve --owners`, which asks for each owner name at the
+    terminal. A path with no terminal can only add owners to the record.
+    With no record, kifune seeds one from the config file layer, never
+    from env or flags. The limit: the same user can edit the file and
+    delete or rewrite the record in one step.
 
 ### R9. Orphan sandboxes and cost
 

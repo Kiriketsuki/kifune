@@ -86,6 +86,12 @@ pub struct Config {
     /// The id of the secret gist that `kifune stats --publish` updates.
     /// The first publish writes it, so the embed URL never changes.
     pub stats_gist_id: Option<String>,
+    /// The `explicit_owners` names that the config file itself sets, or
+    /// `None` when the file does not set the key. It is not a config key:
+    /// `layers::merge` fills it, and it seeds `crate::owners` so that env
+    /// and flags cannot. A config built in code has `None`.
+    #[serde(skip)]
+    pub file_explicit_owners: Option<Vec<String>>,
 }
 
 /// One `explicit_owners` entry: a repo owner and the GitHub account whose
@@ -114,6 +120,7 @@ impl Default for Config {
             install_id: String::new(),
             peers: Vec::new(),
             stats_gist_id: None,
+            file_explicit_owners: None,
         }
     }
 }

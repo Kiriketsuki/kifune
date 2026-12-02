@@ -35,18 +35,24 @@ stated protections is in scope.
 needs before it runs on boat. The command opens the controlling terminal
 and asks the user to type the repo name. It refuses with no terminal.
 
+kifune also keeps a record of the confirmed explicit owners in
+`owners.json` in the data directory. An owner in the record that leaves
+`explicit_owners`, through `--config-set`, a `KIFUNE_*` variable or a
+config file edit, stays refused until the user runs
+`kifune approve --owners` at a terminal and types the owner name. With no
+record, kifune seeds one from the config file only, never from env or
+flags (#62).
+
 The grant is not a security boundary against an agent that runs as the
 same OS user as kifune:
 
 - The agent can write `grants.json` in the kifune data directory itself.
 - The agent can start `kifune approve` under a pseudo terminal that it
   controls, and type the answer.
-- The agent can move the owner out of `explicit_owners` for one run, for
-  example with `--config-set explicit_owners= --config-set
-  allowed_owners=<owner>`, or by editing the config file. The guard then
-  treats the owner as allowed and asks for no reason and no grant. This
-  gap is older than the grant. Issue #62 tracks a fix:
-  https://github.com/Kiriketsuki/kifune/issues/62
+- The agent can edit the config file and delete or rewrite `owners.json`
+  in the same step. It can also point `KIFUNE_HOME` at a dir with its own
+  config file, which gives the same result. The record raises the cost of
+  an owner list change, as the grant does. It is not a boundary.
 
 The grant gates only the start of a sandbox. A sandbox that started under
 a grant keeps working after the grant expires: `boat_exec` and

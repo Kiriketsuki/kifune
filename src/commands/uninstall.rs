@@ -24,6 +24,7 @@ use crate::config::{self, CONFIG_FILE};
 use crate::error::{Result, redact};
 use crate::events::{EVENTS_FILE, OLD_EVENTS_FILE};
 use crate::grant::GRANTS_FILE;
+use crate::owners::OWNERS_FILE;
 use crate::paths::{self, Dirs, Os};
 use crate::secrets::{BOAT_API_KEY, FileStore, SECRETS_DIR, SecretStore};
 use crate::state::STATE_FILE;
@@ -55,10 +56,11 @@ pub struct Deps<'a> {
 
 /// The files that kifune writes into a dir that `KIFUNE_HOME` names. Only
 /// these go, because that dir may hold other files.
-const KNOWN_FILES: [&str; 8] = [
+const KNOWN_FILES: [&str; 9] = [
     CONFIG_FILE,
     STATE_FILE,
     GRANTS_FILE,
+    OWNERS_FILE,
     EVENTS_FILE,
     OLD_EVENTS_FILE,
     "state.lock",

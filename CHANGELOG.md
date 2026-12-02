@@ -63,9 +63,18 @@ All notable changes to kifune are listed here. The format follows
   default, at most 8 hours (#19).
 - `kifune approve --list` shows each live grant, and `kifune approve
   --revoke <owner/repo|grant-id|all>` removes grants with no terminal (#63).
+- `kifune approve --owners` confirms each owner that left
+  `explicit_owners`. It asks for each owner name at the terminal (#62).
 
 ### Changed
 
+- An owner that leaves `explicit_owners` stays refused until you confirm
+  the change. This covers `--config-set`, `KIFUNE_*` variables and config
+  file edits. kifune records the confirmed explicit owners in
+  `owners.json` in the data dir. Breaking: after you remove an explicit
+  owner by a file edit, restart any running kifune MCP server, then run
+  `kifune approve --owners` once in your own terminal. A server that still
+  holds the old list puts the owner back in the record (#62).
 - The reaper deletes a sandbox that never ran a T3 thread or a
   `boat_exec` call one idle window after `boat_up` returns, not three
   windows after create. With the default config that is 10 minutes, not

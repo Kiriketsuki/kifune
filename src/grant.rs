@@ -224,8 +224,9 @@ pub fn no_grant_refusal(slug: &str) -> String {
     )
 }
 
-/// Runs `guard::authorize`, then, for an explicit owner, finds the live
-/// grant. It returns the access and the grant, or a guard error. It makes
+/// Checks the owner against the record of confirmed explicit owners (see
+/// `crate::owners`), runs `guard::authorize`, then, for an explicit owner,
+/// finds the live grant. It returns the access and the grant, or a guard error. It makes
 /// no network call, so every entry point runs it before the first one.
 pub fn authorize(
     r: &RepoRef,
@@ -234,6 +235,9 @@ pub fn authorize(
     store: &Store,
     now: u64,
 ) -> Result<(Access, Option<Grant>)> {
+    // The owner list check runs first: an owner moved out of
+    // explicit_owners would pass the guard as an allowed owner.
+    crate::owners::check(store, cfg, &r.owner)?;
     let access = guard::authorize(r, cfg, reason)?;
     if access == Access::Allowed {
         return Ok((access, None));
