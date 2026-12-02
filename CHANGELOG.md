@@ -87,9 +87,10 @@ All notable changes to kifune are listed here. The format follows
 - The governor slot count in stats matches a lock by device and inode,
   not by inode only. A lock on another file system with the same inode
   no longer shows as a busy slot. On btrfs the count still matches by
-  inode only (#56).
-- `gh api user` in `kifune init` has its own 30 s limit, so a slow link
-  does not time it out. On Unix, Ctrl+C now kills the process group of
+  inode only. When no lock matches by device, the count falls back to the
+  inode (#56).
+- `gh api user` in `kifune init` now stops after 30 s, so a stuck gh call
+  cannot hang init. On Unix, Ctrl+C now kills the process group of
   each live child tree before kifune exits (#53).
 
 ## [0.3.0] - 2026-12-02
