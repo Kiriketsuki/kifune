@@ -242,3 +242,25 @@ fn one_failed_teardown_does_not_stop_the_others() {
     assert_eq!(done[1], "reaped bx_bbbb0002 (never-used)");
     assert_eq!(tracked(&dir), vec!["bx_aaaa0001".to_string()]);
 }
+
+/// A `boat_exec` call that starts after the pass loaded state, and before
+/// the teardown, keeps the sandbox. The pass reads state again first.
+#[test]
+fn exec_during_the_pass_keeps_a_never_used_sandbox() {
+    let (log, dir) = (Log::default(), TempDir::new("reap-race"));
+    let id = "bx_aaaa0001";
+    seed(&dir, vec![entry(id, now() - 30 * MIN, None, false)]);
+    let store = dir.store();
+    let boat = FakeBoat::new(&log)
+        .with_sandbox(id, OLD)
+        .with_exec(id, IDLE_LIST)
+        .with_exec_hook(move || {
+            store
+                .update(|s| kifune::state::mark_exec(&s, id, now()))
+                .unwrap();
+        });
+    let done = pass(&boat, &log, &dir).unwrap();
+    assert!(done.is_empty(), "{done:?}");
+    assert!(!calls(&log).iter().any(|c| c.starts_with("boat.delete")));
+    assert_eq!(tracked(&dir), vec![id.to_string()]);
+}

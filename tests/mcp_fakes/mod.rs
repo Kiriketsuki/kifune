@@ -29,6 +29,9 @@ pub struct FakeBoat {
     pub exec_requests: Mutex<Vec<ExecRequest>>,
     pub fail_list: bool,
     pub fail_delete: Vec<String>,
+    /// Runs on each exec, before the reply. A test uses it to write state
+    /// while a reaper pass runs.
+    pub on_exec: Option<Box<dyn Fn() + Send + Sync>>,
 }
 
 impl FakeBoat {
@@ -71,6 +74,11 @@ impl FakeBoat {
             .lock()
             .unwrap()
             .insert(id.into(), Ok(reply));
+        self
+    }
+
+    pub fn with_exec_hook(mut self, hook: impl Fn() + Send + Sync + 'static) -> FakeBoat {
+        self.on_exec = Some(Box::new(hook));
         self
     }
 
@@ -130,6 +138,9 @@ impl BoatApi for FakeBoat {
     fn exec(&self, id: &str, req: &ExecRequest) -> Result<ExecResult> {
         self.record(format!("boat.exec {id}"));
         self.exec_requests.lock().unwrap().push(req.clone());
+        if let Some(hook) = &self.on_exec {
+            hook();
+        }
         match self.exec_replies.lock().unwrap().get(id) {
             Some(Ok(r)) => Ok(r.clone()),
             Some(Err(m)) => Err(Error::Http(m.clone())),

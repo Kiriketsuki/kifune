@@ -80,8 +80,17 @@ pub fn reap_once(d: &ReapDeps) -> Result<Vec<String>> {
         d.cfg.ttl_minutes,
     );
     let mut done = mark_activity(d, &actions, &probes)?;
+    // A `boat_exec` call can mark a sandbox after the first load. The pass
+    // reads state again, so an idle reap never kills a sandbox in use.
+    let fresh = d.store.load()?.sandboxes;
     for (id, action) in &actions {
         let reason = match action {
+            Action::Reap { reason } if is_idle(reason) && moved_since(&entries, &fresh, id) => {
+                log(&format!(
+                    "{id}: keep, activity after the pass began ({reason})"
+                ));
+                continue;
+            }
             Action::Reap { reason } => reason.clone(),
             Action::ReapOrphan if !is_mine(&sandboxes, id, &d.cfg.install_id) => continue,
             Action::ReapOrphan if is_young(&sandboxes, id, d.now) => continue,
@@ -148,6 +157,22 @@ fn mark_activity(
         .iter()
         .map(|(id, _, word)| format!("{word} {id}"))
         .collect())
+}
+
+/// True for the two reap reasons that depend on use.
+fn is_idle(reason: &str) -> bool {
+    matches!(reason, "idle" | "never-used")
+}
+
+/// True when `last_busy_at` of `id` moved between the two loads. A
+/// `gone` or `ttl` reap stays: both act on the sandbox whatever its use.
+fn moved_since(before: &[Entry], after: &[Entry], id: &str) -> bool {
+    let busy = |list: &[Entry]| {
+        list.iter()
+            .find(|e| e.sandbox_id == id)
+            .and_then(|e| e.last_busy_at)
+    };
+    busy(after) > busy(before)
 }
 
 /// True when the listed sandbox `id` carries this install's label.
