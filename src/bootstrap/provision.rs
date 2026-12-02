@@ -89,7 +89,7 @@ impl Run<'_> {
         // A failed write must not roll back a good sandbox. Without
         // `ready_at`, the reaper gives it three windows from create.
         if let Err(e) = self.mark_ready() {
-            eprintln!(
+            crate::stderr_line!(
                 "kifune: cannot save the ready time of {}: {}",
                 self.id,
                 crate::error::redact(&e.to_string())

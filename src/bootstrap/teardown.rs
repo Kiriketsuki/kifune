@@ -130,7 +130,7 @@ fn read_listed(boat: &dyn BoatApi, sandbox_id: &str) -> Option<Sandbox> {
 }
 
 fn stats_warn(what: &str, e: &Error) {
-    eprintln!("kifune: stats: {what}: {}", redact(&e.to_string()));
+    crate::stderr_line!("kifune: stats: {what}: {}", redact(&e.to_string()));
 }
 
 /// Writes the `delegate` line when the reaper saw thread activity, then the

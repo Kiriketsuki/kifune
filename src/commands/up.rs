@@ -39,6 +39,8 @@ pub fn run(
         store: &store,
     };
     let outcome = bootstrap::up(&deps, &cfg, &parsed, git_ref, explicit, job)?;
-    println!("{}", serde_json::to_string(&outcome)?);
+    // A closed stdout must not panic. `print_outcome` deletes the sandbox
+    // when the write fails, because no caller holds its id.
+    bootstrap::print_outcome(&deps, &cfg, &outcome, &mut std::io::stdout())?;
     Ok(0)
 }

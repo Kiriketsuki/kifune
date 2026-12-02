@@ -245,7 +245,7 @@ pub fn dirs() -> Result<Dirs> {
             migrate::migrate_legacy(&dirs).map_err(message)?
         };
         for line in lines {
-            eprintln!("{line}");
+            crate::stderr_line!("{line}");
         }
         Ok(dirs)
     })
@@ -323,8 +323,10 @@ fn resolve_with(config_dir: &Path, env: Env, flags: &[String], write: bool) -> R
                 ". It set gh_signin to true, as version 1 signed gh in. Set it to false to turn that off"
             };
             match migrate::write_atomic(&path, &text) {
-                Ok(()) => eprintln!("kifune: upgraded {} to version 2{note}", path.display()),
-                Err(e) => eprintln!(
+                Ok(()) => {
+                    crate::stderr_line!("kifune: upgraded {} to version 2{note}", path.display())
+                }
+                Err(e) => crate::stderr_line!(
                     "kifune: cannot write the upgraded {}: {e}. kifune uses it as version 2 for this run",
                     path.display()
                 ),
@@ -382,13 +384,13 @@ pub fn load() -> Result<Config> {
     }
     let dir = config_dir()?;
     match ensure_install_id(&dir, &install::new_id) {
-        Ok(Some(id)) => eprintln!(
+        Ok(Some(id)) => crate::stderr_line!(
             "kifune: added install_id {id} to {}",
             dir.join(CONFIG_FILE).display()
         ),
         Ok(None) => {}
         Err(e) => {
-            eprintln!(
+            crate::stderr_line!(
                 "kifune: cannot add install_id to {}: {e}. Run kifune init",
                 dir.join(CONFIG_FILE).display()
             );

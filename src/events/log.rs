@@ -61,7 +61,7 @@ fn append_with_limit(store: &Store, event: &Event, limit: u64) -> Result<()> {
         // open, and the rename then fails. The line still goes into the
         // current file, and the next append tries the rotation again.
         if let Err(e) = rotate_if_full(&file, &old, limit) {
-            eprintln!(
+            crate::stderr_line!(
                 "kifune: cannot roll over the stats log, it keeps growing: {}",
                 redact(&e.to_string())
             );
@@ -86,7 +86,7 @@ pub fn record(store: &Store, event: &Event) {
         }
     }
     if let Some(e) = last {
-        eprintln!(
+        crate::stderr_line!(
             "kifune: cannot write the stats log: {}",
             redact(&e.to_string())
         );

@@ -56,7 +56,7 @@ pub fn run() -> Result<i32> {
     };
     let done = reap_once(&deps)?;
     let failed = done.iter().filter(|l| l.starts_with(FAILED_PREFIX)).count();
-    println!("reap: {} actions, {failed} failed", done.len());
+    crate::stdout_line!("reap: {} actions, {failed} failed", done.len());
     Ok(i32::from(failed > 0))
 }
 
@@ -227,5 +227,5 @@ fn tear_down(d: &ReapDeps, id: &str, reason: &str) -> String {
 }
 
 fn log(line: &str) {
-    eprintln!("kifune reap: {}", redact(line));
+    crate::stderr_line!("kifune reap: {}", redact(line));
 }

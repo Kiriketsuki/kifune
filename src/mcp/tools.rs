@@ -305,7 +305,7 @@ const EXEC_SLACK_SECS: u64 = 60;
 fn mark_exec(ctx: &Ctx, mark: impl Fn(&state::State, u64) -> state::State) {
     let now = reaper::now_secs();
     if let Err(e) = ctx.store.update(|s| mark(&s, now)) {
-        eprintln!(
+        crate::stderr_line!(
             "kifune: cannot mark exec activity: {}",
             redact(&e.to_string())
         );

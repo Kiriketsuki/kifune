@@ -25,3 +25,24 @@ pub mod stats;
 pub mod t3;
 
 pub use error::{Error, Result};
+
+/// Writes one line to stderr and ignores a failed write. `eprintln!`
+/// panics when stderr is closed, for example after the reader of a pipe
+/// exits. A panic in `up` skips the rollback and leaves the sandbox alive.
+#[macro_export]
+macro_rules! stderr_line {
+    ($($arg:tt)*) => {{
+        use std::io::Write as _;
+        let _ = writeln!(std::io::stderr(), $($arg)*);
+    }};
+}
+
+/// Writes one line to stdout and ignores a failed write, as
+/// `stderr_line!` does for stderr.
+#[macro_export]
+macro_rules! stdout_line {
+    ($($arg:tt)*) => {{
+        use std::io::Write as _;
+        let _ = writeln!(std::io::stdout(), $($arg)*);
+    }};
+}

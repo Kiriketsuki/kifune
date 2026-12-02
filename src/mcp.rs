@@ -130,7 +130,7 @@ fn reap_tick(ctx: &Ctx) {
     };
     match catch_unwind(AssertUnwindSafe(|| reap_once(&deps))) {
         Ok(Ok(_)) => {}
-        Ok(Err(e)) => eprintln!("kifune reaper: pass failed: {}", redact(&e.to_string())),
-        Err(_) => eprintln!("kifune reaper: pass panicked"),
+        Ok(Err(e)) => crate::stderr_line!("kifune reaper: pass failed: {}", redact(&e.to_string())),
+        Err(_) => crate::stderr_line!("kifune reaper: pass panicked"),
     }
 }

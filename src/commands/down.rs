@@ -32,7 +32,7 @@ pub fn run(target: &str, outcome: Option<Outcome>) -> Result<i32> {
     let t3: Box<dyn T3Cli> = match ProcessT3::discover() {
         Ok(t3) => Box::new(t3),
         Err(e) => {
-            eprintln!("kifune: {}", redact(&e.to_string()));
+            crate::stderr_line!("kifune: {}", redact(&e.to_string()));
             Box::new(MissingT3(e.to_string()))
         }
     };
@@ -56,15 +56,15 @@ pub fn run_with(
     };
     if target != "all" {
         bootstrap::down(boat, t3, store, target, &why)?;
-        println!("{target}");
+        crate::stdout_line!("{target}");
         return Ok(0);
     }
     let (ids, mut failed) = all_ids(boat, store, install_id);
     for id in ids {
         match bootstrap::down(boat, t3, store, &id, &why) {
-            Ok(()) => println!("{id}"),
+            Ok(()) => crate::stdout_line!("{id}"),
             Err(e) => {
-                eprintln!("kifune: down {id} failed: {}", redact(&e.to_string()));
+                crate::stderr_line!("kifune: down {id} failed: {}", redact(&e.to_string()));
                 failed = true;
             }
         }
@@ -80,7 +80,7 @@ fn all_ids(boat: &dyn BoatApi, store: &Store, install_id: &str) -> (BTreeSet<Str
     match store.load() {
         Ok(st) => ids.extend(st.sandboxes.into_iter().map(|e| e.sandbox_id)),
         Err(e) => {
-            eprintln!("kifune: cannot read state: {}", redact(&e.to_string()));
+            crate::stderr_line!("kifune: cannot read state: {}", redact(&e.to_string()));
             failed = true;
         }
     }
@@ -91,7 +91,7 @@ fn all_ids(boat: &dyn BoatApi, store: &Store, install_id: &str) -> (BTreeSet<Str
                 .map(|s| s.id),
         ),
         Err(e) => {
-            eprintln!(
+            crate::stderr_line!(
                 "kifune: cannot list boat sandboxes: {}",
                 redact(&e.to_string())
             );

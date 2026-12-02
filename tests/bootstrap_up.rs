@@ -446,3 +446,86 @@ fn up_without_an_install_id_refuses_before_create() {
     assert!(err.to_string().contains("kifune init"), "{err}");
     assert!(rig.boat.calls().is_empty(), "{:?}", rig.boat.calls());
 }
+
+/// A stderr whose reader has gone, as after `kifune up 2>&1 | head -3`.
+/// The first `ok` lines pass, then each write fails with a broken pipe.
+struct ClosedAfter {
+    ok: usize,
+    lines: usize,
+}
+
+impl std::io::Write for ClosedAfter {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        if self.lines >= self.ok {
+            return Err(std::io::ErrorKind::BrokenPipe.into());
+        }
+        self.lines += buf.iter().filter(|b| **b == b'\n').count();
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+#[test]
+fn a_closed_stderr_does_not_stop_a_good_up() {
+    let rig = Rig::new(test_config());
+    let mut log = ClosedAfter { ok: 3, lines: 0 };
+    let out = rig.up_logged("octo-user/sample-repo", &mut log).unwrap();
+    assert_eq!(out.sandbox_id, SANDBOX_ID);
+    assert_eq!(log.lines, 3);
+    assert!(rig.deletes().is_empty());
+}
+
+/// The broken pipe hits after `create`, so a later failed step must still
+/// roll the sandbox back.
+#[test]
+fn a_closed_stderr_still_rolls_back_a_failed_up() {
+    let rig = Rig::new(test_config());
+    rig.boat
+        .on_exec("gh auth login", failed(1, "", "bad login"));
+    let mut log = ClosedAfter { ok: 3, lines: 0 };
+    let err = rig
+        .up_logged("octo-user/sample-repo", &mut log)
+        .unwrap_err();
+    let (step, _) = step_error(err);
+    assert_eq!(step, "gh-login");
+    assert_eq!(rig.deletes(), [SANDBOX_ID]);
+}
+
+/// A closed stdout after a good `up` loses the sandbox id. kifune must
+/// then delete the sandbox, because no caller can use or delete it.
+#[test]
+fn a_closed_stdout_rolls_back_a_good_up() {
+    let rig = Rig::new(test_config());
+    let out = rig.up("octo-user/sample-repo", None).unwrap();
+    let deps = kifune::bootstrap::Deps {
+        boat: &rig.boat,
+        t3: &rig.t3,
+        gh: &rig.gh,
+        store: &rig.tmp.store,
+    };
+    let mut closed = ClosedAfter { ok: 0, lines: 0 };
+    let err = kifune::bootstrap::print_outcome(&deps, &rig.cfg, &out, &mut closed).unwrap_err();
+    assert!(matches!(err, Error::Io(_)), "{err}");
+    assert_eq!(rig.deletes(), [SANDBOX_ID]);
+    assert!(rig.state_ids().is_empty());
+}
+
+#[test]
+fn an_open_stdout_keeps_the_sandbox() {
+    let rig = Rig::new(test_config());
+    let out = rig.up("octo-user/sample-repo", None).unwrap();
+    let deps = kifune::bootstrap::Deps {
+        boat: &rig.boat,
+        t3: &rig.t3,
+        gh: &rig.gh,
+        store: &rig.tmp.store,
+    };
+    let mut buf = Vec::new();
+    kifune::bootstrap::print_outcome(&deps, &rig.cfg, &out, &mut buf).unwrap();
+    let line = String::from_utf8(buf).unwrap();
+    assert!(line.contains(SANDBOX_ID) && line.ends_with('\n'), "{line}");
+    assert!(rig.deletes().is_empty());
+}
