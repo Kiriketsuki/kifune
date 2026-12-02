@@ -480,6 +480,19 @@ impl Rig {
         self.up_explicit(cfg, repo, git_ref, None)
     }
 
+    /// Runs `bootstrap::up_logged`, which writes the progress lines to
+    /// `log` as `kifune up` writes them to stderr.
+    pub fn up_logged(&self, repo: &str, log: &mut dyn std::io::Write) -> Result<UpOutcome> {
+        let deps = Deps {
+            boat: &self.boat,
+            t3: &self.t3,
+            gh: &self.gh,
+            store: &self.tmp.store,
+        };
+        let repo = guard::parse(repo)?;
+        bootstrap::up_logged(&deps, &self.cfg, &repo, None, None, None, log)
+    }
+
     /// Runs `up` with a job text, as `--job` passes it.
     pub fn up_job(&self, repo: &str, job: &str) -> Result<UpOutcome> {
         self.run_up(&self.cfg, repo, None, None, Some(job))

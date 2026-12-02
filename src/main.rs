@@ -165,15 +165,15 @@ fn real_main() -> i32 {
     match outcome {
         Ok(code) => code,
         Err(e) if config::is_not_set_up(&e) => {
-            eprintln!("{}", config::NOT_SET_UP);
+            kifune::stderr_line!("{}", config::NOT_SET_UP);
             e.exit_code()
         }
         Err(e) => {
             // Every error string goes through redact, so a key or token in
             // an upstream message never reaches the terminal.
-            eprintln!("kifune: {}", redact(&e.to_string()));
+            kifune::stderr_line!("kifune: {}", redact(&e.to_string()));
             if matches!(e, Error::Usage(_)) {
-                eprintln!("\n{USAGE}");
+                kifune::stderr_line!("\n{USAGE}");
             }
             e.exit_code()
         }
@@ -183,11 +183,11 @@ fn real_main() -> i32 {
 fn dispatch(cmd: Command) -> Result<i32> {
     match cmd {
         Command::Help => {
-            println!("{USAGE}");
+            kifune::stdout_line!("{USAGE}");
             Ok(0)
         }
         Command::Version => {
-            println!("kifune {}", env!("CARGO_PKG_VERSION"));
+            kifune::stdout_line!("kifune {}", env!("CARGO_PKG_VERSION"));
             Ok(0)
         }
         Command::Up {
@@ -209,7 +209,7 @@ fn dispatch(cmd: Command) -> Result<i32> {
         Command::Doctor { json } => commands::doctor::run(json),
         Command::Init(opts) => commands::init::run(&opts),
         Command::InitHelp => {
-            println!("{INIT_USAGE}");
+            kifune::stdout_line!("{INIT_USAGE}");
             Ok(0)
         }
         Command::ConfigShow { json } => commands::config_show::run(json),

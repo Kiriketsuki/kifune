@@ -6,6 +6,18 @@ All notable changes to kifune are listed here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- A closed stderr no longer panics `kifune up` or MCP `boat_up`. Before,
+  `kifune up 2>&1 | head -3` ended with exit code 101 at the next
+  progress line, skipped the rollback and left the sandbox alive. kifune
+  now ignores a failed progress or warning write, so the run goes on and
+  a failed step still rolls back. The release build aborts on a panic,
+  so the MCP server, `kifune reap`, `kifune down` and the config loader
+  also ignore a failed write now. When `kifune up` cannot write the
+  outcome JSON to stdout, it deletes the new sandbox, because no caller
+  holds its id (#66).
+
 ## [0.4.0] - 2026-12-02
 
 ### Upgrade notes

@@ -6,6 +6,7 @@
 //! then delete, then forget the state entry.
 
 use std::cell::RefCell;
+use std::io::Write;
 use std::time::{Instant, UNIX_EPOCH};
 
 use crate::boat::BoatApi;
@@ -67,11 +68,67 @@ pub fn up(
     explicit: Option<&str>,
     job: Option<&str>,
 ) -> Result<UpOutcome> {
+    up_logged(
+        deps,
+        cfg,
+        repo,
+        git_ref,
+        explicit,
+        job,
+        &mut std::io::stderr(),
+    )
+}
+
+/// Writes `outcome` to `out` as one JSON line. When the write fails, the
+/// caller never learns the sandbox id, so nobody can use or delete the
+/// sandbox. This function then deletes the sandbox as a rollback and
+/// returns the write error.
+pub fn print_outcome(
+    deps: &Deps<'_>,
+    cfg: &Config,
+    outcome: &UpOutcome,
+    out: &mut dyn Write,
+) -> Result<()> {
+    let line = serde_json::to_string(outcome)?;
+    let Err(e) = writeln!(out, "{line}").and_then(|()| out.flush()) else {
+        return Ok(());
+    };
+    let why = Why {
+        reason: DownReason::Rollback,
+        install_id: &cfg.install_id,
+        outcome: None,
+    };
+    if let Err(down) = down(deps.boat, deps.t3, deps.store, &outcome.sandbox_id, &why) {
+        crate::stderr_line!(
+            "kifune: cannot delete {} after the failed write: {}",
+            outcome.sandbox_id,
+            crate::error::redact(&down.to_string())
+        );
+    }
+    Err(Error::Io(e))
+}
+
+/// Runs `up` and writes the progress lines to `log`. A failed write does
+/// not stop the run. A closed stderr, such as after `kifune up | head -3`,
+/// must not skip the rollback of a failed step or end a good run.
+pub fn up_logged(
+    deps: &Deps<'_>,
+    cfg: &Config,
+    repo: &RepoRef,
+    git_ref: Option<&str>,
+    explicit: Option<&str>,
+    job: Option<&str>,
+    log: &mut dyn Write,
+) -> Result<UpOutcome> {
     let start = Instant::now();
-    let progress =
-        |step: &str| eprintln!("kifune: {step}... ({:.1} s)", start.elapsed().as_secs_f64());
+    let log = RefCell::new(log);
+    let line = |what: &str| {
+        let secs = start.elapsed().as_secs_f64();
+        let _ = writeln!(log.borrow_mut(), "kifune: {what} ({secs:.1} s)");
+    };
+    let progress = |step: &str| line(&format!("{step}..."));
     let outcome = up_with_progress(deps, cfg, repo, git_ref, explicit, job, &progress)?;
-    eprintln!("kifune: up done ({:.1} s)", start.elapsed().as_secs_f64());
+    line("up done");
     Ok(outcome)
 }
 
