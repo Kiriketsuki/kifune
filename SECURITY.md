@@ -41,6 +41,11 @@ same OS user as kifune:
 - The agent can write `grants.json` in the kifune data directory itself.
 - The agent can start `kifune approve` under a pseudo terminal that it
   controls, and type the answer.
+- The agent can move the owner out of `explicit_owners` for one run, for
+  example with `--config-set explicit_owners= --config-set
+  allowed_owners=<owner>`, or by editing the config file. The guard then
+  treats the owner as allowed and asks for no reason and no grant. This
+  gap is older than the grant.
 
 The grant stops an agent that follows its instructions and has only the
 MCP tools or a plain shell with no terminal. It also ties each use to a

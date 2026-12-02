@@ -436,8 +436,9 @@ For an owner in this list:
   your own terminal with `kifune approve <owner/repo> [--ttl 30m]`. kifune
   asks you to type the repo name. A grant covers one repo, allows any
   number of runs, and expires after `--ttl` (default 30m, at most 8h).
-  `kifune approve` reads only the terminal, never stdin, so an agent with
-  no terminal cannot answer it. See [SECURITY.md](SECURITY.md) for its
+  `kifune approve` refuses when stdin is not a terminal, and reads the
+  answer from the terminal device, never stdin. A pipe or an agent shell
+  cannot answer it. See [SECURITY.md](SECURITY.md) for its
   limit.
 - kifune writes one `explicit` line to the event log `events.jsonl` in the
   data directory, before it creates the sandbox. The line holds the time,

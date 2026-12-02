@@ -7,7 +7,7 @@
 //! the repo name to confirm. There is no flag that skips the question.
 
 use std::fs::{File, OpenOptions};
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, IsTerminal, Write};
 
 use crate::config::{self, Config};
 use crate::error::{Error, Result};
@@ -29,8 +29,14 @@ pub struct Tty {
 
 impl Tty {
     /// Opens the controlling terminal. It fails when the process has none,
-    /// for example under an agent or in CI without a console.
+    /// for example in CI without a console. It also fails when stdin is not
+    /// a terminal. An agent shell on Windows often has a hidden console, so
+    /// `CONIN$` opens there, and the command would wait for input that
+    /// nobody types. The answer still comes from the terminal, never stdin.
     pub fn open() -> Result<Tty> {
+        if !std::io::stdin().is_terminal() {
+            return Err(no_terminal());
+        }
         let (input, output) = open_terminal().map_err(|_| no_terminal())?;
         Ok(Tty {
             input: BufReader::new(input),
