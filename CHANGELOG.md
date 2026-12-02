@@ -6,6 +6,20 @@ All notable changes to kifune are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-02
+
+### Upgrade notes
+
+- A run of an `explicit_owners` repo now needs a live grant as well as
+  the reason. Before each burst of runs, run `kifune approve
+  <owner/repo>` in your own terminal. On Windows, use PowerShell or
+  Windows Terminal, because Git Bash (mintty) is not a console. A script
+  or an agent cannot make the grant for you.
+- The reaper deletes a sandbox that never ran a T3 thread or a
+  `boat_exec` call 10 minutes after `boat_up` returns, not 30 minutes
+  after create. An agent that waits longer before it delegates must call
+  `boat_up` again.
+
 ### Added
 
 - `kifune approve <owner/repo> [--ttl 30m]` makes a short-lived grant for
@@ -40,6 +54,9 @@ All notable changes to kifune are listed here. The format follows
   approve`. The reason stays as an audit field. Each `explicit` line in
   the event log now holds the grant id (#19).
 - `kifune uninstall` also removes `grants.json` (#19).
+- The README leads with daily use of the basic commands. The setup detail
+  moves to `docs/setup.md` and the measured results to `docs/measured.md`
+  (#64).
 
 ### Fixed
 
@@ -57,6 +74,23 @@ All notable changes to kifune are listed here. The format follows
   before the scrub, so a character such as U+200B cannot split the
   sign-in token past the scrub, and a bidi mark cannot reorder the
   terminal text. The detail is cut to 1000 characters (#57).
+- `kifune stats --json` and `kifune doctor --json` mask an email-shaped
+  boat login, such as `o***@example.com`. The mask also covers the boat
+  plan reasons and warnings. `kifune stats --export` masks email-shaped
+  text in the boat error of each `up` line. The terminal output keeps the
+  full value (#61).
+- The event log cleans the boat error text before it masks secrets. It
+  cuts the text to 4096 characters, drops the word at the cut, drops
+  Unicode format characters, and turns line separators and control
+  characters into spaces. A hidden character can no longer split a
+  secret from the mask. A blank error code logs as none (#55).
+- The governor slot count in stats matches a lock by device and inode,
+  not by inode only. A lock on another file system with the same inode
+  no longer shows as a busy slot. On btrfs the count still matches by
+  inode only (#56).
+- `gh api user` in `kifune init` has its own 30 s limit, so a slow link
+  does not time it out. On Unix, Ctrl+C now kills the process group of
+  each live child tree before kifune exits (#53).
 
 ## [0.3.0] - 2026-12-02
 
