@@ -242,3 +242,75 @@ fn one_failed_teardown_does_not_stop_the_others() {
     assert_eq!(done[1], "reaped bx_bbbb0002 (never-used)");
     assert_eq!(tracked(&dir), vec!["bx_aaaa0001".to_string()]);
 }
+
+/// A `boat_exec` call that starts after the pass loaded state, and before
+/// the teardown, keeps the sandbox. The pass reads state again first.
+#[test]
+fn exec_during_the_pass_keeps_a_never_used_sandbox() {
+    let (log, dir) = (Log::default(), TempDir::new("reap-race"));
+    let id = "bx_aaaa0001";
+    let ready = kifune::state::Entry {
+        ready_at: Some(now() - 20 * MIN),
+        ..entry(id, now() - 30 * MIN, None, false)
+    };
+    seed(&dir, vec![ready.clone()]);
+    // Without the exec, this entry reaps as never used.
+    let probe_only = FakeBoat::new(&log)
+        .with_sandbox(id, OLD)
+        .with_exec(id, IDLE_LIST);
+    let reaped = pass(&probe_only, &log, &dir).unwrap();
+    assert_eq!(reaped, vec![format!("reaped {id} (never-used)")]);
+    seed(&dir, vec![ready]);
+    let store = dir.store();
+    let log = Log::default();
+    let boat = FakeBoat::new(&log)
+        .with_sandbox(id, OLD)
+        .with_exec(id, IDLE_LIST)
+        .with_exec_hook(move || {
+            store
+                .update(|s| {
+                    kifune::state::start_exec(
+                        &s,
+                        id,
+                        now(),
+                        &kifune::state::ExecHold::new(now() + 660),
+                    )
+                })
+                .unwrap();
+        });
+    let done = pass(&boat, &log, &dir).unwrap();
+    assert!(done.is_empty(), "{done:?}");
+    assert!(!calls(&log).iter().any(|c| c.starts_with("boat.delete")));
+    assert_eq!(tracked(&dir), vec![id.to_string()]);
+}
+
+/// A hold that appears during the pass keeps the sandbox, even when
+/// `last_busy_at` does not move. The fresh read checks the holds too.
+#[test]
+fn a_hold_during_the_pass_keeps_the_sandbox_without_a_new_busy_time() {
+    let (log, dir) = (Log::default(), TempDir::new("reap-hold"));
+    let id = "bx_aaaa0001";
+    let last = now() - 20 * MIN;
+    seed(
+        &dir,
+        vec![kifune::state::Entry {
+            ready_at: Some(now() - 30 * MIN),
+            ..entry(id, now() - 30 * MIN, Some(last), false)
+        }],
+    );
+    let store = dir.store();
+    let boat = FakeBoat::new(&log)
+        .with_sandbox(id, OLD)
+        .with_exec(id, IDLE_LIST)
+        .with_exec_hook(move || {
+            let hold = kifune::state::ExecHold::new(now() + 600);
+            store
+                .update(|s| kifune::state::start_exec(&s, id, last, &hold))
+                .unwrap();
+        });
+    let done = pass(&boat, &log, &dir).unwrap();
+    assert!(done.is_empty(), "{done:?}");
+    let e = dir.store().load().unwrap().sandboxes.remove(0);
+    assert_eq!(e.last_busy_at, Some(last), "the busy time did not move");
+    assert!(!calls(&log).iter().any(|c| c.starts_with("boat.delete")));
+}

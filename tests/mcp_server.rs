@@ -7,7 +7,7 @@ use std::io::{BufRead, Cursor, Read};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use fakes::{FakeBoat, FakeT3, Log, TempDir, calls};
+use fakes::{FakeBoat, FakeT3, Log, TempDir, calls, entry};
 use kifune::config::{Config, ExplicitOwner};
 use kifune::github::GitHubToken;
 use kifune::mcp::{Ctx, Options, serve_with};
@@ -398,6 +398,67 @@ fn list_exec_and_down_act_only_on_kifune_sandboxes() {
         1
     );
     assert!(calls(&log).contains(&"boat.delete bx_aaaa0001".to_string()));
+}
+
+/// A `boat_exec` call counts as activity, so the reaper does not read an
+/// exec-only sandbox as never used. It is not a T3 thread, so `ever_busy`
+/// stays false.
+#[test]
+fn boat_exec_marks_the_sandbox_active() {
+    let log = Log::default();
+    let dir = TempDir::new("mcp-exec-active");
+    dir.store()
+        .update(|_| kifune::state::State {
+            version: 1,
+            sandboxes: vec![entry("bx_aaaa0001", 1_000, None, false)],
+        })
+        .unwrap();
+    let before = kifune::reaper::now_secs();
+    let during = std::sync::Arc::new(Mutex::new(None));
+    let seen = during.clone();
+    let store = dir.store();
+    let boat = FakeBoat::new(&log)
+        .with_sandbox("bx_aaaa0001", "2026-12-01T11:00:00Z")
+        .with_exec("bx_aaaa0001", "ok\n")
+        .with_exec_hook(move || {
+            *seen.lock().unwrap() = Some(store.load().unwrap().sandboxes[0].clone());
+        });
+    let lines = [call(
+        1,
+        "boat_exec",
+        json!({"sandbox_id": "bx_aaaa0001", "command": "ls", "timeout_seconds": 300}),
+    )
+    .to_string()];
+    let out = run(&ctx(boat, &log, &dir), &opts(&log, None), &lines);
+    assert_eq!(out[0]["result"]["isError"], false);
+    let mid = during.lock().unwrap().clone().expect("the exec ran");
+    assert!(mid.last_busy_at.is_some_and(|t| t >= before), "{mid:?}");
+    assert_eq!(mid.exec_holds.len(), 1, "the start mark adds a hold");
+    let until = mid.exec_holds[0].until;
+    assert!(
+        until >= before + 300 && until <= before + 300 + 120,
+        "{mid:?}"
+    );
+    let e = dir.store().load().unwrap().sandboxes.remove(0);
+    assert!(e.last_busy_at.is_some_and(|t| t >= before), "{e:?}");
+    assert!(e.exec_holds.is_empty(), "the end mark removes the hold");
+    assert!(!e.ever_busy);
+    assert_eq!((e.first_busy_at, e.last_thread_at), (None, None));
+}
+
+/// The instructions tell the agent to delete the sandbox when the job ends,
+/// and name the short window for a sandbox that never gets used.
+#[test]
+fn instructions_ask_for_boat_down_when_the_task_ends() {
+    let log = Log::default();
+    let dir = TempDir::new("mcp-instructions");
+    let text = kifune::mcp::protocol::instructions(&ctx(FakeBoat::new(&log), &log, &dir));
+    assert!(
+        text.contains("Call boat_down as soon as the delegated task ends"),
+        "{text}"
+    );
+    assert!(text.contains("within 10 minutes of boat_up"), "{text}");
+    assert!(!text.contains("Leave the sandbox"), "{text}");
 }
 
 #[test]

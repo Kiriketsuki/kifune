@@ -272,9 +272,12 @@ pub fn instructions(ctx: &Ctx) -> String {
          1. Push your local changes: the sandbox clones from GitHub. \
          2. Call boat_up with repo owner/name. Only these owners work: {}. \
          3. Call delegate_task with target {{environmentId, projectId}} from the boat_up result. \
-         4. Leave the sandbox when done: the reaper deletes it after {} idle minutes. \
-         Call boat_down to delete it at once. {}{}",
+         4. Call boat_down as soon as the delegated task ends: an idle sandbox still costs money. \
+         The reaper deletes a forgotten sandbox after {} idle minutes. \
+         It also deletes a sandbox that gets no thread or exec within {} minutes of boat_up, \
+         so delegate right after boat_up, or call boat_up again. {}{}",
         ctx.cfg.allowed_owners.join(", "),
+        ctx.cfg.idle_minutes,
         ctx.cfg.idle_minutes,
         gh_note(&ctx.cfg),
         explicit_note(ctx)

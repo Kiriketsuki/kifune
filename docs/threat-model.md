@@ -245,7 +245,7 @@ running.
   was about $0.036 per hour.
 - Mitigation:
   - The reaper deletes a sandbox that is idle longer than `idle_minutes`
-    (default 10), a never-used sandbox older than 3 x `idle_minutes`, and any
+    (default 10), a never-used sandbox older than `idle_minutes`, and any
     sandbox past `ttl_minutes` (default 60, at most 10080).
   - The reaper also deletes a sandbox with this install's `kifune-install`
     label that state does not track, after a 10-minute grace period. It

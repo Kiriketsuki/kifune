@@ -50,7 +50,8 @@ pub enum DownReason {
     User,
     /// The reaper saw no thread activity for the idle window.
     Idle,
-    /// The reaper saw no thread at all for three idle windows.
+    /// The reaper saw no thread and no exec for one idle window. Before
+    /// issue #47 the wait was three idle windows.
     NeverUsed,
     /// The sandbox passed its time to live.
     Ttl,

@@ -25,19 +25,57 @@ const RETRY_EVERY: Duration = Duration::from_millis(50);
 const LOCK_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// One tracked sandbox. Times are unix seconds.
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
 pub struct Entry {
     pub sandbox_id: String,
     pub environment_id: Option<String>,
     pub repo: String,
     pub url: Option<String>,
     pub created_at: u64,
+    /// The last activity of any kind: a T3 thread or a `boat_exec` call.
+    /// The idle reaper reads it.
     pub last_busy_at: Option<u64>,
     pub ever_busy: bool,
     /// The earliest thread activity that the reaper saw. Older state files
     /// lack the field, so it defaults to `None`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub first_busy_at: Option<u64>,
+    /// The last T3 thread activity that the reaper saw. A `boat_exec` call
+    /// never moves it, so the delegate stats time only the thread work.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_thread_at: Option<u64>,
+    /// One hold per running `boat_exec` call. The reaper keeps the sandbox
+    /// while any hold is live, so a long exec is never reaped mid-run. Each
+    /// exec removes only its own hold, so parallel execs never clear each
+    /// other.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub exec_holds: Vec<ExecHold>,
+    /// When `up` finished and handed the sandbox to the agent. The
+    /// never-used clock starts here, so a slow `up` does not use up the
+    /// agent's window.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ready_at: Option<u64>,
+}
+
+/// A running `boat_exec` call: its own id and the latest time it can run.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct ExecHold {
+    pub id: String,
+    pub until: u64,
+}
+
+impl ExecHold {
+    /// Returns a hold that ends at `until`, with an id unique to this
+    /// process and call.
+    pub fn new(until: u64) -> ExecHold {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let nanos = UNIX_EPOCH.elapsed().map_or(0, |d| d.as_nanos());
+        ExecHold {
+            id: format!("{}-{nanos}-{n}", std::process::id()),
+            until,
+        }
+    }
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -79,27 +117,80 @@ pub fn without(state: &State, sandbox_id: &str) -> State {
     }
 }
 
-/// Returns a new state where `sandbox_id` was busy at `at`. The new
-/// `last_busy_at` is the later of the old value and `at`, so an old thread
-/// time never moves the idle clock back. The new `first_busy_at` is the
-/// earlier of the old value and `at`. An unknown id gives an unchanged
-/// copy.
-pub fn mark_busy(state: &State, sandbox_id: &str, at: u64) -> State {
-    let mark = |e: &Entry| {
-        if e.sandbox_id != sandbox_id {
-            return e.clone();
-        }
-        Entry {
-            last_busy_at: Some(e.last_busy_at.map_or(at, |old| old.max(at))),
-            first_busy_at: Some(e.first_busy_at.map_or(at, |old| old.min(at))),
-            ever_busy: true,
-            ..e.clone()
+/// Returns a new state where `f` changed the entry of `sandbox_id`. An
+/// unknown id gives an unchanged copy.
+fn update_entry(state: &State, sandbox_id: &str, f: impl Fn(&Entry) -> Entry) -> State {
+    let map = |e: &Entry| {
+        if e.sandbox_id == sandbox_id {
+            f(e)
+        } else {
+            e.clone()
         }
     };
     State {
         version: state.version,
-        sandboxes: state.sandboxes.iter().map(mark).collect(),
+        sandboxes: state.sandboxes.iter().map(map).collect(),
     }
+}
+
+fn later(old: Option<u64>, at: u64) -> Option<u64> {
+    Some(old.map_or(at, |o| o.max(at)))
+}
+
+/// Returns a new state where a T3 thread of `sandbox_id` was busy at `at`.
+/// `last_busy_at` and `last_thread_at` take the later of the old value and
+/// `at`, so an old thread time never moves a clock back. `first_busy_at`
+/// takes the earlier one.
+pub fn mark_busy(state: &State, sandbox_id: &str, at: u64) -> State {
+    update_entry(state, sandbox_id, |e| Entry {
+        last_busy_at: later(e.last_busy_at, at),
+        last_thread_at: later(e.last_thread_at, at),
+        first_busy_at: Some(e.first_busy_at.map_or(at, |old| old.min(at))),
+        ever_busy: true,
+        ..e.clone()
+    })
+}
+
+/// Returns a new state where a `boat_exec` call started at `at` with
+/// `hold`. `last_busy_at` moves, never back, and the hold joins the list.
+/// Holds that ended before `at` go, so a crashed exec leaves no trace. The
+/// thread fields stay, because the stats log reads them as a delegated job.
+pub fn start_exec(state: &State, sandbox_id: &str, at: u64, hold: &ExecHold) -> State {
+    update_entry(state, sandbox_id, |e| Entry {
+        last_busy_at: later(e.last_busy_at, at),
+        exec_holds: e
+            .exec_holds
+            .iter()
+            .filter(|h| h.until > at)
+            .cloned()
+            .chain(std::iter::once(hold.clone()))
+            .collect(),
+        ..e.clone()
+    })
+}
+
+/// Returns a new state where the `boat_exec` call with hold `hold_id`
+/// ended at `at`. It removes only that hold.
+pub fn end_exec(state: &State, sandbox_id: &str, at: u64, hold_id: &str) -> State {
+    update_entry(state, sandbox_id, |e| Entry {
+        last_busy_at: later(e.last_busy_at, at),
+        exec_holds: e
+            .exec_holds
+            .iter()
+            .filter(|h| h.id != hold_id)
+            .cloned()
+            .collect(),
+        ..e.clone()
+    })
+}
+
+/// Returns a new state where `up` handed `sandbox_id` to the agent at `at`.
+/// A second call keeps the first time.
+pub fn mark_ready(state: &State, sandbox_id: &str, at: u64) -> State {
+    update_entry(state, sandbox_id, |e| Entry {
+        ready_at: e.ready_at.or(Some(at)),
+        ..e.clone()
+    })
 }
 
 #[derive(Debug, Clone)]
@@ -313,6 +404,7 @@ mod tests {
             last_busy_at: None,
             ever_busy: false,
             first_busy_at: None,
+            ..Default::default()
         }
     }
 
@@ -351,6 +443,75 @@ mod tests {
             "never moves back"
         );
         assert_eq!(earlier.sandboxes[1].first_busy_at, Some(400));
+    }
+
+    fn hold(id: &str, until: u64) -> ExecHold {
+        ExecHold {
+            id: id.into(),
+            until,
+        }
+    }
+
+    #[test]
+    fn exec_marks_move_only_the_idle_clock_and_the_holds() {
+        let s = with_entry(&State::default(), entry("a"));
+        let ran = start_exec(&s, "a", 500, &hold("x", 1200));
+        let e = &ran.sandboxes[0];
+        assert_eq!(e.last_busy_at, Some(500));
+        assert_eq!(e.exec_holds, vec![hold("x", 1200)]);
+        assert!(!e.ever_busy, "an exec is not a T3 thread");
+        assert_eq!((e.first_busy_at, e.last_thread_at), (None, None));
+        let done = end_exec(&ran, "a", 700, "x");
+        assert!(done.sandboxes[0].exec_holds.is_empty());
+        assert_eq!(done.sandboxes[0].last_busy_at, Some(700));
+        assert_eq!(end_exec(&done, "a", 100, "x"), done, "never moves back");
+        assert_eq!(start_exec(&s, "zzz", 1, &hold("y", 2)), s);
+    }
+
+    /// The longer exec ends first. The shorter one keeps its hold.
+    #[test]
+    fn each_exec_removes_only_its_own_hold() {
+        let s = with_entry(&State::default(), entry("a"));
+        let both = start_exec(
+            &start_exec(&s, "a", 0, &hold("long", 660)),
+            "a",
+            0,
+            &hold("short", 365),
+        );
+        let long_done = end_exec(&both, "a", 10, "long");
+        assert_eq!(long_done.sandboxes[0].exec_holds, vec![hold("short", 365)]);
+        // Two execs with the same end time keep two holds.
+        let twins = start_exec(
+            &start_exec(&s, "a", 0, &hold("p", 660)),
+            "a",
+            0,
+            &hold("q", 660),
+        );
+        let one_done = end_exec(&twins, "a", 10, "p");
+        assert_eq!(one_done.sandboxes[0].exec_holds, vec![hold("q", 660)]);
+    }
+
+    #[test]
+    fn a_new_exec_drops_holds_that_already_ended() {
+        let s = with_entry(&State::default(), entry("a"));
+        let stale = start_exec(&s, "a", 0, &hold("old", 100));
+        let fresh = start_exec(&stale, "a", 200, &hold("new", 900));
+        assert_eq!(fresh.sandboxes[0].exec_holds, vec![hold("new", 900)]);
+    }
+
+    #[test]
+    fn hold_ids_differ() {
+        assert_ne!(ExecHold::new(1).id, ExecHold::new(1).id);
+    }
+
+    #[test]
+    fn thread_marks_move_the_thread_clock_and_ready_keeps_the_first_time() {
+        let s = with_entry(&State::default(), entry("a"));
+        let busy = mark_busy(&start_exec(&s, "a", 900, &hold("h", 1000)), "a", 300);
+        let e = &busy.sandboxes[0];
+        assert_eq!((e.last_busy_at, e.last_thread_at), (Some(900), Some(300)));
+        let ready = mark_ready(&mark_ready(&s, "a", 50), "a", 80);
+        assert_eq!(ready.sandboxes[0].ready_at, Some(50));
     }
 
     #[test]

@@ -24,6 +24,7 @@ fn track(tmp: &TempStore, id: &str, env_id: Option<&str>) {
         last_busy_at: None,
         ever_busy: false,
         first_busy_at: None,
+        ..Default::default()
     };
     tmp.store.update(|s| state::with_entry(&s, entry)).unwrap();
 }

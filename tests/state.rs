@@ -37,6 +37,7 @@ fn entry(id: &str) -> Entry {
         last_busy_at: None,
         ever_busy: false,
         first_busy_at: None,
+        ..Default::default()
     }
 }
 

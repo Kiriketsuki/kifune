@@ -17,6 +17,7 @@ use crate::events;
 use crate::guard;
 use crate::install;
 use crate::reaper;
+use crate::state;
 
 const DEFAULT_EXEC_TIMEOUT: u64 = 120;
 
@@ -58,7 +59,7 @@ pub fn definitions() -> Value {
         ),
         tool(
             "boat_down",
-            "Unlink and delete one sandbox, or every kifune sandbox with \"all\".",
+            "Unlink and delete one sandbox, or every kifune sandbox with \"all\". Call it as soon as the delegated task ends: an idle sandbox still costs money.",
             json!({
                 "sandbox_id": {"type": "string", "description": "Sandbox id, or \"all\""},
                 "outcome": {"type": "string", "enum": ["pass", "fail", "cancel"], "description": OUTCOME_DOC}
@@ -269,7 +270,17 @@ fn boat_exec(args: &Map<String, Value>, ctx: &Ctx) -> Outcome {
         timeout_seconds: timeout,
         ..ExecRequest::default()
     };
-    let out = ctx.boat.exec(id, &req).map_err(|e| e.to_string())?;
+    // The start mark holds the sandbox until the exec can no longer run,
+    // whatever `idle_minutes` is. The end mark clears it and starts the
+    // idle clock.
+    // If the start mark fails to save, this one call runs with no hold. The
+    // reaper can then reap the sandbox mid-run, as it could before #47.
+    // kifune accepts that, because a failed state write is rare.
+    let hold = state::ExecHold::new(reaper::now_secs() + u64::from(timeout) + EXEC_SLACK_SECS);
+    mark_exec(ctx, |s, now| state::start_exec(s, id, now, &hold));
+    let out = ctx.boat.exec(id, &req);
+    mark_exec(ctx, |s, now| state::end_exec(s, id, now, &hold.id));
+    let out = out.map_err(|e| e.to_string())?;
     let text = serde_json::to_string_pretty(&json!({
         "exitCode": out.exit_code,
         "timedOut": out.timed_out,
@@ -281,6 +292,22 @@ fn boat_exec(args: &Map<String, Value>, ctx: &Ctx) -> Outcome {
         return Err(text);
     }
     Ok(text)
+}
+
+/// The time past the exec timeout that the reaper still waits, for the
+/// network trips around the exec.
+const EXEC_SLACK_SECS: u64 = 60;
+
+/// Records exec activity for a tracked sandbox. A failed write goes to
+/// stderr and never fails the exec.
+fn mark_exec(ctx: &Ctx, mark: impl Fn(&state::State, u64) -> state::State) {
+    let now = reaper::now_secs();
+    if let Err(e) = ctx.store.update(|s| mark(&s, now)) {
+        eprintln!(
+            "kifune: cannot mark exec activity: {}",
+            redact(&e.to_string())
+        );
+    }
 }
 
 fn exec_timeout(value: Option<&Value>) -> Result<u32, String> {
