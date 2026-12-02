@@ -114,43 +114,108 @@ fn governor() -> (Option<u32>, Option<u32>) {
 /// delays a job.
 #[cfg(target_os = "linux")]
 fn governor_in(dir: &std::path::Path) -> (Option<u32>, Option<u32>) {
-    let Some(slots) = slot_inodes(dir) else {
+    let Some(slots) = slot_files(dir) else {
         return (None, None);
     };
     let locks = std::fs::read_to_string("/proc/locks").ok();
     count_slots(&slots, locks.as_deref())
 }
 
-/// Returns the busy slots and the total slots for the slot inodes `slots`
+/// One file as `/proc/locks` names it. `dev` holds the major and minor
+/// device numbers. A slot with `dev` set to `None` matches by inode only.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct FileId {
+    dev: Option<(u32, u32)>,
+    ino: u64,
+}
+
+impl FileId {
+    /// True when the lock `lock` is on this slot. A slot with no device
+    /// skips the device check.
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    fn matches(&self, lock: &FileId) -> bool {
+        self.ino == lock.ino && (self.dev.is_none() || self.dev == lock.dev)
+    }
+}
+
+/// Returns the busy slots and the total slots for the slot files `slots`
 /// and the `/proc/locks` text `locks`. The busy count is `None` when
 /// `locks` is `None`.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-fn count_slots(slots: &[u64], locks: Option<&str>) -> (Option<u32>, Option<u32>) {
+fn count_slots(slots: &[FileId], locks: Option<&str>) -> (Option<u32>, Option<u32>) {
     let total = u32::try_from(slots.len()).unwrap_or(u32::MAX);
     let busy = locks.map(|text| {
-        let held = locked_inodes(text);
-        let n = slots.iter().filter(|i| held.contains(i)).count();
+        let held = locked_files(text);
+        let n = slots
+            .iter()
+            .filter(|s| held.iter().any(|l| s.matches(l)))
+            .count();
         u32::try_from(n).unwrap_or(u32::MAX)
     });
     (busy, Some(total))
 }
 
-/// Returns the inode of each regular file `slot.<n>` in `dir`, or `None`
-/// when kifune cannot read `dir`. It matches the inode only, because on
-/// btrfs the device in `/proc/locks` differs from `st_dev`.
+/// The `statfs` magic numbers of the file systems where the device in
+/// `/proc/locks` differs from `st_dev`. btrfs gives each subvolume its
+/// own `st_dev`. overlayfs locks the inode of the file system below it.
 #[cfg(target_os = "linux")]
-fn slot_inodes(dir: &std::path::Path) -> Option<Vec<u64>> {
+const INODE_ONLY_FS: [u64; 2] = [0x9123_683E, 0x794C_7630];
+
+/// True when the file system of `dir` is in `INODE_ONLY_FS`. A failed
+/// `statfs` also gives true, so the count keeps the old inode-only match.
+#[cfg(target_os = "linux")]
+fn inode_only(dir: &std::path::Path) -> bool {
+    use std::os::unix::ffi::OsStrExt;
+
+    let Ok(path) = std::ffi::CString::new(dir.as_os_str().as_bytes()) else {
+        return true;
+    };
+    // SAFETY: an all-zero `statfs` is a valid value of plain integers.
+    let mut buf: libc::statfs = unsafe { std::mem::zeroed() };
+    // SAFETY: `path` is a valid C string for the whole call, and `statfs`
+    // writes only into `buf`.
+    if unsafe { libc::statfs(path.as_ptr(), &mut buf) } != 0 {
+        return true;
+    }
+    // `f_type` is signed on some targets. Each magic number fits in 32
+    // bits, so the mask keeps it whole.
+    #[allow(clippy::unnecessary_cast)]
+    let fs = buf.f_type as u64 & 0xFFFF_FFFF;
+    INODE_ONLY_FS.contains(&fs)
+}
+
+/// Returns each regular file `slot.<n>` in `dir`, or `None` when kifune
+/// cannot read `dir`. The device takes part in the match, except on a
+/// file system in `INODE_ONLY_FS` (#40).
+#[cfg(target_os = "linux")]
+fn slot_files(dir: &std::path::Path) -> Option<Vec<FileId>> {
     use std::os::unix::fs::MetadataExt;
 
     let entries = std::fs::read_dir(dir).ok()?;
-    let inodes = entries
+    let skip_dev = inode_only(dir);
+    let files = entries
         .filter_map(Result::ok)
         .filter(|e| is_slot_name(&e.file_name().to_string_lossy()))
         .filter_map(|e| e.metadata().ok())
         .filter(|m| m.is_file())
-        .map(|m| m.ino())
+        .map(|m| FileId {
+            dev: (!skip_dev).then(|| dev_parts(m.dev())),
+            ino: m.ino(),
+        })
         .collect();
-    Some(inodes)
+    Some(files)
+}
+
+/// Splits a Linux `st_dev` into its major and minor numbers, as glibc
+/// `major` and `minor` do.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn dev_parts(dev: u64) -> (u32, u32) {
+    let major = ((dev >> 8) & 0xfff) | ((dev >> 32) & 0xffff_f000);
+    let minor = (dev & 0xff) | ((dev >> 12) & 0xffff_ff00);
+    (
+        u32::try_from(major).unwrap_or(u32::MAX),
+        u32::try_from(minor).unwrap_or(u32::MAX),
+    )
 }
 
 /// True for `slot.<n>`, where `n` is one or more ASCII digits.
@@ -160,18 +225,27 @@ fn is_slot_name(name: &str) -> bool {
         .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
 }
 
-/// Returns the inode of each held `FLOCK` line in `/proc/locks` text. A
+/// Returns the file of each held `FLOCK` line in `/proc/locks` text. A
 /// line such as `1: FLOCK  ADVISORY  WRITE 1234 00:1a:5678 0 EOF` holds the
-/// lock. A line with `->` waits for one, so it does not count.
+/// lock. The kernel prints the major and minor numbers in hex and the
+/// inode in decimal. A line with `->` waits for a lock, so it does not
+/// count.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-fn locked_inodes(text: &str) -> Vec<u64> {
+fn locked_files(text: &str) -> Vec<FileId> {
     text.lines()
         .filter_map(|line| {
             let f: Vec<&str> = line.split_whitespace().collect();
             if f.get(1) != Some(&"FLOCK") {
                 return None;
             }
-            f.get(5)?.rsplit(':').next()?.parse().ok()
+            let mut parts = f.get(5)?.split(':');
+            let major = u32::from_str_radix(parts.next()?, 16).ok()?;
+            let minor = u32::from_str_radix(parts.next()?, 16).ok()?;
+            let ino = parts.next()?.parse().ok()?;
+            Some(FileId {
+                dev: Some((major, minor)),
+                ino,
+            })
         })
         .collect()
 }
@@ -248,7 +322,55 @@ mod tests {
 2: POSIX  ADVISORY  WRITE 4321 00:1a:91 0 EOF
 3: FLOCK  ADVISORY  READ 77 fd:01:42 0 EOF
 ";
-        assert_eq!(locked_inodes(text), vec![5678, 42]);
+        let want = [
+            FileId {
+                dev: Some((0, 0x1a)),
+                ino: 5678,
+            },
+            FileId {
+                dev: Some((0xfd, 1)),
+                ino: 42,
+            },
+        ];
+        assert_eq!(locked_files(text), want);
+    }
+
+    fn on_1a(ino: u64) -> FileId {
+        FileId {
+            dev: Some((0, 0x1a)),
+            ino,
+        }
+    }
+
+    /// Issue #40: a lock on another file system with the same inode
+    /// number is not a busy slot. A slot with no device still matches by
+    /// inode, as on btrfs.
+    #[test]
+    fn a_lock_on_another_device_is_not_a_busy_slot() {
+        let text = "\
+1: FLOCK  ADVISORY  WRITE 1234 08:01:11 0 EOF
+2: FLOCK  ADVISORY  WRITE 1235 00:1a:12 0 EOF
+";
+        let slots = [on_1a(11), on_1a(12)];
+        assert_eq!(count_slots(&slots, Some(text)), (Some(1), Some(2)));
+        let inode_only = [11, 12].map(|ino| FileId { dev: None, ino });
+        assert_eq!(count_slots(&inode_only, Some(text)), (Some(2), Some(2)));
+    }
+
+    /// Builds a Linux `st_dev` as glibc `makedev` does.
+    fn makedev(major: u64, minor: u64) -> u64 {
+        ((major & 0xfff) << 8)
+            | ((major & 0xffff_f000) << 32)
+            | (minor & 0xff)
+            | ((minor & 0xffff_ff00) << 12)
+    }
+
+    #[test]
+    fn dev_parts_undoes_makedev() {
+        for (major, minor) in [(0u64, 0x1au64), (8, 1), (0xfd, 1), (0x1234, 0x5_6789)] {
+            let want = (u32::try_from(major).unwrap(), u32::try_from(minor).unwrap());
+            assert_eq!(dev_parts(makedev(major, minor)), want);
+        }
     }
 
     #[test]
@@ -281,7 +403,7 @@ mod tests {
 3: POSIX  ADVISORY  WRITE 4321 00:1a:12 0 EOF
 4: FLOCK  ADVISORY  WRITE 77 00:1a:99 0 EOF
 ";
-        let slots = [10, 11, 12, 13, 14];
+        let slots = [10, 11, 12, 13, 14].map(on_1a);
         assert_eq!(count_slots(&slots, Some(text)), (Some(2), Some(5)));
         assert_eq!(count_slots(&slots, Some("")), (Some(0), Some(5)));
         assert_eq!(count_slots(&slots, None), (None, Some(5)));
@@ -333,7 +455,8 @@ mod tests {
 
     /// Builds the real layout: `slots/slot.1` to `slots/slot.5`, and a held
     /// browser lock and dot dirs in the governor dir. It reads the real
-    /// locks of this process, so it checks the inode match end to end.
+    /// locks of this process, so it checks the device and inode match end
+    /// to end.
     #[cfg(target_os = "linux")]
     #[test]
     fn governor_counts_only_held_slot_files() {
@@ -352,8 +475,8 @@ mod tests {
             .collect();
         let stray = File::create(slots.join("browser.lock.3")).unwrap();
         hold(&stray);
-        let inodes = slot_inodes(&slots).unwrap();
-        let count = || count_slots(&inodes, Some(own_locks().as_str()));
+        let ids = slot_files(&slots).unwrap();
+        let count = || count_slots(&ids, Some(own_locks().as_str()));
         assert_eq!(count(), (Some(0), Some(5)));
         for f in &files[..3] {
             hold(f);
