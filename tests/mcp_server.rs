@@ -433,14 +433,15 @@ fn boat_exec_marks_the_sandbox_active() {
     assert_eq!(out[0]["result"]["isError"], false);
     let mid = during.lock().unwrap().clone().expect("the exec ran");
     assert!(mid.last_busy_at.is_some_and(|t| t >= before), "{mid:?}");
-    let until = mid.busy_until.expect("the start mark sets busy_until");
+    assert_eq!(mid.exec_holds.len(), 1, "the start mark adds a hold");
+    let until = mid.exec_holds[0].until;
     assert!(
         until >= before + 300 && until <= before + 300 + 120,
         "{mid:?}"
     );
     let e = dir.store().load().unwrap().sandboxes.remove(0);
     assert!(e.last_busy_at.is_some_and(|t| t >= before), "{e:?}");
-    assert_eq!(e.busy_until, None, "the end mark clears it");
+    assert!(e.exec_holds.is_empty(), "the end mark removes the hold");
     assert!(!e.ever_busy);
     assert_eq!((e.first_busy_at, e.last_thread_at), (None, None));
 }

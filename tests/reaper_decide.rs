@@ -128,7 +128,7 @@ fn unfinished_up_waits_three_idle_windows_from_creation() {
 #[test]
 fn a_running_exec_keeps_the_sandbox_with_a_one_minute_window() {
     let running = Entry {
-        busy_until: Some(NOW + 30),
+        exec_holds: vec![kifune::state::ExecHold::new(NOW + 30)],
         ready_at: Some(NOW - 20 * MIN),
         ..entry("bx_aaaa0001", NOW - 20 * MIN, Some(NOW - 9 * MIN), false)
     };
@@ -137,7 +137,7 @@ fn a_running_exec_keeps_the_sandbox_with_a_one_minute_window() {
     let out = decide(NOW, std::slice::from_ref(&running), &ids, &probes, 1, TTL);
     assert_eq!(out[0].1, Action::Keep);
     let ended = Entry {
-        busy_until: None,
+        exec_holds: Vec::new(),
         ..running
     };
     let out = decide(NOW, &[ended], &ids, &probes, 1, TTL);

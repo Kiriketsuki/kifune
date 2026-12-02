@@ -86,8 +86,15 @@ impl Run<'_> {
             None => self.clone_signed_out(git_ref)?,
         }
         let (project_id, project_path) = self.project()?;
-        self.mark_ready()
-            .map_err(|e| wrap("project", e, &self.secrets))?;
+        // A failed write must not roll back a good sandbox. Without
+        // `ready_at`, the reaper gives it three windows from create.
+        if let Err(e) = self.mark_ready() {
+            eprintln!(
+                "kifune: cannot save the ready time of {}: {}",
+                self.id,
+                crate::error::redact(&e.to_string())
+            );
+        }
         Ok(UpOutcome {
             sandbox_id: self.id.clone(),
             environment_id,
@@ -352,7 +359,7 @@ impl Run<'_> {
                     ever_busy: o.ever_busy,
                     first_busy_at: o.first_busy_at,
                     last_thread_at: o.last_thread_at,
-                    busy_until: o.busy_until,
+                    exec_holds: o.exec_holds.clone(),
                     ready_at: o.ready_at,
                     ..fresh
                 },

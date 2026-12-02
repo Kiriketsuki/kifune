@@ -140,7 +140,7 @@ fn decide_entry(
 
 /// True while a `boat_exec` call can still run on the sandbox.
 pub fn is_exec_running(now: u64, entry: &Entry) -> bool {
-    entry.busy_until.is_some_and(|until| now < until)
+    entry.exec_holds.iter().any(|h| now < h.until)
 }
 
 /// True when a sandbox with no activity has waited past its window: one

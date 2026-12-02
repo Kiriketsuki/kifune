@@ -66,7 +66,7 @@ fn delegate_line_times_only_the_thread_work() {
         .update(|s| state::mark_busy(&s, SANDBOX_ID, 1000))
         .unwrap();
     tmp.store
-        .update(|s| state::start_exec(&s, SANDBOX_ID, 5000, 5600))
+        .update(|s| state::start_exec(&s, SANDBOX_ID, 5000, &state::ExecHold::new(5600)))
         .unwrap();
     bootstrap::down(&boat, &t3, &tmp.store, SANDBOX_ID, &WHY).unwrap();
     match &lines(&tmp)[0].body {

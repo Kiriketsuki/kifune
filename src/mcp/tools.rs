@@ -273,10 +273,13 @@ fn boat_exec(args: &Map<String, Value>, ctx: &Ctx) -> Outcome {
     // The start mark holds the sandbox until the exec can no longer run,
     // whatever `idle_minutes` is. The end mark clears it and starts the
     // idle clock.
-    let until = reaper::now_secs() + u64::from(timeout) + EXEC_SLACK_SECS;
-    mark_exec(ctx, |s, now| state::start_exec(s, id, now, until));
+    // If the start mark fails to save, this one call runs with no hold. The
+    // reaper can then reap the sandbox mid-run, as it could before #47.
+    // kifune accepts that, because a failed state write is rare.
+    let hold = state::ExecHold::new(reaper::now_secs() + u64::from(timeout) + EXEC_SLACK_SECS);
+    mark_exec(ctx, |s, now| state::start_exec(s, id, now, &hold));
     let out = ctx.boat.exec(id, &req);
-    mark_exec(ctx, |s, now| state::end_exec(s, id, now, until));
+    mark_exec(ctx, |s, now| state::end_exec(s, id, now, &hold.id));
     let out = out.map_err(|e| e.to_string())?;
     let text = serde_json::to_string_pretty(&json!({
         "exitCode": out.exit_code,
