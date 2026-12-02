@@ -753,3 +753,62 @@ fn a_full_start_window_warns_and_never_points_at_billing() {
     );
     assert!(out.ends_with("exit=0"), "{out}");
 }
+
+/// A boat account that signs in with email names that email in the fix,
+/// in the billing reason and in the account line. The text output keeps
+/// it in full. `--json` masks it.
+#[test]
+fn doctor_json_masks_an_email_shaped_account() {
+    let email = "octo.user@example.com";
+    let limits = Limits {
+        blocked_reason: Some(format!("trial of {email} ended")),
+        ..fixture_limits("limits-blocked.json")
+    };
+    let setup = || Setup {
+        limits: Some(Ok(limits.clone())),
+        me: Some(Ok(Me {
+            login: None,
+            email: Some(email.into()),
+        })),
+        ..Setup::healthy()
+    };
+    let out = setup().text();
+    let line = line_of(&out, "boat plan");
+    assert!(line.contains(&format!("trial of {email} ended")), "{line}");
+    assert!(
+        line.contains(&format!("as boat account {email},")),
+        "{line}"
+    );
+    assert!(
+        out.contains(&format!("INFO boat account: {email}\n")),
+        "{out}"
+    );
+    let doc = doctor::to_json(&setup().checks());
+    let json = serde_json::to_string(&doc).unwrap();
+    assert!(!json.contains("octo.user"), "{json}");
+    let find = |name: &str| {
+        doc["checks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["name"] == name)
+            .unwrap()
+            .clone()
+    };
+    let plan = find("boat plan");
+    assert!(
+        plan["detail"]
+            .as_str()
+            .unwrap()
+            .contains("trial of o***@example.com ended"),
+        "{plan}"
+    );
+    assert!(
+        plan["fix"]
+            .as_str()
+            .unwrap()
+            .contains("as boat account o***@example.com,"),
+        "{plan}"
+    );
+    assert_eq!(find("boat account")["detail"], "o***@example.com");
+}

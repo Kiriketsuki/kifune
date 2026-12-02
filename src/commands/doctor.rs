@@ -29,6 +29,7 @@ use crate::error::{Error, Result, redact};
 use crate::github::{GhCli, GitHubToken};
 use crate::secrets;
 use crate::state::Store;
+use crate::stats::email;
 use crate::t3::{ProcessT3, T3Cli, version};
 
 pub mod expiry;
@@ -468,6 +469,9 @@ pub fn render(checks: &[Check]) -> String {
 }
 
 /// The `doctor --json` document: `{"checks":[{name,status,detail,fix}],"ok"}`.
+/// Each detail and fix passes through `stats::email::mask`, because a boat
+/// account that signs in with email names that email. The text output
+/// keeps the full value.
 pub fn to_json(checks: &[Check]) -> Value {
     let items: Vec<Value> = checks
         .iter()
@@ -475,8 +479,8 @@ pub fn to_json(checks: &[Check]) -> Value {
             json!({
                 "name": c.name,
                 "status": c.status(),
-                "detail": c.detail(),
-                "fix": c.fix(),
+                "detail": email::mask(c.detail()),
+                "fix": c.fix().map(email::mask),
             })
         })
         .collect();

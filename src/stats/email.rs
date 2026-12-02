@@ -1,22 +1,30 @@
-//! Masks email-shaped text in the machine-readable stats output.
+//! Masks email-shaped text in the machine-readable stats and doctor output.
 //!
 //! A boat account that signs in with email has that email as its `/me`
 //! login. boat can also put the email in a block reason or an error
 //! message. `--json` and `--export` output gets pasted and piped, so each
-//! boat-supplied string there passes through `mask`. The terminal report
-//! keeps the full text, because only the user sees it.
+//! boat-supplied string there passes through `mask`. `doctor --json` masks
+//! each detail and fix. The terminal output keeps the full text, because
+//! only the user sees it.
 
 use serde::Serializer;
 
 /// The mask that replaces the local part after its first character.
 const MASK: &str = "***";
 
+/// The local part is every character before the `@` back to whitespace or
+/// a delimiter. The set is wider than RFC 5321 allows, so an odd login
+/// such as `o'brien` or a non-ASCII name still masks in full.
 fn is_local_char(c: char) -> bool {
-    c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '%' | '+' | '-')
+    !c.is_whitespace()
+        && !matches!(
+            c,
+            '@' | '"' | '<' | '>' | '(' | ')' | '[' | ']' | '{' | '}' | ',' | ';' | ':' | '`'
+        )
 }
 
 fn is_domain_char(c: char) -> bool {
-    c.is_ascii_alphanumeric() || matches!(c, '.' | '-')
+    c.is_alphanumeric() || matches!(c, '.' | '-')
 }
 
 /// Masks each `local@domain` in `text`. The first character of the local
@@ -89,6 +97,32 @@ mod tests {
     fn text_with_no_email_passes_unchanged() {
         for t in ["octo-user", "@mention", "trailing@", "a @ b", "", "café"] {
             assert_eq!(mask(t), t);
+        }
+    }
+
+    #[test]
+    fn an_uppercase_email_is_masked() {
+        assert_eq!(mask("Octo.User@Example.COM"), "O***@Example.COM");
+    }
+
+    #[test]
+    fn odd_local_parts_mask_in_full() {
+        assert_eq!(mask("o'brien@x.com"), "o***@x.com");
+        assert_eq!(mask("jöhn@x.com"), "j***@x.com");
+        assert_eq!(mask("a~!#=&b@x.com"), "a***@x.com");
+        assert_eq!(mask("<octo.user@x.com>"), "<o***@x.com>");
+    }
+
+    #[test]
+    fn mask_is_idempotent() {
+        for t in [
+            "octo.user@example.com",
+            "o'brien@x.com",
+            "a1@x.io,b2@y.io",
+            "plain",
+        ] {
+            let once = mask(t);
+            assert_eq!(mask(&once), once, "{t}");
         }
     }
 
