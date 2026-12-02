@@ -48,6 +48,8 @@ pub struct Options {
     pub export: bool,
     /// Writes the stats card to this `.svg` path, and an HTML page next to it.
     pub card: Option<String>,
+    /// Render local card files in the engraved ocean theme.
+    pub ocean_card: bool,
     /// Puts the stats card in the secret gist of `github_user`.
     pub publish: bool,
     /// Lets `--publish` make the gist the first time.
@@ -69,6 +71,7 @@ impl Default for Options {
             show_private: false,
             export: false,
             card: None,
+            ocean_card: false,
             publish: false,
             yes: false,
             color: color::Choice::Auto,
@@ -169,7 +172,7 @@ pub fn run(o: &Options) -> Result<i32> {
     if o.card.is_some() || o.publish {
         let data = stats::card::CardData::from_report(&report);
         if let Some(path) = &o.card {
-            card::write_card(path, &data)?;
+            card::write_local(path, &data, o.ocean_card)?;
         }
         if o.publish {
             card::publish_card(&data, o.yes)?;

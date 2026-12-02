@@ -51,6 +51,11 @@ fn the_card_svg_matches_the_snapshot() {
 }
 
 #[test]
+fn the_ocean_card_matches_the_fixture() {
+    golden("card-ocean.svg", &card_svg::ocean_svg(&fixture_card()));
+}
+
+#[test]
 fn the_summary_matches_the_hand_count() {
     // 68 runs, 466,996 micro-USD, link p50 37.7 s, a 5 day streak. The
     // laptop relief is 58 jobs of job time, 6.1 h.

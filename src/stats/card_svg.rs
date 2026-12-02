@@ -103,9 +103,56 @@ pub fn svg(c: &CardData) -> String {
     )
 }
 
+/// A copperplate seascape and six readings from the same numeric allow-list.
+pub fn ocean_svg(c: &CardData) -> String {
+    use std::fmt::Write;
+
+    let tiles = c.tiles();
+    let description = tiles
+        .iter()
+        .map(|t| format!("{} {}", t.label, t.value))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let mut out = format!(
+        r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 376 150" width="752" height="300" role="img" aria-label="kifune stats: {description}"><title>kifune stats: {description}</title>
+<rect width="376" height="150" rx="4" fill="#10282e"/><rect x="3" y="3" width="370" height="144" rx="2" fill="none" stroke="#79958c"/>
+<svg x="7" y="7" width="114" height="136" viewBox="0 0 114 136" overflow="hidden"><rect width="114" height="136" fill="#22434b"/>
+<circle cx="73" cy="44" r="24" fill="none" stroke="#c19e70" stroke-width=".6"/><circle cx="73" cy="44" r="21" fill="#e8c592"/>
+<path d="M0 61l14-9 7 3 9-7 16 14 14-3 15 7 15-9 8 3 16-8v32H0z" fill="#506763"/>
+<path d="M0 68q32-9 60-1t54-3v74H0z" fill="#15383f"/><g fill="none" stroke="#86afa5" stroke-width=".75">"##
+    );
+    for row in 0..22 {
+        let y = 70 + row * 3;
+        let x = -22 + (row * 7) % 21;
+        writeln!(out, r#"<path d="M{x} {y}q10 -4 20 0t20 0 20 0 20 0 20 0 20 0 20 0" stroke-dasharray="19 3 4 2"/>"#).unwrap();
+    }
+    write!(out, r##"</g><g transform="translate(12 46) scale(1.45)" shape-rendering="crispEdges">{}</g></svg>"##, mark_paths()).unwrap();
+    let mut letters = Vec::new();
+    text(&mut letters, SAIL, path("kifune", 131, 12, 2));
+    text(&mut letters, "#efc58b", path("stats", 212, 12, 2));
+    text(&mut letters, MIST, path(&c.date(), 305, 17, 1));
+    out.push_str(
+        r##"<path d="M131 36h231m-231 36h231m-231 36h231" stroke="#486766" stroke-width=".75"/>"##,
+    );
+    for (i, tile) in tiles.iter().enumerate() {
+        let x = 131 + (i as u32 % 2) * 120;
+        let y = 41 + (i as u32 / 2) * 36;
+        text(&mut letters, MIST, path(tile.label, x, y, 1));
+        text(&mut letters, SAIL, path(&tile.value, x, y + 11, 2));
+    }
+    out.push_str(&letters.join("\n"));
+    out.push_str("</svg>\n");
+    out
+}
+
 /// The HTML page that wraps the card. It sets a light or dark page to
 /// match the viewer, and scales the card down on a narrow screen.
 pub fn html(c: &CardData) -> String {
+    wrap_html(&svg(c))
+}
+
+/// Wrap the exact SVG written alongside this page.
+pub(crate) fn wrap_html(svg: &str) -> String {
     format!(
         concat!(
             "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n",
@@ -117,7 +164,7 @@ pub fn html(c: &CardData) -> String {
             "svg {{ max-width: calc(100vw - 32px); height: auto; }}\n",
             "</style>\n</head>\n<body>\n{svg}</body>\n</html>\n"
         ),
-        svg = svg(c)
+        svg = svg
     )
 }
 

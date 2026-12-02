@@ -15,6 +15,11 @@ use crate::stats::card_svg;
 
 /// Refuses the flags that do not mix with `--card` or `--publish`.
 pub fn check_flags(o: &Options) -> Result<()> {
+    if o.ocean_card && (o.card.is_none() || o.publish) {
+        return Err(Error::Usage(
+            "--card-theme ocean requires a local --card without --publish".into(),
+        ));
+    }
     if o.yes && !o.publish {
         return Err(Error::Usage("--yes goes with --publish".into()));
     }
@@ -51,9 +56,18 @@ pub fn svg_path(path: &str) -> Result<(PathBuf, PathBuf)> {
 
 /// Writes the SVG and the HTML page, and prints the summary.
 pub fn write_card(path: &str, data: &CardData) -> Result<()> {
+    write_local(path, data, false)
+}
+
+pub(super) fn write_local(path: &str, data: &CardData, ocean: bool) -> Result<()> {
     let (svg, html) = svg_path(path)?;
-    std::fs::write(&svg, card_svg::svg(data))?;
-    std::fs::write(&html, card_svg::html(data))?;
+    let image = if ocean {
+        card_svg::ocean_svg(data)
+    } else {
+        card_svg::svg(data)
+    };
+    std::fs::write(&svg, &image)?;
+    std::fs::write(&html, card_svg::wrap_html(&image))?;
     print!("{}", data.summary());
     println!(
         "kifune stats: wrote {} and {}",
