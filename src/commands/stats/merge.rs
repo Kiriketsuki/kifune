@@ -47,12 +47,13 @@ pub fn merge(
         let mut notes = r.status.notes;
         if !dropped.is_empty() {
             let code = NoteCode::SharedInstallId;
+            let n = dropped.len();
+            let lines = if n == 1 { "line" } else { "lines" };
             notes.push(Note::new(
                 code,
                 format!(
-                    "{}. kifune dropped {} lines",
-                    code.phrase(&r.status.name),
-                    dropped.len()
+                    "{}. kifune dropped {n} {lines}",
+                    code.phrase(&r.status.name)
                 ),
             ));
         }

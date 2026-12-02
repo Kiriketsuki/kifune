@@ -64,6 +64,14 @@ fn clean_reason_strips_escapes_and_format_characters() {
 }
 
 #[test]
+fn clean_reason_drops_separators_and_variation_selectors() {
+    assert_eq!(
+        clean_reason("run\u{2028} it\u{2029} no\u{FE0F}w\u{E0100}\u{034F}"),
+        "run it now"
+    );
+}
+
+#[test]
 fn refusal_names_the_owner_and_the_explicit_request() {
     let m = explicit_refusal("example-org");
     assert!(m.contains("\"example-org\""), "{m}");

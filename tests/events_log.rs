@@ -308,19 +308,20 @@ fn the_signin_token_in_a_boat_code_is_masked() {
     assert!(!raw_log(&rig.tmp).contains(PLAIN_TOKEN));
 }
 
-/// A format character inside the token must not hide it from the literal
-/// scrub. The clean step drops it before the scrub runs.
+/// An invisible character inside the token must not hide it from the
+/// literal scrub. The clean step drops it before the scrub runs. The cases
+/// are a format character, the combining grapheme joiner, a Hangul filler
+/// and a variation selector.
 #[test]
-fn a_format_character_cannot_hide_the_signin_token() {
-    let rig = signin_rig(PLAIN_TOKEN);
+fn an_invisible_character_cannot_hide_the_signin_token() {
     let (head, tail) = PLAIN_TOKEN.split_at(8);
-    let u = fail_create(
-        &rig,
-        "bad_request",
-        &format!("bad {head}\u{200B}{tail} end"),
-    );
-    assert_eq!(u.error_message.as_deref(), Some("bad *** end"));
-    assert!(!raw_log(&rig.tmp).contains(tail));
+    for c in ['\u{200B}', '\u{034F}', '\u{3164}', '\u{FE0F}'] {
+        let rig = signin_rig(PLAIN_TOKEN);
+        let u = fail_create(&rig, "bad_request", &format!("bad {head}{c}{tail} end"));
+        let at = format!("U+{:04X}", u32::from(c));
+        assert_eq!(u.error_message.as_deref(), Some("bad *** end"), "{at}");
+        assert!(!raw_log(&rig.tmp).contains(tail), "{at}");
+    }
 }
 
 /// The pre-cut splits the token. The split head must not reach the log,

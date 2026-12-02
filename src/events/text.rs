@@ -6,6 +6,7 @@
 //! the length that the log keeps.
 
 use crate::error::redact;
+use crate::guard::is_invisible;
 
 /// The longest error code or message that an `up` line keeps, in
 /// characters.
@@ -15,47 +16,18 @@ pub const MAX_ERROR_CHARS: usize = 200;
 /// The bound keeps the scrub and redact passes small for a huge message.
 pub const MAX_RAW_CHARS: usize = 4096;
 
-/// The format (Cf) characters of Unicode 16.0.0, from
-/// `extracted/DerivedGeneralCategory.txt`. Each pair is an inclusive range.
-/// They are invisible, and some of them, such as U+202E, reorder text.
-const FORMAT_RANGES: [(u32, u32); 21] = [
-    (0x00AD, 0x00AD),
-    (0x0600, 0x0605),
-    (0x061C, 0x061C),
-    (0x06DD, 0x06DD),
-    (0x070F, 0x070F),
-    (0x0890, 0x0891),
-    (0x08E2, 0x08E2),
-    (0x180E, 0x180E),
-    (0x200B, 0x200F),
-    (0x202A, 0x202E),
-    (0x2060, 0x2064),
-    (0x2066, 0x206F),
-    (0xFEFF, 0xFEFF),
-    (0xFFF9, 0xFFFB),
-    (0x110BD, 0x110BD),
-    (0x110CD, 0x110CD),
-    (0x13430, 0x1343F),
-    (0x1BCA0, 0x1BCA3),
-    (0x1D173, 0x1D17A),
-    (0xE0001, 0xE0001),
-    (0xE0020, 0xE007F),
-];
-
 /// The line separator (Zl) and the paragraph separator (Zp).
 const LINE_BREAKS: [char; 2] = ['\u{2028}', '\u{2029}'];
 
-fn is_format(c: char) -> bool {
-    let n = u32::from(c);
-    FORMAT_RANGES.iter().any(|&(lo, hi)| (lo..=hi).contains(&n))
-}
-
 /// Cuts `text` to `MAX_RAW_CHARS`, turns each control character (Cc), line
 /// separator (Zl) and paragraph separator (Zp) into a space, and drops
-/// each format character (Cf). Call it before any mask.
+/// each other character that `guard::is_invisible` names: format (Cf)
+/// characters, variation selectors and blank fillers. Call it before any
+/// mask.
 ///
-/// The drop runs before the mask, so a format character inside a token
-/// cannot hide the token from the mask. When the cut shortens the text,
+/// The drop runs before the mask, so an invisible character inside a
+/// token cannot hide the token from the mask. The peer import drops the
+/// same characters, so it cannot rebuild a token that the mask missed. When the cut shortens the text,
 /// `prepare` also drops the last word. That word can be the head of a
 /// token that the cut split, and no mask matches a split token. A secret
 /// never holds whitespace, so a whole token always ends before that word.
@@ -66,12 +38,13 @@ pub fn prepare(text: &str) -> String {
     };
     let clean: String = head
         .chars()
-        .filter(|&c| !is_format(c))
-        .map(|c| {
+        .filter_map(|c| {
             if c.is_control() || LINE_BREAKS.contains(&c) {
-                ' '
+                Some(' ')
+            } else if is_invisible(c) {
+                None
             } else {
-                c
+                Some(c)
             }
         })
         .collect();
@@ -105,6 +78,27 @@ mod tests {
     fn format_and_separator_characters_do_not_pass() {
         let text = "a\u{2028}b\u{2029}c\u{202E}d\u{200B}e\u{2066}f\u{FEFF}g\u{E0041}h\u{AD}i";
         assert_eq!(short_text(text), "a b cdefghi");
+    }
+
+    /// Each of these passed a Cf-only filter. The peer import strips them,
+    /// so a token split by one would come back whole in the stats.
+    #[test]
+    fn blank_fillers_and_variation_selectors_do_not_pass() {
+        let chars = [
+            '\u{034F}',
+            '\u{115F}',
+            '\u{1160}',
+            '\u{3164}',
+            '\u{FFA0}',
+            '\u{FE00}',
+            '\u{FE0F}',
+            '\u{E0100}',
+            '\u{E01EF}',
+        ];
+        for c in chars {
+            let got = short_text(&format!("a{c}b"));
+            assert_eq!(got, "ab", "U+{:04X}", u32::from(c));
+        }
     }
 
     #[test]

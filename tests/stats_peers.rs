@@ -337,6 +337,21 @@ fn read(name: &str, lines: &[String], owners: &[&str]) -> PeerRead {
 }
 
 #[test]
+fn the_shared_install_id_note_counts_lines_in_the_plural() {
+    let local = events::parse(&down_line(LOCAL, "bx_1", 9));
+    let peer = read(
+        "kiwork",
+        &[down_line(LOCAL, "bx_1", 9), down_line(LOCAL, "bx_3", 8)],
+        &[],
+    );
+    let (_, _, statuses) = merge(&local, vec![peer], &StatsConfig::default(), "laptop", true);
+    assert_eq!(
+        statuses[0].notes[0].text,
+        "kiwork shares an install id with another machine. kifune dropped 2 lines"
+    );
+}
+
+#[test]
 fn merge_counts_events_after_dropping_lines_this_machine_owns() {
     let local = events::parse(&format!("{EXPLICIT}\n{}", down_line(LOCAL, "bx_1", 9)));
     let peer = read(
@@ -350,7 +365,7 @@ fn merge_counts_events_after_dropping_lines_this_machine_owns() {
     assert_eq!(statuses[0].notes[0].code, NoteCode::SharedInstallId);
     assert_eq!(
         statuses[0].notes[0].text,
-        "kiwork shares an install id with another machine. kifune dropped 1 lines"
+        "kiwork shares an install id with another machine. kifune dropped 1 line"
     );
     assert_eq!(ctx.machine(PEER), "kiwork");
     assert_eq!(ctx.machine(LOCAL), "laptop");
