@@ -193,11 +193,18 @@ pub fn run_owners() -> Result<i32> {
     }
     let mut tty = Tty::open()?;
     let confirmed = confirm_owners_with(&mut tty, &store, &cfg)?;
-    println!(
-        "confirmed: {} no longer need an approval",
-        confirmed.join(", ")
-    );
+    println!("{}", confirmed_line(&confirmed));
     Ok(0)
+}
+
+/// The success line of `kifune approve --owners`. The verb agrees with
+/// the number of owners.
+pub fn confirmed_line(owners: &[String]) -> String {
+    let verb = if owners.len() == 1 { "needs" } else { "need" };
+    format!(
+        "confirmed: {} no longer {verb} an approval",
+        owners.join(", ")
+    )
 }
 
 /// Asks the user to type the name of each owner that left

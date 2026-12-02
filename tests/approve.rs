@@ -342,3 +342,18 @@ fn the_binary_lists_and_revokes_with_no_terminal() {
     let text = String::from_utf8_lossy(&out.stdout);
     assert!(text.contains("no live approval grants"), "{text}");
 }
+
+#[test]
+fn the_owners_line_agrees_with_the_count() {
+    use kifune::commands::approve::confirmed_line;
+    let one = ["example-org".to_string()];
+    assert_eq!(
+        confirmed_line(&one),
+        "confirmed: example-org no longer needs an approval"
+    );
+    let two = ["example-org".to_string(), "other-org".to_string()];
+    assert_eq!(
+        confirmed_line(&two),
+        "confirmed: example-org, other-org no longer need an approval"
+    );
+}

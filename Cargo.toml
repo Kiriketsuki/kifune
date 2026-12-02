@@ -1,6 +1,6 @@
 [package]
 name = "kifune"
-version = "0.4.0"
+version = "0.4.1"
 edition = "2024"
 description = "Offload heavy work from T3 Code to boat.dev sandboxes"
 license = "MIT"
