@@ -275,10 +275,14 @@ pub fn instructions(ctx: &Ctx) -> String {
          4. Call boat_down as soon as the delegated task ends: an idle sandbox still costs money. \
          The reaper deletes a forgotten sandbox after {} idle minutes. \
          It also deletes a sandbox that gets no thread or exec within {} minutes of boat_up, \
-         so delegate right after boat_up, or call boat_up again. {}{}",
+         so delegate right after boat_up, or call boat_up again. \
+         boat_up starts a {} sandbox. For a job that needs more RAM or cores, pass sandbox_type, \
+         at most {}. {}{}",
         ctx.cfg.allowed_owners.join(", "),
         ctx.cfg.idle_minutes,
         ctx.cfg.idle_minutes,
+        ctx.cfg.sandbox_type,
+        ctx.cfg.max_sandbox_type,
         gh_note(&ctx.cfg),
         explicit_note(ctx)
     )

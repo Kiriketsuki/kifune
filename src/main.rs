@@ -16,6 +16,7 @@ Usage: kifune <command> [args]
 
 Commands:
   up --repo <repo> [--ref <branch>] [--explicit <request>] [--job <cmd>]
+     [--type <size>]
                            Start a sandbox for <repo> and link it to T3.
                            An owner in explicit_owners needs --explicit
                            with the user's own words from the request,
@@ -23,7 +24,10 @@ Commands:
                            --job names the work, such as \"cargo test\",
                            for stats. kifune keeps only its kind and a
                            label from a fixed list. Prefer the MCP job
-                           input: an argument shows in ps and history
+                           input: an argument shows in ps and history.
+                           --type picks the sandbox size for this job:
+                           small, default, large or xlarge. It must not
+                           be above max_sandbox_type (default large)
   down <id|all> [--outcome pass|fail|cancel]
                            Unlink and delete one sandbox, or all of them.
                            --outcome records how the work ended
@@ -96,6 +100,7 @@ enum Command {
         git_ref: Option<String>,
         explicit: Option<String>,
         job: Option<String>,
+        sandbox_type: Option<String>,
     },
     Down {
         target: String,
@@ -210,11 +215,13 @@ fn dispatch(cmd: Command) -> Result<i32> {
             git_ref,
             explicit,
             job,
+            sandbox_type,
         } => commands::up::run(
             &repo,
             git_ref.as_deref(),
             explicit.as_deref(),
             job.as_deref(),
+            sandbox_type.as_deref(),
         ),
         Command::Down { target, outcome } => commands::down::run(&target, outcome),
         Command::Approve { repo, ttl } => commands::approve::run(&repo, ttl.as_deref()),
@@ -337,7 +344,8 @@ fn parse_command(name: &str, parser: &mut lexopt::Parser) -> Result<Command> {
 }
 
 /// Reads `--repo <repo>`, an optional `--ref <branch>`, an optional
-/// `--explicit <reason>` and an optional `--job <cmd>`, in any order. A
+/// `--explicit <reason>`, an optional `--job <cmd>` and an optional
+/// `--type <size>`, in any order. A
 /// repeated flag is a usage error, so a typo cannot pick the wrong value.
 ///
 /// Each error is a fixed message. A job or a reason can hold a secret, so
@@ -349,17 +357,19 @@ fn parse_up(parser: &mut lexopt::Parser) -> Result<Command> {
     let mut git_ref = None;
     let mut explicit = None;
     let mut job = None;
+    let mut sandbox_type = None;
     while let Some(arg) = parser.next().map_err(|_| up_usage())? {
         let slot = match arg {
             Long("repo") => &mut repo,
             Long("ref") => &mut git_ref,
             Long("explicit") => &mut explicit,
             Long("job") => &mut job,
+            Long("type") => &mut sandbox_type,
             _ => return Err(up_usage()),
         };
         if slot.is_some() {
             return Err(Error::Usage(
-                "up takes --repo, --ref, --explicit and --job once each".into(),
+                "up takes --repo, --ref, --explicit, --job and --type once each".into(),
             ));
         }
         let value = parser.value().map_err(|_| up_usage())?;
@@ -371,13 +381,14 @@ fn parse_up(parser: &mut lexopt::Parser) -> Result<Command> {
         git_ref,
         explicit,
         job,
+        sandbox_type,
     })
 }
 
 /// The one error of `parse_up` for a bad or missing argument.
 fn up_usage() -> Error {
     Error::Usage(
-        "up takes --repo <repo>, and optional --ref, --explicit and --job, each with a value"
+        "up takes --repo <repo>, and optional --ref, --explicit, --job and --type, each with a value"
             .into(),
     )
 }
@@ -663,6 +674,7 @@ mod tests {
             git_ref: None,
             explicit: None,
             job: None,
+            sandbox_type: None,
         };
         assert_eq!(
             parse(&["up", "--repo", "octo-user/sample-repo"]).unwrap(),
@@ -681,6 +693,7 @@ mod tests {
             git_ref: Some("feature/1-x".into()),
             explicit: None,
             job: None,
+            sandbox_type: None,
         };
         let a = [
             "up",
@@ -701,6 +714,7 @@ mod tests {
             git_ref: None,
             explicit: Some("run the tests for example-org/sample-repo".into()),
             job: None,
+            sandbox_type: None,
         };
         let a = [
             "up",
@@ -841,6 +855,7 @@ mod tests {
             git_ref: None,
             explicit: None,
             job: Some("cargo test --workspace".into()),
+            sandbox_type: None,
         };
         let a = [
             "up",
@@ -853,6 +868,31 @@ mod tests {
         assert!(usage_err(&[
             "up", "--repo", "a/b", "--job", "x", "--job", "y"
         ]));
+    }
+
+    #[test]
+    fn up_with_type() {
+        let want = Command::Up {
+            repo: "octo-user/sample-repo".into(),
+            git_ref: None,
+            explicit: None,
+            job: None,
+            sandbox_type: Some("large".into()),
+        };
+        let a = ["up", "--type", "large", "--repo", "octo-user/sample-repo"];
+        let b = ["up", "--repo", "octo-user/sample-repo", "--type=large"];
+        assert_eq!(parse(&a).unwrap(), want);
+        assert_eq!(parse(&b).unwrap(), want);
+        assert!(usage_err(&["up", "--repo", "a/b", "--type"]));
+        assert!(usage_err(&[
+            "up", "--repo", "a/b", "--type", "small", "--type", "large"
+        ]));
+    }
+
+    #[test]
+    fn help_names_the_type_flag_and_the_cap() {
+        assert!(USAGE.contains("[--type <size>]"), "{USAGE}");
+        assert!(USAGE.contains("max_sandbox_type"), "{USAGE}");
     }
 
     #[test]

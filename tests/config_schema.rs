@@ -80,6 +80,7 @@ fn schema_enums_match_the_validator() {
             .collect()
     };
     assert_eq!(list("sandbox_type"), SANDBOX_TYPES);
+    assert_eq!(list("max_sandbox_type"), SANDBOX_TYPES);
     assert_eq!(list("t3_access"), T3_ACCESS_MODES);
 }
 

@@ -71,7 +71,12 @@ pub struct Config {
     pub gh_signin: bool,
     pub idle_minutes: u64,
     pub ttl_minutes: u64,
+    /// The sandbox type of a job that asks for no type.
     pub sandbox_type: String,
+    /// The largest sandbox type that `sandbox_type` or one job can pick.
+    /// It stops an agent from picking a costly machine on its own. Only
+    /// the config file can raise it. See `layers::merge`.
+    pub max_sandbox_type: String,
     /// The boat environment. The scoped API key works only for it.
     pub environment: String,
     pub t3_access: String,
@@ -113,6 +118,7 @@ impl Default for Config {
             idle_minutes: 10,
             ttl_minutes: 60,
             sandbox_type: "default".to_string(),
+            max_sandbox_type: "large".to_string(),
             environment: "kifune".to_string(),
             t3_access: "full-access".to_string(),
             base_snapshot: None,
@@ -138,7 +144,8 @@ pub fn validate(c: &Config) -> Result<()> {
             &format!("must be greater than idle_minutes ({})", c.idle_minutes),
         ));
     }
-    check_one_of("sandbox_type", &c.sandbox_type, &SANDBOX_TYPES)?;
+    check_one_of("max_sandbox_type", &c.max_sandbox_type, &SANDBOX_TYPES)?;
+    check_sandbox_type(&c.sandbox_type, &c.max_sandbox_type)?;
     check_one_of("t3_access", &c.t3_access, &T3_ACCESS_MODES)?;
     check_owners(&c.allowed_owners)?;
     check_explicit_owners(&c.explicit_owners, &c.allowed_owners)?;
@@ -172,6 +179,57 @@ pub fn validate(c: &Config) -> Result<()> {
         ));
     }
     check_api_base(&c.api_base)
+}
+
+/// Returns `cfg` with the sandbox type for one job. `None` keeps the
+/// config `sandbox_type`. A type that is not in `SANDBOX_TYPES` is a usage
+/// error. A type above `max_sandbox_type` is a guard refusal. The callers
+/// run it before any network call.
+pub fn with_sandbox_type(cfg: &Config, requested: Option<&str>) -> Result<Config> {
+    let Some(t) = requested else {
+        return Ok(cfg.clone());
+    };
+    // The error does not quote an unknown value, because it comes from a
+    // flag or a tool input, like the other `up` usage errors.
+    if !SANDBOX_TYPES.contains(&t) {
+        return Err(Error::Usage(format!(
+            "sandbox_type must be one of {}",
+            SANDBOX_TYPES.join(", ")
+        )));
+    }
+    if let Some(why) = above_cap(t, &cfg.max_sandbox_type) {
+        return Err(Error::Guard(format!("sandbox_type {why}")));
+    }
+    Ok(Config {
+        sandbox_type: t.to_string(),
+        ..cfg.clone()
+    })
+}
+
+/// Checks that the config `sandbox_type` is a known type and is not above
+/// `max`. `max` must already be a known type.
+fn check_sandbox_type(t: &str, max: &str) -> Result<()> {
+    check_one_of("sandbox_type", t, &SANDBOX_TYPES)?;
+    match above_cap(t, max) {
+        Some(why) => Err(field_error("sandbox_type", &why)),
+        None => Ok(()),
+    }
+}
+
+/// Says why `t` is above `max`, or returns `None` when it is not. Both
+/// must be known types.
+fn above_cap(t: &str, max: &str) -> Option<String> {
+    (type_rank(t) > type_rank(max)).then(|| {
+        format!("{t:?} is above max_sandbox_type {max:?}. Only the user can raise max_sandbox_type in the config file")
+    })
+}
+
+/// The place of a type in `SANDBOX_TYPES`, from small to large.
+pub(crate) fn type_rank(t: &str) -> usize {
+    SANDBOX_TYPES
+        .iter()
+        .position(|x| *x == t)
+        .unwrap_or(usize::MAX)
 }
 
 /// Returns the URL that `kifune init` writes into `"$schema"`: the `$id`
@@ -344,7 +402,11 @@ fn resolve_with(config_dir: &Path, env: Env, flags: &[String], write: bool) -> R
     };
     let env_values = layers::env_layer(env)?;
     let flag_values = layers::flag_layer(flags)?;
-    layers::merge(&file, &env_values, &flag_values)
+    let resolved = layers::merge(&file, &env_values, &flag_values)?;
+    for note in &resolved.notes {
+        crate::stderr_line!("{note}");
+    }
+    Ok(resolved)
 }
 
 /// Reads the config file layer for `kifune init`. A version 1 file comes
@@ -661,11 +723,67 @@ mod tests {
         assert_eq!(c.idle_minutes, 10);
         assert_eq!(c.ttl_minutes, 60);
         assert_eq!(c.sandbox_type, "default");
+        assert_eq!(c.max_sandbox_type, "large");
         assert_eq!(c.environment, "kifune");
         assert_eq!(c.t3_access, "full-access");
         assert_eq!(c.base_snapshot, None);
         assert_eq!(c.api_base, "https://boat.dev/api/v1");
         validate(&c).unwrap();
+    }
+
+    #[test]
+    fn a_job_type_defaults_to_the_config_type() {
+        let c = Config {
+            sandbox_type: "small".into(),
+            ..Config::default()
+        };
+        assert_eq!(with_sandbox_type(&c, None).unwrap().sandbox_type, "small");
+    }
+
+    #[test]
+    fn a_job_type_at_or_below_the_cap_replaces_the_config_type() {
+        let c = Config::default();
+        for t in ["small", "default", "large"] {
+            let got = with_sandbox_type(&c, Some(t)).unwrap();
+            assert_eq!(got.sandbox_type, t);
+            assert_eq!(
+                got,
+                Config {
+                    sandbox_type: t.into(),
+                    ..c.clone()
+                }
+            );
+        }
+    }
+
+    #[test]
+    fn a_job_type_above_the_cap_is_refused_and_names_the_cap() {
+        let e = with_sandbox_type(&Config::default(), Some("xlarge")).unwrap_err();
+        assert!(matches!(e, Error::Guard(_)), "{e}");
+        let m = e.to_string();
+        assert!(m.contains("\"xlarge\""), "{m}");
+        assert!(m.contains("max_sandbox_type"), "{m}");
+        assert!(m.contains("\"large\""), "{m}");
+        let c = Config {
+            max_sandbox_type: "xlarge".into(),
+            ..Config::default()
+        };
+        assert_eq!(
+            with_sandbox_type(&c, Some("xlarge")).unwrap().sandbox_type,
+            "xlarge"
+        );
+    }
+
+    #[test]
+    fn an_unknown_job_type_is_refused_with_the_list() {
+        let e = with_sandbox_type(&Config::default(), Some("hunter2")).unwrap_err();
+        assert!(matches!(e, Error::Usage(_)), "{e}");
+        let m = e.to_string();
+        assert!(
+            m.contains("sandbox_type must be one of small, default, large, xlarge"),
+            "{m}"
+        );
+        assert!(!m.contains("hunter2"), "{m}");
     }
 
     #[test]
@@ -684,6 +802,11 @@ mod tests {
             (r#"{"ttl_minutes": 10081}"#, "ttl_minutes"),
             (r#"{"idle_minutes": 30, "ttl_minutes": 30}"#, "ttl_minutes"),
             (r#"{"sandbox_type": "huge"}"#, "sandbox_type"),
+            (r#"{"max_sandbox_type": "huge"}"#, "max_sandbox_type"),
+            (
+                r#"{"sandbox_type": "large", "max_sandbox_type": "default"}"#,
+                "sandbox_type",
+            ),
             (r#"{"t3_access": "root"}"#, "t3_access"),
             (r#"{"allowed_owners": ["a b"]}"#, "allowed_owners"),
             (r#"{"allowed_owners": ["-x"]}"#, "allowed_owners"),
@@ -729,6 +852,13 @@ mod tests {
         for t in SANDBOX_TYPES {
             validate(&Config {
                 sandbox_type: t.into(),
+                max_sandbox_type: "xlarge".into(),
+                ..Config::default()
+            })
+            .unwrap();
+            validate(&Config {
+                sandbox_type: "small".into(),
+                max_sandbox_type: t.into(),
                 ..Config::default()
             })
             .unwrap();

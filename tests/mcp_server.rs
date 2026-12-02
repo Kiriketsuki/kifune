@@ -188,6 +188,10 @@ fn check_tool_list(tools: &Value) {
     );
     let job = &tools[0]["inputSchema"]["properties"]["job"];
     assert_eq!(job["type"], "string");
+    let size = &tools[0]["inputSchema"]["properties"]["sandbox_type"];
+    assert_eq!(size["enum"], json!(kifune::config::SANDBOX_TYPES));
+    let doc = size["description"].as_str().unwrap();
+    assert!(doc.contains("max_sandbox_type"), "{doc}");
     let outcome = &tools[2]["inputSchema"]["properties"]["outcome"];
     assert_eq!(outcome["enum"], json!(["pass", "fail", "cancel"]));
     assert_eq!(tools[2]["inputSchema"]["required"], json!(["sandbox_id"]));
@@ -477,6 +481,22 @@ fn instructions_ask_for_boat_down_when_the_task_ends() {
     assert!(!text.contains("Leave the sandbox"), "{text}");
 }
 
+/// The instructions name the default size and the cap, so the agent knows
+/// which sizes it can pass.
+#[test]
+fn instructions_name_the_default_type_and_the_cap() {
+    let log = Log::default();
+    let dir = TempDir::new("mcp-instructions-type");
+    let mut c = ctx(FakeBoat::new(&log), &log, &dir);
+    c.cfg.sandbox_type = "small".into();
+    c.cfg.max_sandbox_type = "default".into();
+    let text = kifune::mcp::protocol::instructions(&c);
+    assert!(
+        text.contains("boat_up starts a small sandbox") && text.contains("at most default"),
+        "{text}"
+    );
+}
+
 #[test]
 fn boat_down_logs_the_outcome_and_refuses_an_unknown_word() {
     let log = Log::default();
@@ -516,6 +536,102 @@ fn boat_down_logs_the_outcome_and_refuses_an_unknown_word() {
         })
         .collect();
     assert_eq!(outcomes, [Some(kifune::events::Outcome::Fail)]);
+}
+
+/// The `create` lines that the fake boat saw, such as `boat.create large`.
+fn creates(log: &Log) -> Vec<String> {
+    calls(log)
+        .into_iter()
+        .filter(|c| c.starts_with("boat.create"))
+        .collect()
+}
+
+/// The `sandbox_type` of each `up` line in the stats log.
+fn up_types(dir: &TempDir) -> Vec<String> {
+    let lines = kifune::events::read(&kifune::events::path(&dir.store())).unwrap();
+    lines
+        .iter()
+        .filter_map(|e| match &e.body {
+            kifune::events::Body::Up(u) => Some(u.sandbox_type.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn boat_up_creates_the_requested_type_and_logs_it() {
+    for (args, want) in [
+        (json!({"repo": "octo-user/x"}), "default"),
+        (
+            json!({"repo": "octo-user/x", "sandbox_type": null}),
+            "default",
+        ),
+        (
+            json!({"repo": "octo-user/x", "sandbox_type": "large"}),
+            "large",
+        ),
+        (
+            json!({"repo": "octo-user/x", "sandbox_type": "small"}),
+            "small",
+        ),
+    ] {
+        let log = Log::default();
+        let dir = TempDir::new("mcp-type");
+        let lines = [call(1, "boat_up", args.clone()).to_string()];
+        run(
+            &ctx(FakeBoat::new(&log), &log, &dir),
+            &opts(&log, None),
+            &lines,
+        );
+        assert_eq!(creates(&log), [format!("boat.create {want}")], "{args}");
+        assert_eq!(up_types(&dir), [want], "{args}");
+    }
+}
+
+#[test]
+fn boat_up_refuses_a_type_above_the_cap_before_any_call() {
+    let log = Log::default();
+    let args = json!({"repo": "octo-user/x", "sandbox_type": "xlarge"});
+    let out = session(FakeBoat::new(&log), &log, &[call(1, "boat_up", args)]);
+    assert_eq!(out[0]["result"]["isError"], true);
+    let text = text_of(&out[0]);
+    assert!(
+        text.contains("\"xlarge\" is above max_sandbox_type \"large\""),
+        "{text}"
+    );
+    assert!(calls(&log).is_empty(), "{:?}", calls(&log));
+}
+
+#[test]
+fn boat_up_allows_xlarge_when_the_cap_allows_it() {
+    let log = Log::default();
+    let dir = TempDir::new("mcp-type-cap");
+    let mut c = ctx(FakeBoat::new(&log), &log, &dir);
+    c.cfg.max_sandbox_type = "xlarge".into();
+    let args = json!({"repo": "octo-user/x", "sandbox_type": "xlarge"});
+    run(
+        &c,
+        &opts(&log, None),
+        &[call(1, "boat_up", args).to_string()],
+    );
+    assert_eq!(creates(&log), ["boat.create xlarge"]);
+}
+
+#[test]
+fn boat_up_refuses_an_unknown_type_before_any_call() {
+    for (bad, want) in [
+        (json!("huge"), "small, default, large, xlarge"),
+        (json!(""), "small, default, large, xlarge"),
+        (json!(5), "sandbox_type must be a string"),
+    ] {
+        let log = Log::default();
+        let args = json!({"repo": "octo-user/x", "sandbox_type": bad});
+        let out = session(FakeBoat::new(&log), &log, &[call(1, "boat_up", args)]);
+        assert_eq!(out[0]["result"]["isError"], true);
+        let text = text_of(&out[0]);
+        assert!(text.contains(want), "{bad}: {text}");
+        assert!(calls(&log).is_empty(), "{:?}", calls(&log));
+    }
 }
 
 #[test]

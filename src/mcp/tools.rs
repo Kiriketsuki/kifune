@@ -15,6 +15,7 @@ use super::{Ctx, Options};
 use crate::boat::ExecRequest;
 use crate::bootstrap;
 use crate::commands::{list, reap::KIFUNE_LABEL};
+use crate::config;
 use crate::error::redact;
 use crate::events;
 use crate::grant;
@@ -34,6 +35,9 @@ const MAX_EXEC_TIMEOUT: u64 = 600;
 /// but the model must still pass the command alone, with no env values.
 const JOB_DOC: &str = "The command you will run on the sandbox, such as \"cargo test --workspace\". kifune sorts it into test, build, lint, bench or other, and picks a label such as \"cargo test\" from a fixed list for stats. It never stores the text. Pass the command only, with no env values or tokens.";
 
+/// The `sandbox_type` description.
+const SANDBOX_TYPE_DOC: &str = "The sandbox size for this job. small is 2 vCPU and 4 GB at half rate, default is 4 vCPU and 8 GB, large is 8 vCPU and 16 GB at 2x rate, and xlarge is 16 vCPU and 32 GB. Leave it out to use the config sandbox_type. Pick a bigger size only for a job that needs the RAM or the cores. kifune refuses a size above the config max_sandbox_type.";
+
 /// The `outcome` description.
 const OUTCOME_DOC: &str =
     "How the work on the sandbox ended: pass, fail or cancel. kifune records it for stats.";
@@ -51,7 +55,8 @@ pub fn definitions() -> Value {
                 "repo": {"type": "string", "description": "owner/name or a github.com URL"},
                 "ref": {"type": "string", "description": "Branch or tag to clone. Default: the default branch"},
                 "explicit_reason": {"type": "string", "description": EXPLICIT_REASON_DOC},
-                "job": {"type": "string", "description": JOB_DOC}
+                "job": {"type": "string", "description": JOB_DOC},
+                "sandbox_type": {"type": "string", "enum": config::SANDBOX_TYPES, "description": SANDBOX_TYPE_DOC}
             }),
             &["repo"]
         ),
@@ -164,14 +169,26 @@ fn boat_up(args: &Map<String, Value>, ctx: &Ctx, opts: &Options) -> Outcome {
         Some(_) => Some(str_arg(args, "ref")?),
     };
     let job = optional_str(args, "job")?;
+    let cfg =
+        config::with_sandbox_type(&ctx.cfg, sandbox_type_arg(args)?).map_err(|e| e.to_string())?;
     let deps = bootstrap::Deps {
         boat: ctx.boat.as_ref(),
         t3: ctx.t3.as_ref(),
         gh: opts.gh.as_ref(),
         store: &ctx.store,
     };
-    let out = bootstrap::up(&deps, &ctx.cfg, &repo, git_ref, explicit, job).map_err(err_text)?;
+    let out = bootstrap::up(&deps, &cfg, &repo, git_ref, explicit, job).map_err(err_text)?;
     serde_json::to_string(&out).map_err(|e| e.to_string())
+}
+
+/// Reads `sandbox_type` as given. A blank value passes through, so
+/// `config::with_sandbox_type` refuses it with the list of types.
+fn sandbox_type_arg(args: &Map<String, Value>) -> Result<Option<&str>, String> {
+    match args.get("sandbox_type") {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(s)) => Ok(Some(s.as_str())),
+        Some(_) => Err("sandbox_type must be a string".to_string()),
+    }
 }
 
 /// Reads `explicit_reason` as given. A blank value passes through, so the

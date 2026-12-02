@@ -81,3 +81,18 @@ grant id in the event log. To keep an agent away from an employer's code,
 run the agent as a different OS user, or leave the owner out of
 `explicit_owners`. A report that shows a bypass without same-user access
 is in scope.
+
+## Known limit: the sandbox size cap
+
+`max_sandbox_type` is a cost guard. It stops an agent from picking a
+costly sandbox size with the `boat_up` `sandbox_type` input or
+`kifune up --type`. Only the config file can raise it. An env variable
+or a `--config-set` flag can lower the cap for one run. kifune ignores
+an env or flag value above the file cap and prints a note (#80).
+
+The cap is not a security boundary against an agent that runs as the
+same OS user as kifune. The agent can edit the config file and raise
+the cap, or point `KIFUNE_HOME` at a config file of its own. The cap
+stops an agent that follows its instructions, or that has only the MCP
+tools. boat plan limits and the boat billing page are the real bound
+on spend.

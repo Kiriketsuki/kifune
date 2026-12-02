@@ -63,6 +63,7 @@ fn every_key_reads_its_env_variable() {
         ("KIFUNE_IDLE_MINUTES", "15"),
         ("KIFUNE_TTL_MINUTES", "90"),
         ("KIFUNE_SANDBOX_TYPE", "large"),
+        ("KIFUNE_MAX_SANDBOX_TYPE", "large"),
         ("KIFUNE_ENVIRONMENT", "kifune-test"),
         ("KIFUNE_T3_ACCESS", "auto"),
         ("KIFUNE_BASE_SNAPSHOT", "snap-1"),
@@ -83,6 +84,7 @@ fn every_key_reads_its_env_variable() {
     assert!(c.gh_signin);
     assert_eq!((c.idle_minutes, c.ttl_minutes), (15, 90));
     assert_eq!(c.sandbox_type, "large");
+    assert_eq!(c.max_sandbox_type, "large");
     assert_eq!(c.environment, "kifune-test");
     assert_eq!(c.t3_access, "auto");
     assert_eq!(c.base_snapshot.as_deref(), Some("snap-1"));
@@ -262,4 +264,111 @@ fn flag_and_env_cannot_put_an_owner_in_both_lists() {
     ]);
     let err = config::resolve_in(dir.path(), &env, &[]).unwrap_err();
     assert!(err.to_string().contains("explicit_owners"), "{err}");
+}
+
+/// Writes a version 2 file with the init identity and `extra` keys, and
+/// resolves it with `env` and `flag` items.
+fn resolve_cap(
+    extra: &str,
+    env: &[(&str, &str)],
+    flag: &[&str],
+) -> kifune::Result<layers::Resolved> {
+    let dir = TempDir::new("cfg-cap");
+    dir.write(
+        CONFIG_FILE,
+        &format!(
+            r#"{{"version": 2, "allowed_owners": ["octo-user"], "github_user": "octo-user"{extra}}}"#
+        ),
+    );
+    config::resolve_in(dir.path(), &env_of(env), &flags(flag))
+}
+
+/// One cap case: the extra file keys, env pairs, flag items, the cap and
+/// its layer.
+type CapRow<'a> = (
+    &'a str,
+    &'a [(&'a str, &'a str)],
+    &'a [&'a str],
+    &'a str,
+    Layer,
+);
+
+#[test]
+fn env_and_flags_cannot_raise_the_sandbox_type_cap() {
+    let cases: [CapRow; 3] = [
+        (
+            "",
+            &[("KIFUNE_MAX_SANDBOX_TYPE", "xlarge")],
+            &[],
+            "large",
+            Layer::Default,
+        ),
+        (
+            "",
+            &[],
+            &["max_sandbox_type=xlarge"],
+            "large",
+            Layer::Default,
+        ),
+        (
+            r#", "max_sandbox_type": "default""#,
+            &[("KIFUNE_MAX_SANDBOX_TYPE", "large")],
+            &["max_sandbox_type=xlarge"],
+            "default",
+            Layer::File,
+        ),
+    ];
+    for (extra, env, flag, want, layer) in cases {
+        let r = resolve_cap(extra, env, flag).unwrap();
+        assert_eq!(r.config.max_sandbox_type, want, "{env:?} {flag:?}");
+        assert_eq!(r.sources["max_sandbox_type"], layer, "{env:?} {flag:?}");
+        assert_eq!(r.notes.len(), 1, "{:?}", r.notes);
+        assert!(
+            r.notes[0].contains("Only the user can raise max_sandbox_type in the config file"),
+            "{:?}",
+            r.notes
+        );
+    }
+}
+
+#[test]
+fn env_and_flags_can_lower_the_sandbox_type_cap() {
+    let r = resolve_cap(
+        r#", "sandbox_type": "small""#,
+        &[("KIFUNE_MAX_SANDBOX_TYPE", "default")],
+        &[],
+    )
+    .unwrap();
+    assert_eq!(r.config.max_sandbox_type, "default");
+    assert_eq!(r.sources["max_sandbox_type"], Layer::Env);
+    assert!(r.notes.is_empty(), "{:?}", r.notes);
+    let r = resolve_cap(
+        r#", "sandbox_type": "small""#,
+        &[("KIFUNE_MAX_SANDBOX_TYPE", "default")],
+        &["max_sandbox_type=small"],
+    )
+    .unwrap();
+    assert_eq!(r.config.max_sandbox_type, "small");
+    assert_eq!(r.sources["max_sandbox_type"], Layer::Flag);
+}
+
+/// A file from before the cap keeps working: with no `max_sandbox_type`,
+/// the cap is the larger of `large` and the file `sandbox_type`.
+#[test]
+fn a_file_without_a_cap_keeps_its_sandbox_type() {
+    let r = resolve_cap(r#", "sandbox_type": "xlarge""#, &[], &[]).unwrap();
+    assert_eq!(r.config.sandbox_type, "xlarge");
+    assert_eq!(r.config.max_sandbox_type, "xlarge");
+    let r = resolve_cap(r#", "sandbox_type": "small""#, &[], &[]).unwrap();
+    assert_eq!(r.config.max_sandbox_type, "large");
+}
+
+#[test]
+fn env_cannot_pick_a_sandbox_type_above_the_file_cap() {
+    let err = resolve_cap("", &[("KIFUNE_SANDBOX_TYPE", "xlarge")], &[]).unwrap_err();
+    let m = err.to_string();
+    assert!(
+        m.contains(r#""xlarge" is above max_sandbox_type "large". Only the user can raise max_sandbox_type in the config file"#),
+        "{m}"
+    );
 }
