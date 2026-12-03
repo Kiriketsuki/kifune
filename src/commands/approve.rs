@@ -1,17 +1,19 @@
-//! `kifune approve <owner/repo> [--ttl 30m]`: let an explicit owner repo
-//! run on boat for a short time.
+//! `kifune approve <owner/repo|owner> [--ttl 30m]`: let one repo, or every
+//! repo, of an explicit owner run on boat for a limited time.
 //!
 //! The command talks to the controlling terminal itself: `/dev/tty` on
 //! Unix, `CONIN$` and `CONOUT$` on Windows. It never reads stdin, so a
 //! pipe cannot answer it. With no terminal it refuses. The user must type
-//! the repo name to confirm. There is no flag that skips the question.
+//! the repo name, or the owner name for an owner grant, to confirm. There
+//! is no flag that skips the question.
 
 use std::fs::{File, OpenOptions};
 use std::io::{BufRead, BufReader, IsTerminal, Write};
 
 use crate::config::{self, Config};
 use crate::error::{Error, Result};
-use crate::grant::{self, DEFAULT_TTL_SECS, Grant};
+use crate::events::utc_offset_minutes;
+use crate::grant::{self, DEFAULT_TTL_SECS, Grant, NOTICE_TTL_SECS};
 use crate::guard;
 use crate::owners;
 use crate::state::Store;
@@ -99,11 +101,12 @@ fn no_terminal() -> Error {
     )
 }
 
-/// Returns the exact TTL as `1 h 59 min 30 s`, leaving out zero parts.
+/// Returns the exact TTL as `2 d 1 h 59 min 30 s`, leaving out zero parts.
 /// A rounded value would show `--ttl 119s` as 1 min.
 pub fn duration(secs: u64) -> String {
     let parts = [
-        (secs / 3600, "h"),
+        (secs / 86_400, "d"),
+        (secs % 86_400 / 3600, "h"),
         (secs % 3600 / 60, "min"),
         (secs % 60, "s"),
     ];
@@ -120,19 +123,68 @@ pub fn duration(secs: u64) -> String {
 }
 
 /// Returns the process exit code on success.
-pub fn run(repo: &str, ttl: Option<&str>) -> Result<i32> {
+pub fn run(target: &str, ttl: Option<&str>) -> Result<i32> {
     let cfg = config::load()?;
     let ttl_secs = ttl.map_or(Ok(DEFAULT_TTL_SECS), grant::parse_ttl)?;
     let store = Store::open(&config::data_dir()?);
     let mut tty = Tty::open()?;
-    let g = approve_with(&mut tty, &store, &cfg, repo, ttl_secs, grant::now()?)?;
+    let now = grant::now()?;
+    let g = approve_with(&mut tty, &store, &cfg, target, ttl_secs, now)?;
     println!(
         "approved {} for {} (grant {})",
-        g.repo,
+        scope_text(&g),
         duration(ttl_secs),
         g.id
     );
+    for line in notice_lines(&g, utc_offset_minutes(g.expires_at)) {
+        println!("{line}");
+    }
     Ok(0)
+}
+
+/// Returns the scope of a grant as the user reads it: the repo, or every
+/// repo of the owner.
+pub fn scope_text(g: &Grant) -> String {
+    if g.is_owner_grant() {
+        format!("every repo of {}", g.repo)
+    } else {
+        g.repo.clone()
+    }
+}
+
+/// Returns unix time `at` as a local date and time with its UTC offset,
+/// such as `2026-12-10 14:30 +08:00`. The offset shows, because the OS
+/// gives the current offset, and a daylight saving change before the
+/// expiry can move the local hour.
+pub fn local_time(at: u64, offset_min: i32) -> String {
+    let t = i64::try_from(at).unwrap_or(i64::MAX - 86_400) + i64::from(offset_min) * 60;
+    let day = t.div_euclid(86_400);
+    let secs = t.rem_euclid(86_400);
+    let sign = if offset_min < 0 { '-' } else { '+' };
+    let off = offset_min.unsigned_abs();
+    format!(
+        "{} {:02}:{:02} {sign}{:02}:{:02}",
+        crate::stats::calendar::date_text(day),
+        secs / 3600,
+        secs % 3600 / 60,
+        off / 60,
+        off % 60
+    )
+}
+
+/// Returns the notice for a grant longer than `NOTICE_TTL_SECS` or an
+/// owner grant: its scope, its local expiry and the revoke command. Any
+/// other grant gets no notice.
+pub fn notice_lines(g: &Grant, offset_min: i32) -> Vec<String> {
+    let ttl = g.expires_at.saturating_sub(g.created_at);
+    if ttl <= NOTICE_TTL_SECS && !g.is_owner_grant() {
+        return Vec::new();
+    }
+    vec![
+        format!("  scope:   {}", scope_text(g)),
+        format!("  expires: {}", local_time(g.expires_at, offset_min)),
+        format!("  revoke:  kifune approve --revoke {}", g.repo),
+    ]
 }
 
 /// `kifune approve --list`: prints each live grant. It needs no terminal
@@ -140,25 +192,31 @@ pub fn run(repo: &str, ttl: Option<&str>) -> Result<i32> {
 pub fn run_list() -> Result<i32> {
     let store = Store::open(&config::data_dir()?);
     let grants = grant::load(&store)?;
-    for line in list_lines(&grants, grant::now()?) {
+    let now = grant::now()?;
+    for line in list_lines(&grants, now, utc_offset_minutes(now)) {
         println!("{line}");
     }
     Ok(0)
 }
 
-/// Returns one line per live grant: repo, grant id and time left. A grant
-/// holds no reason, so no line can show one.
-pub fn list_lines(grants: &grant::Grants, now: u64) -> Vec<String> {
+/// Returns one line per live grant: scope, grant id, local expiry and time
+/// left. A grant holds no reason, so no line can show one.
+pub fn list_lines(grants: &grant::Grants, now: u64, offset_min: i32) -> Vec<String> {
     let live = grant::list_live(grants, now);
     if live.is_empty() {
         return vec!["no live approval grants".into()];
     }
     live.iter()
         .map(|g| {
+            let scope = if g.is_owner_grant() {
+                format!("owner {} (every repo)", g.repo)
+            } else {
+                format!("repo {}", g.repo)
+            };
             format!(
-                "{}  grant {}  {} left",
-                g.repo,
+                "{scope}  grant {}  expires {}  {} left",
                 g.id,
+                local_time(g.expires_at, offset_min),
                 duration(g.expires_at - now)
             )
         })
@@ -170,14 +228,36 @@ pub fn list_lines(grants: &grant::Grants, now: u64) -> Vec<String> {
 pub fn run_revoke(target: &str) -> Result<i32> {
     let target = grant::parse_revoke(target)?;
     let store = Store::open(&config::data_dir()?);
-    let removed = grant::revoke(&store, &target, grant::now()?)?;
+    let now = grant::now()?;
+    let removed = grant::revoke(&store, &target, now)?;
     let noun = if removed.len() == 1 {
         "grant"
     } else {
         "grants"
     };
     println!("revoked {} {noun}", removed.len());
+    if let Some(note) = still_covered_note(&grant::load(&store)?, &target, now) {
+        println!("{note}");
+    }
     Ok(0)
+}
+
+/// Returns a note when a repo revoke leaves a live owner grant that still
+/// covers the repo, so the user does not think the repo is now closed.
+pub fn still_covered_note(
+    grants: &grant::Grants,
+    target: &grant::Revoke,
+    now: u64,
+) -> Option<String> {
+    let grant::Revoke::Repo(slug) = target else {
+        return None;
+    };
+    let repo = guard::parse(slug).ok()?;
+    let g = grant::live(grants, &repo, now)?;
+    Some(format!(
+        "note: the owner grant {} still covers {slug}. Run kifune approve --revoke {} to end it",
+        g.id, g.repo
+    ))
 }
 
 /// `kifune approve --owners`: confirms each owner that left
@@ -233,38 +313,71 @@ pub fn confirm_owners_with(
     Ok(removed)
 }
 
-/// Checks the repo, asks the user to type its name, and saves the grant.
-/// Only an owner in `explicit_owners` takes a grant.
+/// Checks the target, asks the user to type its name, and saves the
+/// grant. A target with a `/` is one repo. A bare name is an owner, and
+/// the grant covers every repo of it. Only an owner in `explicit_owners`
+/// takes a grant.
 pub fn approve_with(
     term: &mut dyn Terminal,
     store: &Store,
     cfg: &Config,
-    repo: &str,
+    target: &str,
     ttl_secs: u64,
     now: u64,
 ) -> Result<Grant> {
-    let parsed = guard::parse(repo)?;
-    let explicit = cfg
-        .explicit_owners
-        .iter()
-        .any(|e| e.owner.eq_ignore_ascii_case(&parsed.owner));
-    if !explicit {
-        return Err(Error::Guard(format!(
-            "repo owner {:?} is not in explicit_owners, so it needs no approval",
-            parsed.owner
-        )));
+    let target = target.trim();
+    if guard::is_valid_name(target) {
+        return approve_owner_with(term, store, cfg, target, ttl_secs, now);
     }
+    let parsed = guard::parse(target)?;
+    require_explicit(cfg, &parsed.owner)?;
     let slug = parsed.slug();
     let prompt = format!(
         "Allow agents to run {slug} on boat for {}, any number of times.\n\
          Type the repo name ({slug}) to approve: ",
         duration(ttl_secs)
     );
-    let answer = term.ask(&prompt)?;
-    if !answer.eq_ignore_ascii_case(&slug) {
-        return Err(Error::Guard(
-            "approval cancelled: the typed name does not match".into(),
-        ));
-    }
+    confirm(term, &prompt, &slug)?;
     grant::add(store, &parsed, now, ttl_secs)
+}
+
+fn approve_owner_with(
+    term: &mut dyn Terminal,
+    store: &Store,
+    cfg: &Config,
+    owner: &str,
+    ttl_secs: u64,
+    now: u64,
+) -> Result<Grant> {
+    require_explicit(cfg, owner)?;
+    let prompt = format!(
+        "Allow agents to run EVERY repo of {owner} on boat for {}, any number of times.\n\
+         Type the owner name ({owner}) to approve: ",
+        duration(ttl_secs)
+    );
+    confirm(term, &prompt, owner)?;
+    grant::add_owner(store, owner, now, ttl_secs)
+}
+
+fn require_explicit(cfg: &Config, owner: &str) -> Result<()> {
+    let explicit = cfg
+        .explicit_owners
+        .iter()
+        .any(|e| e.owner.eq_ignore_ascii_case(owner));
+    if explicit {
+        return Ok(());
+    }
+    Err(Error::Guard(format!(
+        "repo owner {owner:?} is not in explicit_owners, so it needs no approval"
+    )))
+}
+
+fn confirm(term: &mut dyn Terminal, prompt: &str, want: &str) -> Result<()> {
+    let answer = term.ask(prompt)?;
+    if answer.eq_ignore_ascii_case(want) {
+        return Ok(());
+    }
+    Err(Error::Guard(
+        "approval cancelled: the typed name does not match".into(),
+    ))
 }

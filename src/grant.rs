@@ -1,9 +1,11 @@
 //! Approval grants for explicit owners.
 //!
 //! A repo of an owner in `explicit_owners` runs only while a live grant
-//! for that repo exists. The user makes a grant with `kifune approve` at a
-//! real terminal. A grant binds to one repo, allows many uses, and expires
-//! after its TTL. `up` and `boat_up` refuse without one.
+//! for that repo, or for its whole owner, exists. The user makes a grant
+//! with `kifune approve` at a real terminal. A repo grant binds to one
+//! repo. An owner grant (#95) covers every repo of one explicit owner.
+//! Both allow many uses and expire after their TTL. `up` and `boat_up`
+//! refuse without one.
 //!
 //! The grants live in `grants.json` in the data dir. Every write holds the
 //! state lock and replaces the file with a rename.
@@ -29,14 +31,26 @@ pub const GRANTS_FILE: &str = "grants.json";
 /// The TTL of a grant when `--ttl` is not given: 30 minutes.
 pub const DEFAULT_TTL_SECS: u64 = 30 * 60;
 
-/// The longest TTL that `--ttl` accepts: 8 hours, one working day. A
-/// longer grant is close to no control at all.
-pub const MAX_TTL_SECS: u64 = 8 * 3600;
+/// The longest TTL that `--ttl` accepts: 30 days (#95). A team that runs
+/// suites for an explicit owner over several days asked for it. A grant
+/// over `NOTICE_TTL_SECS` prints its expiry and the revoke command, so the
+/// user sees how long it lasts.
+pub const MAX_TTL_SECS: u64 = 30 * DAY_SECS;
+
+/// A grant longer than this, or any owner grant, prints a notice with its
+/// scope, its expiry and the revoke command: 8 hours, one working day.
+pub const NOTICE_TTL_SECS: u64 = 8 * 3600;
+
+const DAY_SECS: u64 = 24 * 3600;
 
 const SCHEMA_VERSION: u32 = 1;
 
-/// One approval. Times are unix seconds. `repo` is `owner/name` in lower
-/// case, because GitHub names ignore case.
+/// One approval. Times are unix seconds. `repo` is `owner/name` for a repo
+/// grant, or `owner` alone for an owner grant, in lower case, because
+/// GitHub names ignore case. The field keeps its old name, so a
+/// `grants.json` from an older kifune still reads. An older kifune reads an
+/// owner grant as a repo grant that matches no repo, so it never counts
+/// there.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct Grant {
     pub id: String,
@@ -49,6 +63,29 @@ pub struct Grant {
 pub struct Grants {
     pub version: u32,
     pub grants: Vec<Grant>,
+}
+
+impl Grant {
+    /// True when the grant covers every repo of one owner.
+    pub fn is_owner_grant(&self) -> bool {
+        !self.repo.contains('/')
+    }
+
+    /// The owner part of the grant, in lower case.
+    pub fn owner(&self) -> &str {
+        self.repo.split('/').next().unwrap_or_default()
+    }
+
+    /// True when the grant covers `repo`: the same repo, or the same owner
+    /// for an owner grant. The owner must match exactly, so a grant for
+    /// `example-org` never covers `example-org2/x`.
+    pub fn covers(&self, repo: &RepoRef) -> bool {
+        if self.is_owner_grant() {
+            self.repo.eq_ignore_ascii_case(&repo.owner)
+        } else {
+            self.repo == key(repo)
+        }
+    }
 }
 
 impl Default for Grants {
@@ -96,20 +133,22 @@ pub fn now() -> Result<u64> {
 }
 
 /// Returns the grant that is live for `repo` at `now`, the one that lasts
-/// longest when there are several. A grant made in the future, or one that
-/// lasts longer than `MAX_TTL_SECS`, never counts.
+/// longest when there are several. A repo grant and an owner grant both
+/// count. A grant made in the future, or one that lasts longer than
+/// `MAX_TTL_SECS`, never counts. The caller checks that the owner is an
+/// explicit owner: `authorize` reaches this only for one.
 pub fn live<'a>(grants: &'a Grants, repo: &RepoRef, now: u64) -> Option<&'a Grant> {
-    let key = key(repo);
     grants
         .grants
         .iter()
-        .filter(|g| g.repo == key && is_live(g, now))
+        .filter(|g| g.covers(repo) && is_live(g, now))
         .max_by_key(|g| g.expires_at)
 }
 
 /// True when `g` counts at `now`: sane and not expired. `live` and
-/// `list_live` share it, so `--list` shows exactly the grants that `up`
-/// accepts.
+/// `list_live` share it. `--list` reads no config, so it can also show an
+/// owner grant for an owner that left `explicit_owners`. `up` refuses such
+/// an owner at the guard.
 pub fn is_live(g: &Grant, now: u64) -> bool {
     is_sane(g, now) && g.expires_at > now
 }
@@ -133,9 +172,23 @@ fn is_sane(g: &Grant, now: u64) -> bool {
 /// Adds a grant for `repo` that expires `ttl_secs` after `now`. It drops
 /// every expired grant in the same write.
 pub fn add(store: &Store, repo: &RepoRef, now: u64, ttl_secs: u64) -> Result<Grant> {
+    insert(store, key(repo), now, ttl_secs)
+}
+
+/// Adds an owner grant that covers every repo of `owner` and expires
+/// `ttl_secs` after `now`. The caller checks that the owner is a valid
+/// name in `explicit_owners`.
+pub fn add_owner(store: &Store, owner: &str, now: u64, ttl_secs: u64) -> Result<Grant> {
+    if !guard::is_valid_name(owner) {
+        return Err(Error::Guard(format!("invalid owner name {owner:?}")));
+    }
+    insert(store, owner.to_ascii_lowercase(), now, ttl_secs)
+}
+
+fn insert(store: &Store, scope: String, now: u64, ttl_secs: u64) -> Result<Grant> {
     let grant = Grant {
         id: new_id()?,
-        repo: key(repo),
+        repo: scope,
         created_at: now,
         expires_at: now.saturating_add(ttl_secs),
     };
@@ -160,14 +213,20 @@ pub fn add(store: &Store, repo: &RepoRef, now: u64, ttl_secs: u64) -> Result<Gra
 pub enum Revoke {
     /// Every grant.
     All,
-    /// Every grant for one repo, as a lower case `owner/name`.
+    /// Every grant for one repo, as a lower case `owner/name`. An owner
+    /// grant for its owner stays.
     Repo(String),
+    /// Every owner grant for one owner, in lower case. Repo grants of the
+    /// owner stay.
+    Owner(String),
     /// The grant with this id, in lower case.
     Id(String),
 }
 
-/// Parses a revoke target: `all`, an `owner/repo`, or a grant id of 16 hex
-/// characters. Case does not matter.
+/// Parses a revoke target: `all`, an `owner/repo`, a grant id of 16 hex
+/// characters, or an owner name. Case does not matter. `all` and a 16 hex
+/// value win over an owner of the same name. For such an owner, revoke the
+/// grant by its id.
 pub fn parse_revoke(s: &str) -> Result<Revoke> {
     let s = s.trim();
     if s.eq_ignore_ascii_case("all") {
@@ -181,12 +240,16 @@ pub fn parse_revoke(s: &str) -> Result<Revoke> {
     if s.len() == 16 && s.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Ok(Revoke::Id(s.to_ascii_lowercase()));
     }
+    if guard::is_valid_name(s) {
+        return Ok(Revoke::Owner(s.to_ascii_lowercase()));
+    }
     Err(revoke_usage())
 }
 
 fn revoke_usage() -> Error {
     Error::Usage(
-        "--revoke takes <owner/repo>, a grant id from kifune approve --list, or all".into(),
+        "--revoke takes <owner/repo>, <owner>, a grant id from kifune approve --list, or all"
+            .into(),
     )
 }
 
@@ -194,6 +257,7 @@ fn matches(g: &Grant, target: &Revoke) -> bool {
     match target {
         Revoke::All => true,
         Revoke::Repo(repo) => &g.repo == repo,
+        Revoke::Owner(owner) => g.is_owner_grant() && &g.repo == owner,
         Revoke::Id(id) => &g.id == id,
     }
 }
@@ -220,7 +284,8 @@ pub fn revoke(store: &Store, target: &Revoke, now: u64) -> Result<Vec<Grant>> {
 /// reads it, so it says that the user must run the command.
 pub fn no_grant_refusal(slug: &str) -> String {
     format!(
-        "repo {slug:?} has no live approval. Ask the user to run `kifune approve {slug}` in their own terminal, then try again"
+        "repo {slug:?} has no live approval. Ask the user to run `kifune approve {slug}`, or `kifune approve {}` for every repo of the owner, in their own terminal, then try again",
+        slug.split('/').next().unwrap_or_default()
     )
 }
 
@@ -249,13 +314,13 @@ pub fn authorize(
     Ok((access, Some(grant)))
 }
 
-/// Parses a TTL such as `30m`, `2h` or `90s` to seconds. The range is
-/// 1 minute to `MAX_TTL_SECS`.
+/// Parses a TTL such as `30m`, `2h`, `7d` or `90s` to seconds. The range
+/// is 1 minute to `MAX_TTL_SECS`.
 pub fn parse_ttl(s: &str) -> Result<u64> {
     let bad = || {
         Error::Usage(format!(
-            "--ttl takes a number with s, m or h, from 1m to {}h, such as 30m",
-            MAX_TTL_SECS / 3600
+            "--ttl takes a number with s, m, h or d, from 1m to {}d, such as 30m or 7d",
+            MAX_TTL_SECS / DAY_SECS
         ))
     };
     let s = s.trim();
@@ -263,6 +328,7 @@ pub fn parse_ttl(s: &str) -> Result<u64> {
         Some('s') => 1,
         Some('m') => 60,
         Some('h') => 3600,
+        Some('d') => DAY_SECS,
         _ => return Err(bad()),
     };
     let digits = &s[..s.len() - 1];
@@ -311,13 +377,23 @@ mod tests {
         assert_eq!(parse_ttl("30m").unwrap(), 1800);
         assert_eq!(parse_ttl("2h").unwrap(), 7200);
         assert_eq!(parse_ttl("90s").unwrap(), 90);
-        assert_eq!(parse_ttl("8h").unwrap(), MAX_TTL_SECS);
+        assert_eq!(parse_ttl("9h").unwrap(), 9 * 3600);
+        assert_eq!(parse_ttl("7d").unwrap(), 7 * 86_400);
+        assert_eq!(parse_ttl("30d").unwrap(), MAX_TTL_SECS);
+        assert_eq!(parse_ttl("720h").unwrap(), MAX_TTL_SECS);
+        assert_eq!(parse_ttl("43200m").unwrap(), MAX_TTL_SECS);
+        assert_eq!(MAX_TTL_SECS, 30 * 86_400);
         for bad in [
             "",
             "m",
+            "d",
             "30",
             "59s",
-            "9h",
+            "31d",
+            "721h",
+            "43201m",
+            "0d",
+            "1.5d",
             "-5m",
             "1.5h",
             "30 m",
@@ -362,6 +438,49 @@ mod tests {
         assert!(live(&grant(now - 10, now - 10 + MAX_TTL_SECS), &r, now).is_some());
         assert!(live(&grant(now - 10, now - 9 + MAX_TTL_SECS), &r, now).is_none());
         assert!(live(&grant(now + 50, now + 40), &r, now).is_none());
+    }
+
+    #[test]
+    fn a_stored_grant_over_30_days_never_counts() {
+        let r = repo("example-org/sample-repo");
+        let now = 10_000;
+        let day = 86_400;
+        assert!(live(&grant(now - 10, now - 10 + 30 * day), &r, now).is_some());
+        assert!(live(&grant(now - 10, now - 9 + 30 * day), &r, now).is_none());
+        assert!(live(&grant(now - 10, now + 365 * day), &r, now).is_none());
+        let mut owner = grant(now - 10, now - 9 + 30 * day);
+        owner.grants[0].repo = "example-org".into();
+        assert!(live(&owner, &r, now).is_none());
+    }
+
+    #[test]
+    fn an_owner_grant_covers_only_its_own_repos() {
+        let store = temp_store("owner");
+        let g = add_owner(&store, "Example-Org", 1000, 1800).unwrap();
+        assert_eq!(g.repo, "example-org");
+        assert!(g.is_owner_grant());
+        let all = load(&store).unwrap();
+        assert_eq!(live(&all, &repo("example-org/sample-repo"), 1500), Some(&g));
+        assert_eq!(live(&all, &repo("EXAMPLE-ORG/other-repo"), 1500), Some(&g));
+        assert_eq!(live(&all, &repo("example-org2/sample-repo"), 1500), None);
+        assert_eq!(live(&all, &repo("other-org/sample-repo"), 1500), None);
+        assert_eq!(live(&all, &repo("example-org/sample-repo"), 2800), None);
+        assert!(add_owner(&store, "bad owner", 1000, 1800).is_err());
+        assert!(add_owner(&store, "a/b", 1000, 1800).is_err());
+        let _ = fs::remove_dir_all(store.dir());
+    }
+
+    #[test]
+    fn an_old_grants_file_still_reads_and_its_grant_counts() {
+        let store = temp_store("old");
+        let old = r#"{"version":1,"grants":[{"id":"00112233aabbccdd","repo":"example-org/sample-repo","created_at":1000,"expires_at":2800}]}"#;
+        fs::write(path(&store), old).unwrap();
+        let all = load(&store).unwrap();
+        let g = live(&all, &repo("example-org/sample-repo"), 1500).unwrap();
+        assert_eq!(g.id, "00112233aabbccdd");
+        assert!(!g.is_owner_grant());
+        assert_eq!(live(&all, &repo("example-org/other-repo"), 1500), None);
+        let _ = fs::remove_dir_all(store.dir());
     }
 
     #[cfg(unix)]

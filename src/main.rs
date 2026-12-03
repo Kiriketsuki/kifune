@@ -31,12 +31,17 @@ Commands:
   down <id|all> [--outcome pass|fail|cancel]
                            Unlink and delete one sandbox, or all of them.
                            --outcome records how the work ended
-  approve <owner/repo> [--ttl 30m]
-                           Let agents run a repo of an explicit owner for
-                           a short time (default 30m, at most 8h). It asks
-                           you to type the repo name at the terminal
-  approve --list           Show each live grant, its id and the time left
-  approve --revoke <owner/repo|grant-id|all>
+  approve <owner/repo|owner> [--ttl 30m]
+                           Let agents run a repo of an explicit owner, or
+                           every repo of it when you give the owner alone,
+                           for a limited time (default 30m, at most 30d).
+                           --ttl takes s, m, h or d, such as 7d. It asks
+                           you to type the repo or owner name at the
+                           terminal. A grant over 8h, or an owner grant,
+                           prints its expiry and the revoke command
+  approve --list           Show each live grant: its scope, its id, its
+                           expiry date and time, and the time left
+  approve --revoke <owner/repo|owner|grant-id|all>
                            Remove grants. It needs no terminal
   approve --owners         Confirm each owner that left explicit_owners.
                            Until then, kifune refuses its repos. It asks
@@ -418,7 +423,7 @@ fn parse_down(parser: &mut lexopt::Parser) -> Result<Command> {
     Ok(Command::Down { target, outcome })
 }
 
-/// Reads `<owner/repo>` and an optional `--ttl <duration>`, in any order,
+/// Reads `<owner/repo>` or `<owner>` and an optional `--ttl <duration>`, in any order,
 /// or `--list`, or `--revoke <target>`, or `--owners`. The forms do not mix, so a
 /// call that lists or revokes never makes a grant. `approve::run` checks
 /// the duration, so the error names the range.
@@ -446,11 +451,11 @@ fn parse_approve(parser: &mut lexopt::Parser) -> Result<Command> {
         (false, true, None) if !grant_args => Ok(Command::ApproveOwners),
         (false, false, Some(target)) if !grant_args => Ok(Command::ApproveRevoke { target }),
         (false, false, None) => {
-            let repo = repo.ok_or_else(|| Error::Usage("approve needs <owner/repo>".into()))?;
+            let repo = repo.ok_or_else(|| Error::Usage("approve needs <owner/repo> or <owner>".into()))?;
             Ok(Command::Approve { repo, ttl })
         }
         _ => Err(Error::Usage(
-            "approve takes <owner/repo> [--ttl], or --list, or --revoke <target>, or --owners, one at a time"
+            "approve takes <owner/repo|owner> [--ttl], or --list, or --revoke <target>, or --owners, one at a time"
                 .into(),
         )),
     }
@@ -773,6 +778,13 @@ mod tests {
             Command::Approve {
                 repo: "example-org/sample-repo".into(),
                 ttl: Some("2h".into())
+            }
+        );
+        assert_eq!(
+            parse(&["approve", "example-org", "--ttl", "30d"]).unwrap(),
+            Command::Approve {
+                repo: "example-org".into(),
+                ttl: Some("30d".into())
             }
         );
         assert!(parse(&["approve"]).is_err());

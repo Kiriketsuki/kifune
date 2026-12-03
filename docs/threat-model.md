@@ -233,13 +233,22 @@ environment. That is part of T3 Code.
     of the entry's `github_user` and keeps `gh_signin` off. Agents on the
     sandbox cannot push to that owner.
   - Approval grant (issue #19): each use also needs a live grant for that
-    repo. The user makes one with `kifune approve <owner/repo>`. The command
+    repo, or an owner grant for its owner (issue #95). The user makes one
+    with `kifune approve <owner/repo>`, or `kifune approve <owner>` for an
+    owner grant. The command
     opens the controlling terminal itself (`/dev/tty`, or `CONIN$` and
     `CONOUT$` on Windows), never stdin, and the user must type the repo
-    name. It refuses when stdin is not a terminal or no terminal opens. An
+    name, or the owner name for an owner grant. It refuses when stdin is
+    not a terminal or no terminal opens. An
     agent shell on Windows can hold a hidden console, so the stdin check
-    makes a piped run refuse at once and not wait. A grant binds to one repo, allows
-    many uses, and expires after 30 minutes by default, at most 8 hours.
+    makes a piped run refuse at once and not wait. A repo grant binds to one repo.
+    An owner grant covers every repo of one owner in `explicit_owners`,
+    and stops counting when the owner leaves that list. A grant allows
+    many uses, and expires after 30 minutes by default, at most 30 days.
+    kifune never counts a stored grant longer than 30 days. A grant over
+    8 hours, or an owner grant, prints its scope, its local expiry and the
+    revoke command. A longer or wider grant gives a made-up request a
+    longer window, so the explicit reason stays required for each use.
     The `explicit` line holds the grant id. An agent that follows its
     instructions, but has no terminal of its own, cannot make a grant.
   - The limit of the grant: kifune runs as the same OS user as the agent.

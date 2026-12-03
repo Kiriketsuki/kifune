@@ -134,6 +134,61 @@ fn a_file_edit_cannot_move_a_recorded_explicit_owner() {
     assert_owner_refused(rig.authorize(&after, "Example-Org/sample-repo"));
 }
 
+/// The same file with `example-org` in no owner list at all.
+const DROPPED_FILE: &str = r#"{
+  "version": 2,
+  "allowed_owners": ["octo-user"],
+  "github_user": "octo-user"
+}"#;
+
+#[test]
+fn an_owner_grant_lets_every_repo_of_the_owner_start_until_the_owner_leaves() {
+    let rig = Rig::new(EXPLICIT_FILE);
+    let cfg = rig.resolve(&[], &[]);
+    grant::add_owner(&rig.store(), "example-org", NOW - 60, 30 * 86_400).unwrap();
+    rig.authorize(&cfg, "example-org/sample-repo").unwrap();
+    rig.authorize(&cfg, "Example-Org/other-repo").unwrap();
+    // The owner grant does not lift the explicit reason.
+    let r = guard::parse("example-org/sample-repo").unwrap();
+    assert!(grant::authorize(&r, &cfg, None, &rig.store(), NOW).is_err());
+
+    // The owner leaves explicit_owners and moves to allowed_owners with no
+    // confirm: kifune refuses it, grant or not.
+    rig.config.write(CONFIG_FILE, MOVED_FILE);
+    let moved = rig.resolve(&[], &[]);
+    assert_owner_refused(rig.authorize(&moved, "example-org/sample-repo"));
+
+    // The owner leaves every list: kifune still refuses it.
+    rig.config.write(CONFIG_FILE, DROPPED_FILE);
+    let dropped = rig.resolve(&[], &[]);
+    assert_owner_refused(rig.authorize(&dropped, "example-org/sample-repo"));
+
+    // After the user confirms at the terminal, the owner grant still does
+    // not count: the guard refuses an owner in no list.
+    owners::confirm(&rig.store(), &dropped, &["example-org".to_string()]).unwrap();
+    let err = rig
+        .authorize(&dropped, "example-org/sample-repo")
+        .unwrap_err();
+    assert!(matches!(err, Error::Guard(_)), "{err:?}");
+    assert!(!err.to_string().contains("--owners"), "{err}");
+}
+
+#[test]
+fn an_owner_grant_for_one_owner_does_not_open_another() {
+    let rig = Rig::new(EXPLICIT_FILE);
+    let cfg = rig.resolve(
+        &[],
+        &["explicit_owners=example-org:example-user,other-org:example-user"],
+    );
+    grant::add_owner(&rig.store(), "example-org", NOW - 60, 86_400).unwrap();
+    rig.authorize(&cfg, "example-org/sample-repo").unwrap();
+    let err = rig.authorize(&cfg, "other-org/sample-repo").unwrap_err();
+    assert_eq!(
+        err.to_string(),
+        Error::Guard(grant::no_grant_refusal("other-org/sample-repo")).to_string()
+    );
+}
+
 #[test]
 fn a_new_explicit_owner_joins_the_record_with_no_confirm() {
     let rig = Rig::new(MOVED_FILE);

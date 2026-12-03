@@ -36,8 +36,21 @@ All notable changes to kifune are listed here. The format follows
 - `docs/showcase/audio/` holds Harbour Radio, an offline page that plays
   a `kifune stats --export` file as music. Each sandbox is a boat with
   its own motifs. The page loads nothing from the network (#89).
+- `kifune approve <owner>` makes an owner grant. It covers every repo of
+  an owner in `explicit_owners`, after you type the owner name at the
+  terminal. `kifune approve --revoke <owner>` removes it. An owner grant
+  stops counting when the owner leaves `explicit_owners`. `boat_up` and
+  `kifune up` accept a live owner grant or a live repo grant, and still
+  need the explicit reason (#95).
 
 ### Changed
+
+- `kifune approve --ttl` accepts at most 30 days, up from 8 hours, and
+  takes a `d` unit, such as `7d`. The default stays 30 minutes. A grant
+  over 8 hours, or an owner grant, prints its scope, its expiry as a
+  local date and time, and the revoke command. `approve --list` now shows
+  the scope, the expiry date and time, and the time left. An existing
+  `grants.json` still reads, and its repo grants still count (#95).
 
 - The README banner now shows an engraved coast with a copper moon,
   cut wave lines and a wake behind the boat. The SVG stops its

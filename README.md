@@ -99,7 +99,7 @@ kifune stats --since 7d
 | `kifune exec <id> -- <cmd...>` | Run one command on a sandbox. It does not start in the repo directory. The repo is at `~/work/<name>` |
 | `kifune stats` | Show your runs, link and job times, costs and the boat plan |
 | `kifune doctor [--json]` | Check the setup. Each FAIL or WARN line ends with the command that fixes it |
-| `kifune approve <owner/repo> [--ttl 30m]` | Allow runs of one repo of an explicit owner for a short time |
+| `kifune approve <owner/repo\|owner> [--ttl 30m]` | Allow runs of one repo, or every repo, of an explicit owner for a limited time |
 
 `kifune stats` prints a report in colour on a terminal. Headings, bars
 and good numbers stand out, and failures, blocks and spend warnings show
@@ -165,12 +165,17 @@ runs:
 4. Ask your agent to run the repo on a sandbox, in the same request.
 
 The grant covers one repo, allows any number of runs, and expires after
-`--ttl`. The default is 30m, and the maximum is 8h. Git Bash (mintty) is
-not a console, so `kifune approve` refuses there. See
-[Explicit owners](#explicit-owners).
+`--ttl`. The default is 30m, and the maximum is 30d. `--ttl` takes `s`,
+`m`, `h` or `d`, such as `7d`. Git Bash (mintty) is not a console, so
+`kifune approve` refuses there. See [Explicit owners](#explicit-owners).
+
+To cover every repo of the owner with one grant, give the owner alone:
+`kifune approve example-org --ttl 7d`, then type the owner name. A grant
+over 8h, or an owner grant, prints its scope, its expiry as a local date
+and time, and the revoke command.
 
 `kifune approve --list` shows the live grants. `kifune approve --revoke
-<owner/repo>` ends a grant early, and needs no terminal.
+<owner/repo|owner>` ends a grant early, and needs no terminal.
 
 ## Install
 
@@ -315,10 +320,10 @@ trevize-dev/t3boat for a throwaway sandbox per job.
 | `kifune init` | Set up boat, GitHub, T3 and the MCP entries |
 | `kifune doctor [--json]` | Check the local setup |
 | `kifune config show` | Print each config key, its value and its layer |
-| `kifune approve <owner/repo> [--ttl 30m]` | Allow runs of one `explicit_owners` repo for a short time. You type the repo name at the terminal to confirm |
+| `kifune approve <owner/repo\|owner> [--ttl 30m]` | Allow runs of one `explicit_owners` repo, or of every repo of that owner, for a limited time (default 30m, at most 30d). You type the repo or owner name at the terminal to confirm |
 | `kifune approve --owners` | Confirm each owner that left `explicit_owners`. You type each owner name at the terminal |
-| `kifune approve --list` | Show each live grant: repo, grant id and time left |
-| `kifune approve --revoke <owner/repo\|grant-id\|all>` | Remove grants at once. It needs no terminal, because it only takes access away |
+| `kifune approve --list` | Show each live grant: scope (one repo or the whole owner), grant id, expiry date and time, and time left |
+| `kifune approve --revoke <owner/repo\|owner\|grant-id\|all>` | Remove grants at once. It needs no terminal, because it only takes access away |
 | `kifune up --repo <repo> [--ref <branch>] [--explicit <request>] [--job <cmd>] [--type <size>]` | Start a sandbox and link it to T3. `--type` picks the sandbox size for this job: `small`, `default`, `large` or `xlarge`, up to `max_sandbox_type`. `--explicit` is for an owner in `explicit_owners`. `--job` names the work for stats. kifune keeps only its kind and a label from a fixed list, never the text. Prefer the MCP `job` input, because a CLI argument shows in `ps` and the shell history |
 | `kifune down <id\|all> [--outcome pass\|fail\|cancel]` | Unlink and delete one sandbox, or all of them. `--outcome` records how the work ended |
 | `kifune list [--json]` | Show the managed sandboxes with state, age, idle time and cost |
@@ -484,7 +489,11 @@ For an owner in this list:
 - The guard also refuses the repo unless it has a live grant. Make one at
   your own terminal with `kifune approve <owner/repo> [--ttl 30m]`. kifune
   asks you to type the repo name. A grant covers one repo, allows any
-  number of runs, and expires after `--ttl` (default 30m, at most 8h).
+  number of runs, and expires after `--ttl` (default 30m, at most 30d).
+  `kifune approve <owner>` makes an owner grant that covers every repo of
+  that owner. You type the owner name to confirm. An owner grant counts
+  only while the owner stays in `explicit_owners`. The explicit reason
+  stays required for each run.
   `kifune approve` refuses when stdin is not a terminal, and reads the
   answer from the terminal device, never stdin. A pipe or an agent shell
   cannot answer it. On Windows, run it in PowerShell or Windows Terminal.
@@ -494,7 +503,9 @@ For an owner in this list:
   a `KIFUNE_*` variable, stays refused until you run
   `kifune approve --owners` in your own terminal and type the owner name.
 - `kifune approve --list` shows the live grants. `kifune approve --revoke
-  <owner/repo|grant-id|all>` removes grants before they expire.
+  <owner/repo|owner|grant-id|all>` removes grants before they expire. A
+  repo revoke leaves an owner grant in place, and kifune prints a note
+  when one still covers the repo.
 - kifune writes one `explicit` line to the event log `events.jsonl` in the
   data directory, before it creates the sandbox. The line holds the time,
   the repo, the token account, the install id, the reason and the grant id.
