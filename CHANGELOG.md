@@ -26,6 +26,9 @@ All notable changes to kifune are listed here. The format follows
 - `assets/sound/` holds five synthesised UI cues: start, link, pass,
   fail and reap. Each is a small Ogg Vorbis file under 26 KB.
   `synth.py` builds them again, and the cues are CC0 (#88).
+- `docs/sound.md` proposes an opt-in `--sound` flag that plays the UI
+  cues. It is off by default, honours `NO_SOUND`, and stays silent for
+  `--json`, the MCP server and piped output. No code yet (#90).
 
 ### Changed
 
