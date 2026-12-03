@@ -33,15 +33,15 @@ All notable changes to kifune are listed here. The format follows
   browser to see a `kifune stats --export` file as a fleet chart and to
   board one voyage in a WebGL scene. The page loads nothing from the
   network (#84).
+- `docs/showcase/audio/` holds Harbour Radio, an offline page that plays
+  a `kifune stats --export` file as music. Each sandbox is a boat with
+  its own motifs. The page loads nothing from the network (#89).
 
 ### Changed
 
 - The README banner now shows an engraved coast with a copper moon,
   cut wave lines and a wake behind the boat. The SVG stops its
   animation when the reader asks for reduced motion (#82).
-- `docs/showcase/audio/` holds Harbour Radio, an offline page that plays
-  a `kifune stats --export` file as music. Each sandbox is a boat with
-  its own motifs. The page loads nothing from the network (#89).
 
 ## [0.4.1] - 2026-12-02
 
