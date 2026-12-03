@@ -271,6 +271,19 @@ fn a_confirmed_owner_removal_deletes_the_owner_grants() {
     );
 }
 
+/// A failed grant delete must keep the owner in the record, so the next
+/// `kifune approve --owners` asks again and deletes the grants then.
+#[test]
+fn a_failed_grant_delete_keeps_the_owner_to_confirm() {
+    let (rig, cfg) = moved_rig();
+    let store = rig.store();
+    std::fs::write(grant::path(&store), "not json").unwrap();
+    let mut term = typed(&["example-org"]);
+    assert!(confirm_owners_with(&mut term, &store, &cfg).is_err());
+    assert_eq!(owners::removed(&store, &cfg).unwrap(), ["example-org"]);
+    assert_eq!(rig.recorded(), ["example-org"]);
+}
+
 #[test]
 fn the_typed_owner_name_confirms_the_change() {
     let (rig, cfg) = moved_rig();

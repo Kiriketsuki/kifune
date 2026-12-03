@@ -310,8 +310,8 @@ pub fn confirmed_line(owners: &[String]) -> String {
 }
 
 /// Asks the user to type the name of each owner that left
-/// `explicit_owners`, then updates the record and deletes every grant of
-/// each confirmed owner. Without the delete, an agent could add the owner
+/// `explicit_owners`, then deletes every grant of each confirmed owner and
+/// updates the record. Without the delete, an agent could add the owner
 /// back with `--config-set` and reuse an old grant. One wrong answer
 /// cancels the whole confirm and keeps the record and the grants. It
 /// returns the confirmed owners and the number of deleted grants.
@@ -333,8 +333,11 @@ pub fn confirm_owners_with(
             ));
         }
     }
-    owners::confirm(store, cfg, &removed)?;
+    // The grant delete runs first. It only takes access away, so a failed
+    // record write after it is safe. If the delete fails, the owner stays
+    // in the record, and the next `--owners` asks again and retries it.
     let revoked = grant::revoke_owners(store, &removed, grant::now()?)?;
+    owners::confirm(store, cfg, &removed)?;
     Ok((removed, revoked.len()))
 }
 
