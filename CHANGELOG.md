@@ -23,6 +23,7 @@ All notable changes to kifune are listed here. The format follows
   SVG and the HTML page both use the theme. The flag is opt-in, so a
   card with no flag does not change. `--card-theme` needs a local
   `--card` and refuses `--publish` (#83).
+
 ### Changed
 
 - The README banner now shows an engraved coast with a copper moon,
