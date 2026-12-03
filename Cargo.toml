@@ -49,6 +49,11 @@ windows-native-keyring-store = { version = "=1.1.0", default-features = false }
 keyring-core = "=1.1.0"
 apple-native-keyring-store = { version = "=1.0.3", features = ["keychain"] }
 
+# Self-update tests pack the dev executable in a release archive.
+# Keep source locations for backtraces while reducing the archive entry size.
+[profile.dev]
+debug = "line-tables-only"
+
 [profile.release]
 opt-level = "z"
 lto = true
