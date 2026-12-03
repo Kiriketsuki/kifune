@@ -23,3 +23,7 @@ The bundled fleet contains the 58 histories with up, delegate and down records f
 The viewer can ship as a static directory alongside the stats documentation. It needs no server, package installation, changes to the export format or access to a running sandbox. `records.js` joins the version 1 JSON lines, `fleet.js` plots the chart, and `ocean.js` renders the camera, wave mesh, sky and hull. The screenshots in `media/` show the bundled fixture. A 17 s H.264 recording of one passage ships with the v0.4.2 release, not in the repository.
 
 [Watch the passage](https://github.com/Kiriketsuki/kifune/releases/download/v0.4.2/passage.mp4) (v0.4.2 release asset) · [Fleet chart](media/fleet.png) · [Link](media/link.png) · [Work](media/work.png) · [Release](media/release.png) · [Storm](media/storm.png)
+
+## Harbour Radio
+
+[Harbour Radio](audio/README.md) plays the same export as music. Each sandbox is a boat, and each step has its own motif. Open `audio/index.html`.
