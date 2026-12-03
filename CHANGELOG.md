@@ -18,6 +18,11 @@ All notable changes to kifune are listed here. The format follows
   only lower it. A file with no `max_sandbox_type` gets the larger of
   `large` and its own `sandbox_type`, so an existing config keeps
   working (#80).
+- `kifune stats --card <path.svg> --card-theme ocean` writes the card as
+  an engraved seascape, with a copper moon, headlands and cut waves. The
+  SVG and the HTML page both use the theme. The flag is opt-in, so a
+  card with no flag does not change. `--card-theme` needs a local
+  `--card` and refuses `--publish` (#83).
 
 ## [0.4.1] - 2026-12-02
 

@@ -396,7 +396,8 @@ ssh -o BatchMode=yes -o ConnectTimeout=5 kiwork kifune stats --export
 ## Stats card
 
 `kifune stats --card <path.svg>` writes the card as one SVG, and an HTML
-page with the same name and `.html` next to it. `kifune stats --publish`
+page with the same name and `.html` next to it. Add `--card-theme ocean`
+for an engraved seascape on both local files. `kifune stats --publish`
 puts the SVG in a secret gist. Both flags refuse `--json`, `--export` and
 `--show-private`, and always fold private work.
 

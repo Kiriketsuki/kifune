@@ -15,6 +15,11 @@ use crate::stats::card_svg;
 
 /// Refuses the flags that do not mix with `--card` or `--publish`.
 pub fn check_flags(o: &Options) -> Result<()> {
+    if o.ocean_card && (o.card.is_none() || o.publish) {
+        return Err(Error::Usage(
+            "--card-theme ocean requires a local --card without --publish".into(),
+        ));
+    }
     if o.yes && !o.publish {
         return Err(Error::Usage("--yes goes with --publish".into()));
     }
@@ -51,9 +56,21 @@ pub fn svg_path(path: &str) -> Result<(PathBuf, PathBuf)> {
 
 /// Writes the SVG and the HTML page, and prints the summary.
 pub fn write_card(path: &str, data: &CardData) -> Result<()> {
+    write_local(path, data, false)
+}
+
+/// Writes the SVG and the HTML page in the default theme, or in the
+/// ocean theme when `ocean` is true. The HTML page wraps the same SVG
+/// bytes, so the two files always show the same card.
+pub(super) fn write_local(path: &str, data: &CardData, ocean: bool) -> Result<()> {
     let (svg, html) = svg_path(path)?;
-    std::fs::write(&svg, card_svg::svg(data))?;
-    std::fs::write(&html, card_svg::html(data))?;
+    let image = if ocean {
+        card_svg::ocean_svg(data)
+    } else {
+        card_svg::svg(data)
+    };
+    std::fs::write(&svg, &image)?;
+    std::fs::write(&html, card_svg::wrap_html(&image))?;
     print!("{}", data.summary());
     println!(
         "kifune stats: wrote {} and {}",
@@ -108,4 +125,38 @@ pub fn publish_with(
         )));
     }
     Ok(publish::raw_url(user, &done.gist_id))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ocean(card: Option<&str>, publish: bool) -> Options {
+        Options {
+            card: card.map(str::to_string),
+            ocean_card: true,
+            publish,
+            ..Options::default()
+        }
+    }
+
+    fn is_usage(r: Result<()>) -> bool {
+        matches!(r, Err(Error::Usage(m)) if m.contains("--card-theme"))
+    }
+
+    #[test]
+    fn the_ocean_theme_needs_a_local_card() {
+        assert!(is_usage(check_flags(&ocean(None, false))));
+    }
+
+    #[test]
+    fn the_ocean_theme_refuses_publish() {
+        assert!(is_usage(check_flags(&ocean(Some("c.svg"), true))));
+        assert!(is_usage(check_flags(&ocean(None, true))));
+    }
+
+    #[test]
+    fn the_ocean_theme_passes_with_a_local_card() {
+        assert!(check_flags(&ocean(Some("c.svg"), false)).is_ok());
+    }
 }

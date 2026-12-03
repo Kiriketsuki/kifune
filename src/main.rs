@@ -45,7 +45,7 @@ Commands:
   reap                     Delete idle, expired and orphan sandboxes
   stats [--json] [--since 7d|30d|all|<YYYY-MM-DD>] [--repo <owner/name>]
         [--machine <host>] [--style dense|sectioned] [--ascii] [--offline]
-        [--show-private] [--export] [--card <path.svg>] [--publish [--yes]]
+        [--show-private] [--export] [--card <path.svg> [--card-theme ocean]] [--publish [--yes]]
         [--color auto|always|never]
                            Show stats from the kifune history of this
                            machine and its peers, and the boat plan unless
@@ -555,6 +555,15 @@ fn parse_stats(parser: &mut lexopt::Parser) -> Result<Command> {
             "show-private" => o.show_private = true,
             "export" => o.export = true,
             "card" => o.card = Some(parser.value()?.string()?),
+            "card-theme" => {
+                let theme = parser.value()?.string()?;
+                if theme != "ocean" {
+                    return Err(Error::Usage(format!(
+                        "unknown card theme {theme:?}. The only theme is ocean"
+                    )));
+                }
+                o.ocean_card = true;
+            }
             "publish" => o.publish = true,
             "yes" => o.yes = true,
             "style" => o.style = commands::stats::parse_style(&parser.value()?.string()?)?,
@@ -1124,5 +1133,32 @@ mod tests {
             other => panic!("{other:?}"),
         }
         assert!(parse(&["stats", "--offline", "--offline"]).is_err());
+    }
+
+    #[test]
+    fn stats_card_theme_takes_ocean_only() {
+        match parse(&["stats", "--card", "c.svg", "--card-theme", "ocean"]).unwrap() {
+            Command::Stats(o) => assert!(o.ocean_card && o.card.as_deref() == Some("c.svg")),
+            other => panic!("{other:?}"),
+        }
+        match parse(&["stats", "--card", "c.svg"]).unwrap() {
+            Command::Stats(o) => assert!(!o.ocean_card),
+            other => panic!("{other:?}"),
+        }
+        assert!(usage_err(&[
+            "stats",
+            "--card",
+            "c.svg",
+            "--card-theme",
+            "sea"
+        ]));
+        assert!(usage_err(&[
+            "stats",
+            "--card",
+            "c.svg",
+            "--card-theme",
+            "Ocean"
+        ]));
+        assert!(usage_err(&["stats", "--card", "c.svg", "--card-theme"]));
     }
 }
