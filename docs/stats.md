@@ -525,3 +525,7 @@ field raises `schema`. A new field does not.
 | `private_folded` | true when each private repo shows as `private work`. Always true for `--json` |
 | `peers` | array of `name`, `state` (`live`, `stale` or `missing`), `age_secs`, `events` (counted after the merge), `notes` (array of codes: `ssh_failed`, `timeout`, `old_kifune`, `not_on_path`, `cache_write`, `too_large`, `offline`, `shared_install_id`). The note text shows in the terminal only, because it can hold a host name, an address or a path |
 | `plan` | absent, or an object tagged by `status`. `live` carries the fields of [The plan](#the-plan). `unavailable` and `skipped` carry `reason` |
+
+## Voyage atlas
+
+Open the [offline passage atlas](showcase/README.md) to explore a local `kifune stats --export` file as a fleet chart and board individual voyages.
