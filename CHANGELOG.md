@@ -23,15 +23,15 @@ All notable changes to kifune are listed here. The format follows
   SVG and the HTML page both use the theme. The flag is opt-in, so a
   card with no flag does not change. `--card-theme` needs a local
   `--card` and refuses `--publish` (#83).
+- `assets/sound/` holds five synthesised UI cues: start, link, pass,
+  fail and reap. Each is a small Ogg Vorbis file under 26 KB.
+  `synth.py` builds them again, and the cues are CC0 (#88).
 
 ### Changed
 
 - The README banner now shows an engraved coast with a copper moon,
   cut wave lines and a wake behind the boat. The SVG stops its
   animation when the reader asks for reduced motion (#82).
-- `assets/sound/` holds five synthesised UI cues: start, link, pass,
-  fail and reap. Each is a small Ogg Vorbis file under 26 KB.
-  `synth.py` builds them again, and the cues are CC0 (#88).
 
 ## [0.4.1] - 2026-12-02
 
