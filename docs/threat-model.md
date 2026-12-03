@@ -243,7 +243,10 @@ environment. That is part of T3 Code.
     agent shell on Windows can hold a hidden console, so the stdin check
     makes a piped run refuse at once and not wait. A repo grant binds to one repo.
     An owner grant covers every repo of one owner in `explicit_owners`,
-    and stops counting when the owner leaves that list. A grant allows
+    and stops counting when the owner leaves that list. When the user
+    confirms the removal with `kifune approve --owners`, kifune deletes
+    every grant of that owner, so an owner added back later cannot reuse
+    an old grant. A grant allows
     many uses, and expires after 30 minutes by default, at most 30 days.
     kifune never counts a stored grant longer than 30 days. A grant over
     8 hours, or an owner grant, prints its scope, its local expiry and the

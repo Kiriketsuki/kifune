@@ -44,7 +44,9 @@ reason can start a sandbox for the covered repos. kifune prints the scope,
 the expiry and the revoke command for a grant over 8 hours and for each
 owner grant. An owner grant counts only while the owner stays in
 `explicit_owners`. The owner record below keeps an owner gated after it
-leaves the list.
+leaves the list. When the user confirms the removal with
+`kifune approve --owners`, kifune deletes every grant of that owner, so
+an owner added back later cannot reuse an old grant.
 
 kifune also keeps a record of the confirmed explicit owners in
 `owners.json` in the data directory. An owner in the record that leaves

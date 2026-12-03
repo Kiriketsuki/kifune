@@ -492,7 +492,9 @@ For an owner in this list:
   number of runs, and expires after `--ttl` (default 30m, at most 30d).
   `kifune approve <owner>` makes an owner grant that covers every repo of
   that owner. You type the owner name to confirm. An owner grant counts
-  only while the owner stays in `explicit_owners`. The explicit reason
+  only while the owner stays in `explicit_owners`. `kifune approve
+  --owners` deletes every grant of each owner that it confirms. The
+  explicit reason
   stays required for each run.
   `kifune approve` refuses when stdin is not a terminal, and reads the
   answer from the terminal device, never stdin. A pipe or an agent shell
@@ -504,9 +506,10 @@ For an owner in this list:
   `kifune approve --owners` in your own terminal and type the owner name.
 - `kifune approve --list` shows the live grants. `kifune approve --revoke
   <owner/repo|owner|grant-id|all>` removes grants before they expire. A
-  repo revoke leaves an owner grant in place, and an owner revoke leaves
-  the repo grants of that owner. kifune prints a note for each grant that
-  stays live.
+  repo revoke leaves an owner grant in place, and kifune prints a note
+  that names the owner grant that still covers the repo. An owner revoke
+  leaves the repo grants of that owner, and kifune prints a note that
+  lists those repos.
 - kifune writes one `explicit` line to the event log `events.jsonl` in the
   data directory, before it creates the sandbox. The line holds the time,
   the repo, the token account, the install id, the reason and the grant id.

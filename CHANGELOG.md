@@ -39,7 +39,9 @@ All notable changes to kifune are listed here. The format follows
 - `kifune approve <owner>` makes an owner grant. It covers every repo of
   an owner in `explicit_owners`, after you type the owner name at the
   terminal. `kifune approve --revoke <owner>` removes it. An owner grant
-  stops counting when the owner leaves `explicit_owners`. `boat_up` and
+  stops counting when the owner leaves `explicit_owners`, and
+  `kifune approve --owners` deletes every grant of each owner that it
+  confirms. `boat_up` and
   `kifune up` accept a live owner grant or a live repo grant, and still
   need the explicit reason (#95).
 

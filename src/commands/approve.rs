@@ -173,8 +173,9 @@ pub fn local_time(at: u64, offset_min: i32) -> String {
 }
 
 /// Returns the notice for a grant longer than `NOTICE_TTL_SECS` or an
-/// owner grant: its scope, its local expiry and the revoke command. Any
-/// other grant gets no notice.
+/// owner grant: its scope, its local expiry and the revoke command. The
+/// command names the grant id, because an owner name of 16 hex characters
+/// reads as an id. Any other grant gets no notice.
 pub fn notice_lines(g: &Grant, offset_min: i32) -> Vec<String> {
     let ttl = g.expires_at.saturating_sub(g.created_at);
     if ttl <= NOTICE_TTL_SECS && !g.is_owner_grant() {
@@ -183,7 +184,7 @@ pub fn notice_lines(g: &Grant, offset_min: i32) -> Vec<String> {
     vec![
         format!("  scope:   {}", scope_text(g)),
         format!("  expires: {}", local_time(g.expires_at, offset_min)),
-        format!("  revoke:  kifune approve --revoke {}", g.repo),
+        format!("  revoke:  kifune approve --revoke {}", g.id),
     ]
 }
 
@@ -257,7 +258,7 @@ pub fn still_covered_note(
             let g = grant::live(grants, &repo, now)?;
             Some(format!(
                 "note: the owner grant {} still covers {slug}. Run kifune approve --revoke {} to end it",
-                g.id, g.repo
+                g.id, g.id
             ))
         }
         grant::Revoke::Owner(owner) => {
@@ -291,8 +292,10 @@ pub fn run_owners() -> Result<i32> {
         return Ok(0);
     }
     let mut tty = Tty::open()?;
-    let confirmed = confirm_owners_with(&mut tty, &store, &cfg)?;
+    let (confirmed, revoked) = confirm_owners_with(&mut tty, &store, &cfg)?;
     println!("{}", confirmed_line(&confirmed));
+    let noun = if revoked == 1 { "grant" } else { "grants" };
+    println!("revoked {revoked} {noun} of the confirmed owners");
     Ok(0)
 }
 
@@ -307,14 +310,16 @@ pub fn confirmed_line(owners: &[String]) -> String {
 }
 
 /// Asks the user to type the name of each owner that left
-/// `explicit_owners`, then updates the record. One wrong answer cancels
-/// the whole confirm and keeps the record. It returns the confirmed
-/// owners.
+/// `explicit_owners`, then updates the record and deletes every grant of
+/// each confirmed owner. Without the delete, an agent could add the owner
+/// back with `--config-set` and reuse an old grant. One wrong answer
+/// cancels the whole confirm and keeps the record and the grants. It
+/// returns the confirmed owners and the number of deleted grants.
 pub fn confirm_owners_with(
     term: &mut dyn Terminal,
     store: &Store,
     cfg: &Config,
-) -> Result<Vec<String>> {
+) -> Result<(Vec<String>, usize)> {
     let removed = owners::removed(store, cfg)?;
     for owner in &removed {
         let prompt = format!(
@@ -329,7 +334,8 @@ pub fn confirm_owners_with(
         }
     }
     owners::confirm(store, cfg, &removed)?;
-    Ok(removed)
+    let revoked = grant::revoke_owners(store, &removed, grant::now()?)?;
+    Ok((removed, revoked.len()))
 }
 
 /// Checks the target, asks the user to type its name, and saves the

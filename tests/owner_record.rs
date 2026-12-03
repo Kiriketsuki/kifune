@@ -238,12 +238,46 @@ fn moved_rig() -> (Rig, Config) {
     (rig, cfg)
 }
 
+/// The review case for #95: an owner that the user confirmed out of
+/// `explicit_owners` and that an agent then adds back must not reuse a
+/// grant from before the confirm.
+#[test]
+fn a_confirmed_owner_removal_deletes_the_owner_grants() {
+    let rig = Rig::new(EXPLICIT_FILE);
+    let cfg = rig.resolve(&[], &[]);
+    let store = rig.store();
+    grant::add_owner(&store, "example-org", NOW - 60, 30 * 86_400).unwrap();
+    let r = guard::parse("example-org/sample-repo").unwrap();
+    grant::add(&store, &r, NOW - 60, 3600).unwrap();
+    let other = guard::parse("example-org2/sample-repo").unwrap();
+    let kept = grant::add(&store, &other, NOW - 60, 3600).unwrap();
+    rig.authorize(&cfg, "example-org/sample-repo").unwrap();
+
+    rig.config.write(CONFIG_FILE, DROPPED_FILE);
+    let dropped = rig.resolve(&[], &[]);
+    let mut term = typed(&["example-org"]);
+    let (confirmed, revoked) = confirm_owners_with(&mut term, &store, &dropped).unwrap();
+    assert_eq!(confirmed, ["example-org"]);
+    assert_eq!(revoked, 2);
+    // Only the grants of the confirmed owner go, not those of example-org2.
+    assert_eq!(grant::load(&store).unwrap().grants, vec![kept]);
+
+    // An agent adds the owner back for one run. No old grant counts.
+    let back = rig.resolve(&[], &["explicit_owners=example-org:example-user"]);
+    let err = rig.authorize(&back, "example-org/sample-repo").unwrap_err();
+    assert_eq!(
+        err.to_string(),
+        Error::Guard(grant::no_grant_refusal("example-org/sample-repo")).to_string()
+    );
+}
+
 #[test]
 fn the_typed_owner_name_confirms_the_change() {
     let (rig, cfg) = moved_rig();
     let mut term = typed(&["Example-Org"]);
-    let confirmed = confirm_owners_with(&mut term, &rig.store(), &cfg).unwrap();
+    let (confirmed, revoked) = confirm_owners_with(&mut term, &rig.store(), &cfg).unwrap();
     assert_eq!(confirmed, ["example-org"]);
+    assert_eq!(revoked, 0);
     assert_eq!(term.prompts.len(), 1);
     assert!(
         term.prompts[0].contains("example-org"),
@@ -299,6 +333,7 @@ fn nothing_removed_asks_nothing() {
     assert!(
         confirm_owners_with(&mut term, &rig.store(), &cfg)
             .unwrap()
+            .0
             .is_empty()
     );
     assert!(term.prompts.is_empty());

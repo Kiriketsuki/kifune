@@ -361,18 +361,18 @@ fn the_notice_shows_scope_expiry_and_revoke_for_long_or_owner_grants() {
     assert_eq!(
         notice_lines(&long, 0),
         [
-            "  scope:   example-org/sample-repo",
-            "  expires: 2027-01-15 16:00 +00:00",
-            "  revoke:  kifune approve --revoke example-org/sample-repo",
+            "  scope:   example-org/sample-repo".to_string(),
+            "  expires: 2027-01-15 16:00 +00:00".to_string(),
+            format!("  revoke:  kifune approve --revoke {}", long.id),
         ]
     );
     let owner = grant::add_owner(&store, "example-org", NOW, 1800).unwrap();
     assert_eq!(
         notice_lines(&owner, 480),
         [
-            "  scope:   every repo of example-org",
-            "  expires: 2027-01-15 16:30 +08:00",
-            "  revoke:  kifune approve --revoke example-org",
+            "  scope:   every repo of example-org".to_string(),
+            "  expires: 2027-01-15 16:30 +08:00".to_string(),
+            format!("  revoke:  kifune approve --revoke {}", owner.id),
         ]
     );
 }
@@ -410,7 +410,10 @@ fn revoke_by_owner_removes_only_the_owner_grant() {
     let left = grant::load(&store).unwrap();
     let note = still_covered_note(&left, &target, NOW).unwrap();
     assert!(note.contains(&owner_grant.id), "{note}");
-    assert!(note.contains("--revoke example-org "), "{note}");
+    assert!(
+        note.ends_with(&format!("--revoke {} to end it", owner_grant.id)),
+        "{note}"
+    );
 
     // An owner revoke keeps a repo grant of the owner, and the note names it.
     let other = guard::parse("example-org/other-repo").unwrap();

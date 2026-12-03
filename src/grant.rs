@@ -275,6 +275,27 @@ pub fn revoke(store: &Store, target: &Revoke, now: u64) -> Result<Vec<Grant>> {
     })
 }
 
+/// Removes every grant of each owner in `owners`: the owner grant and each
+/// repo grant of that owner, live or not. The match ignores case. It
+/// returns the removed grants. `kifune approve --owners` calls it, so an
+/// owner that an agent adds back later cannot reuse an old grant. The same
+/// write drops every expired grant.
+pub fn revoke_owners(store: &Store, owners: &[String], now: u64) -> Result<Vec<Grant>> {
+    state::with_lock(&store.lock_path(), || {
+        let old = load(store)?;
+        let (removed, kept): (Vec<Grant>, Vec<Grant>) = old.grants.into_iter().partition(|g| {
+            let owner = g.repo.split('/').next().unwrap_or_default();
+            owners.iter().any(|o| o.eq_ignore_ascii_case(owner))
+        });
+        let next = Grants {
+            version: old.version,
+            grants: kept.into_iter().filter(|g| g.expires_at > now).collect(),
+        };
+        state::write_atomic_private(&path(store), &next)?;
+        Ok(removed)
+    })
+}
+
 /// The refusal for an explicit owner repo with no live grant. An agent
 /// reads it, so it says that the user must run the command.
 pub fn no_grant_refusal(slug: &str) -> String {
