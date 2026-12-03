@@ -116,6 +116,8 @@ fn only_an_explicit_owner_takes_a_grant_and_nothing_is_asked_otherwise() {
         "octo-user/sample-repo",
         "other-user/sample-repo",
         "not a repo",
+        "octo-user",
+        "other-org",
     ] {
         let dir = Dir::new("owner");
         let mut term = typed(repo);
@@ -222,20 +224,28 @@ fn list_shows_only_live_grants_with_the_time_left() {
     use kifune::commands::approve::list_lines;
     let dir = Dir::new("list");
     assert_eq!(
-        list_lines(&grant::load(&dir.store()).unwrap(), NOW),
+        list_lines(&grant::load(&dir.store()).unwrap(), NOW, 0),
         ["no live approval grants"]
     );
     let (a, b) = three_grants(&dir);
     let all = grant::load(&dir.store()).unwrap();
-    let lines = list_lines(&all, NOW + 30);
+    // NOW is 2027-01-15 08:00 UTC. The offset is a parameter, so the
+    // test does not depend on the machine time zone.
+    let lines = list_lines(&all, NOW + 30, 480);
     assert_eq!(
         lines,
         [
-            format!("example-org/other-repo  grant {}  59 min 30 s left", b.id),
-            format!("example-org/sample-repo  grant {}  29 min 30 s left", a.id),
+            format!(
+                "repo example-org/other-repo  grant {}  expires 2027-01-15 17:00 +08:00  59 min 30 s left",
+                b.id
+            ),
+            format!(
+                "repo example-org/sample-repo  grant {}  expires 2027-01-15 16:30 +08:00  29 min 30 s left",
+                a.id
+            ),
         ]
     );
-    assert_eq!(list_lines(&all, NOW + 3600), ["no live approval grants"]);
+    assert_eq!(list_lines(&all, NOW + 3600, 0), ["no live approval grants"]);
 }
 
 #[test]
@@ -274,19 +284,161 @@ fn revoke_all_empties_the_file_and_a_miss_removes_nothing() {
 }
 
 #[test]
-fn revoke_target_must_be_a_repo_an_id_or_all() {
-    for bad in [
-        "",
-        "ALLL",
-        "sample-repo",
-        "0011",
-        "zz112233aabbccdd",
-        "a/b/c",
-    ] {
+fn revoke_target_must_be_a_repo_an_owner_an_id_or_all() {
+    for bad in ["", "a/b/c", "bad owner", "-flag", "..", "a:b"] {
         let err = grant::parse_revoke(bad).unwrap_err();
         assert!(matches!(err, Error::Usage(_)), "{bad:?}: {err:?}");
     }
     assert_eq!(grant::parse_revoke("ALL").unwrap(), grant::Revoke::All);
+    // A 16 hex value is a grant id, even when an owner has that name.
+    assert_eq!(
+        grant::parse_revoke("00112233AABBCCDD").unwrap(),
+        grant::Revoke::Id("00112233aabbccdd".into())
+    );
+    for owner in ["Example-Org", "ALLL", "0011", "zz112233aabbccdd"] {
+        assert_eq!(
+            grant::parse_revoke(owner).unwrap(),
+            grant::Revoke::Owner(owner.to_ascii_lowercase()),
+            "{owner}"
+        );
+    }
+}
+
+#[test]
+fn typed_owner_name_saves_an_owner_grant() {
+    let dir = Dir::new("own-ok");
+    let mut term = typed("EXAMPLE-ORG");
+    let g = approve_with(
+        &mut term,
+        &dir.store(),
+        &cfg(),
+        "example-org",
+        30 * 86_400,
+        NOW,
+    )
+    .unwrap();
+    assert_eq!(g.repo, "example-org");
+    assert!(g.is_owner_grant());
+    assert_eq!(g.expires_at, NOW + 30 * 86_400);
+    assert!(
+        term.prompts[0].contains("EVERY repo of example-org on boat for 30 d,"),
+        "{}",
+        term.prompts[0]
+    );
+    let saved = grant::load(&dir.store()).unwrap();
+    for repo in ["example-org/sample-repo", "example-org/other-repo"] {
+        let r = guard::parse(repo).unwrap();
+        assert_eq!(grant::live(&saved, &r, NOW + 10), Some(&g), "{repo}");
+    }
+    let other = guard::parse("other-org/sample-repo").unwrap();
+    assert!(grant::live(&saved, &other, NOW + 10).is_none());
+}
+
+#[test]
+fn an_owner_grant_needs_the_owner_name_typed() {
+    for answer in ["", "y", "example-org/sample-repo", "example-org2"] {
+        let dir = Dir::new("own-no");
+        let mut term = typed(answer);
+        let err =
+            approve_with(&mut term, &dir.store(), &cfg(), "example-org", 1800, NOW).unwrap_err();
+        assert!(matches!(err, Error::Guard(_)), "{err:?}");
+        assert!(grant::load(&dir.store()).unwrap().grants.is_empty());
+    }
+}
+
+#[test]
+fn the_notice_shows_scope_expiry_and_revoke_for_long_or_owner_grants() {
+    use kifune::commands::approve::{local_time, notice_lines};
+    assert_eq!(local_time(NOW, 0), "2027-01-15 08:00 +00:00");
+    assert_eq!(local_time(NOW, 480), "2027-01-15 16:00 +08:00");
+    assert_eq!(local_time(NOW, -570), "2027-01-14 22:30 -09:30");
+    let dir = Dir::new("notice");
+    let store = dir.store();
+    let r = guard::parse("example-org/sample-repo").unwrap();
+    let short = grant::add(&store, &r, NOW, 8 * 3600).unwrap();
+    assert!(notice_lines(&short, 0).is_empty());
+    let long = grant::add(&store, &r, NOW, 8 * 3600 + 1).unwrap();
+    assert_eq!(
+        notice_lines(&long, 0),
+        [
+            "  scope:   example-org/sample-repo".to_string(),
+            "  expires: 2027-01-15 16:00 +00:00".to_string(),
+            format!("  revoke:  kifune approve --revoke {}", long.id),
+        ]
+    );
+    let owner = grant::add_owner(&store, "example-org", NOW, 1800).unwrap();
+    assert_eq!(
+        notice_lines(&owner, 480),
+        [
+            "  scope:   every repo of example-org".to_string(),
+            "  expires: 2027-01-15 16:30 +08:00".to_string(),
+            format!("  revoke:  kifune approve --revoke {}", owner.id),
+        ]
+    );
+}
+
+#[test]
+fn list_shows_an_owner_grant_with_its_scope_and_days_left() {
+    use kifune::commands::approve::list_lines;
+    let dir = Dir::new("list-own");
+    let g = grant::add_owner(&dir.store(), "example-org", NOW, 30 * 86_400).unwrap();
+    let all = grant::load(&dir.store()).unwrap();
+    assert_eq!(
+        list_lines(&all, NOW + 3600, 0),
+        [format!(
+            "owner example-org (every repo)  grant {}  expires 2027-02-14 08:00 +00:00  29 d 23 h left",
+            g.id
+        )]
+    );
+}
+
+#[test]
+fn revoke_by_owner_removes_only_the_owner_grant() {
+    use kifune::commands::approve::still_covered_note;
+    let dir = Dir::new("rev-own");
+    let store = dir.store();
+    let r = guard::parse("example-org/sample-repo").unwrap();
+    let repo_grant = grant::add(&store, &r, NOW, 1800).unwrap();
+    let owner_grant = grant::add_owner(&store, "example-org", NOW, 86_400).unwrap();
+
+    // A repo revoke keeps the owner grant, and the note says so.
+    let target = grant::parse_revoke("example-org/sample-repo").unwrap();
+    assert_eq!(
+        grant::revoke(&store, &target, NOW).unwrap(),
+        vec![repo_grant]
+    );
+    let left = grant::load(&store).unwrap();
+    let note = still_covered_note(&left, &target, NOW).unwrap();
+    assert!(note.contains(&owner_grant.id), "{note}");
+    assert!(
+        note.ends_with(&format!("--revoke {} to end it", owner_grant.id)),
+        "{note}"
+    );
+
+    // An owner revoke keeps a repo grant of the owner, and the note names it.
+    let other = guard::parse("example-org/other-repo").unwrap();
+    grant::add(&store, &other, NOW, 1800).unwrap();
+    let target = grant::parse_revoke("Example-Org").unwrap();
+    assert_eq!(
+        grant::revoke(&store, &target, NOW).unwrap(),
+        vec![owner_grant]
+    );
+    let left = grant::load(&store).unwrap();
+    assert!(grant::live(&left, &r, NOW).is_none());
+    let note = still_covered_note(&left, &target, NOW).unwrap();
+    assert!(note.contains("example-org/other-repo"), "{note}");
+
+    let all = grant::parse_revoke("all").unwrap();
+    grant::revoke(&store, &all, NOW).unwrap();
+    let left = grant::load(&store).unwrap();
+    assert!(still_covered_note(&left, &target, NOW).is_none());
+}
+
+#[test]
+fn the_duration_shows_days() {
+    use kifune::commands::approve::duration;
+    assert_eq!(duration(30 * 86_400), "30 d");
+    assert_eq!(duration(86_400 + 3600 + 61), "1 d 1 h 1 min 1 s");
 }
 
 #[test]

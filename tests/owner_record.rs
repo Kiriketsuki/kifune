@@ -134,6 +134,61 @@ fn a_file_edit_cannot_move_a_recorded_explicit_owner() {
     assert_owner_refused(rig.authorize(&after, "Example-Org/sample-repo"));
 }
 
+/// The same file with `example-org` in no owner list at all.
+const DROPPED_FILE: &str = r#"{
+  "version": 2,
+  "allowed_owners": ["octo-user"],
+  "github_user": "octo-user"
+}"#;
+
+#[test]
+fn an_owner_grant_lets_every_repo_of_the_owner_start_until_the_owner_leaves() {
+    let rig = Rig::new(EXPLICIT_FILE);
+    let cfg = rig.resolve(&[], &[]);
+    grant::add_owner(&rig.store(), "example-org", NOW - 60, 30 * 86_400).unwrap();
+    rig.authorize(&cfg, "example-org/sample-repo").unwrap();
+    rig.authorize(&cfg, "Example-Org/other-repo").unwrap();
+    // The owner grant does not lift the explicit reason.
+    let r = guard::parse("example-org/sample-repo").unwrap();
+    assert!(grant::authorize(&r, &cfg, None, &rig.store(), NOW).is_err());
+
+    // The owner leaves explicit_owners and moves to allowed_owners with no
+    // confirm: kifune refuses it, grant or not.
+    rig.config.write(CONFIG_FILE, MOVED_FILE);
+    let moved = rig.resolve(&[], &[]);
+    assert_owner_refused(rig.authorize(&moved, "example-org/sample-repo"));
+
+    // The owner leaves every list: kifune still refuses it.
+    rig.config.write(CONFIG_FILE, DROPPED_FILE);
+    let dropped = rig.resolve(&[], &[]);
+    assert_owner_refused(rig.authorize(&dropped, "example-org/sample-repo"));
+
+    // After the user confirms at the terminal, the owner grant still does
+    // not count: the guard refuses an owner in no list.
+    owners::confirm(&rig.store(), &dropped, &["example-org".to_string()]).unwrap();
+    let err = rig
+        .authorize(&dropped, "example-org/sample-repo")
+        .unwrap_err();
+    assert!(matches!(err, Error::Guard(_)), "{err:?}");
+    assert!(!err.to_string().contains("--owners"), "{err}");
+}
+
+#[test]
+fn an_owner_grant_for_one_owner_does_not_open_another() {
+    let rig = Rig::new(EXPLICIT_FILE);
+    let cfg = rig.resolve(
+        &[],
+        &["explicit_owners=example-org:example-user,other-org:example-user"],
+    );
+    grant::add_owner(&rig.store(), "example-org", NOW - 60, 86_400).unwrap();
+    rig.authorize(&cfg, "example-org/sample-repo").unwrap();
+    let err = rig.authorize(&cfg, "other-org/sample-repo").unwrap_err();
+    assert_eq!(
+        err.to_string(),
+        Error::Guard(grant::no_grant_refusal("other-org/sample-repo")).to_string()
+    );
+}
+
 #[test]
 fn a_new_explicit_owner_joins_the_record_with_no_confirm() {
     let rig = Rig::new(MOVED_FILE);
@@ -183,12 +238,59 @@ fn moved_rig() -> (Rig, Config) {
     (rig, cfg)
 }
 
+/// The review case for #95: an owner that the user confirmed out of
+/// `explicit_owners` and that an agent then adds back must not reuse a
+/// grant from before the confirm.
+#[test]
+fn a_confirmed_owner_removal_deletes_the_owner_grants() {
+    let rig = Rig::new(EXPLICIT_FILE);
+    let cfg = rig.resolve(&[], &[]);
+    let store = rig.store();
+    grant::add_owner(&store, "example-org", NOW - 60, 30 * 86_400).unwrap();
+    let r = guard::parse("example-org/sample-repo").unwrap();
+    grant::add(&store, &r, NOW - 60, 3600).unwrap();
+    let other = guard::parse("example-org2/sample-repo").unwrap();
+    let kept = grant::add(&store, &other, NOW - 60, 3600).unwrap();
+    rig.authorize(&cfg, "example-org/sample-repo").unwrap();
+
+    rig.config.write(CONFIG_FILE, DROPPED_FILE);
+    let dropped = rig.resolve(&[], &[]);
+    let mut term = typed(&["example-org"]);
+    let (confirmed, revoked) = confirm_owners_with(&mut term, &store, &dropped).unwrap();
+    assert_eq!(confirmed, ["example-org"]);
+    assert_eq!(revoked, 2);
+    // Only the grants of the confirmed owner go, not those of example-org2.
+    assert_eq!(grant::load(&store).unwrap().grants, vec![kept]);
+
+    // An agent adds the owner back for one run. No old grant counts.
+    let back = rig.resolve(&[], &["explicit_owners=example-org:example-user"]);
+    let err = rig.authorize(&back, "example-org/sample-repo").unwrap_err();
+    assert_eq!(
+        err.to_string(),
+        Error::Guard(grant::no_grant_refusal("example-org/sample-repo")).to_string()
+    );
+}
+
+/// A failed grant delete must keep the owner in the record, so the next
+/// `kifune approve --owners` asks again and deletes the grants then.
+#[test]
+fn a_failed_grant_delete_keeps_the_owner_to_confirm() {
+    let (rig, cfg) = moved_rig();
+    let store = rig.store();
+    std::fs::write(grant::path(&store), "not json").unwrap();
+    let mut term = typed(&["example-org"]);
+    assert!(confirm_owners_with(&mut term, &store, &cfg).is_err());
+    assert_eq!(owners::removed(&store, &cfg).unwrap(), ["example-org"]);
+    assert_eq!(rig.recorded(), ["example-org"]);
+}
+
 #[test]
 fn the_typed_owner_name_confirms_the_change() {
     let (rig, cfg) = moved_rig();
     let mut term = typed(&["Example-Org"]);
-    let confirmed = confirm_owners_with(&mut term, &rig.store(), &cfg).unwrap();
+    let (confirmed, revoked) = confirm_owners_with(&mut term, &rig.store(), &cfg).unwrap();
     assert_eq!(confirmed, ["example-org"]);
+    assert_eq!(revoked, 0);
     assert_eq!(term.prompts.len(), 1);
     assert!(
         term.prompts[0].contains("example-org"),
@@ -244,6 +346,7 @@ fn nothing_removed_asks_nothing() {
     assert!(
         confirm_owners_with(&mut term, &rig.store(), &cfg)
             .unwrap()
+            .0
             .is_empty()
     );
     assert!(term.prompts.is_empty());

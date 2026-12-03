@@ -31,9 +31,22 @@ stated protections is in scope.
 
 ## Known limit: explicit owner approval
 
-`kifune approve` makes a short-lived grant that an `explicit_owners` repo
-needs before it runs on boat. The command opens the controlling terminal
-and asks the user to type the repo name. It refuses with no terminal.
+`kifune approve` makes a time-limited grant that an `explicit_owners`
+repo needs before it runs on boat. The command opens the controlling
+terminal and asks the user to type the repo name. It refuses with no
+terminal. `kifune approve <owner>` makes an owner grant that covers every
+repo of that owner, after the user types the owner name (#95).
+
+A grant lasts 30 minutes by default and at most 30 days. kifune never
+counts a stored grant longer than 30 days. A long grant or an owner grant
+is a wide window: while it is live, any agent run that carries an explicit
+reason can start a sandbox for the covered repos. kifune prints the scope,
+the expiry and the revoke command for a grant over 8 hours and for each
+owner grant. An owner grant counts only while the owner stays in
+`explicit_owners`. The owner record below keeps an owner gated after it
+leaves the list. When the user confirms the removal with
+`kifune approve --owners`, kifune deletes every grant of that owner, so
+an owner added back later cannot reuse an old grant.
 
 kifune also keeps a record of the confirmed explicit owners in
 `owners.json` in the data directory. An owner in the record that leaves

@@ -320,7 +320,8 @@ fn explicit_note(ctx: &Ctx) -> String {
         " These owners work only when the user asks for them in the current request: {}. \
          For them, pass explicit_reason with the user's own words from that request. \
          They also need a live approval. If boat_up reports none, ask the user to run \
-         kifune approve <owner/repo> in their own terminal. Never run kifune approve yourself. \
+         kifune approve <owner/repo>, or kifune approve <owner> for every repo of the owner, \
+         in their own terminal. Never run kifune approve yourself. \
          Never infer it. For them, gh stays signed out on the sandbox, so agents there cannot push.",
         owners.join(", ")
     )
