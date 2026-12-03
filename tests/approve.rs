@@ -412,6 +412,9 @@ fn revoke_by_owner_removes_only_the_owner_grant() {
     assert!(note.contains(&owner_grant.id), "{note}");
     assert!(note.contains("--revoke example-org "), "{note}");
 
+    // An owner revoke keeps a repo grant of the owner, and the note names it.
+    let other = guard::parse("example-org/other-repo").unwrap();
+    grant::add(&store, &other, NOW, 1800).unwrap();
     let target = grant::parse_revoke("Example-Org").unwrap();
     assert_eq!(
         grant::revoke(&store, &target, NOW).unwrap(),
@@ -419,6 +422,12 @@ fn revoke_by_owner_removes_only_the_owner_grant() {
     );
     let left = grant::load(&store).unwrap();
     assert!(grant::live(&left, &r, NOW).is_none());
+    let note = still_covered_note(&left, &target, NOW).unwrap();
+    assert!(note.contains("example-org/other-repo"), "{note}");
+
+    let all = grant::parse_revoke("all").unwrap();
+    grant::revoke(&store, &all, NOW).unwrap();
+    let left = grant::load(&store).unwrap();
     assert!(still_covered_note(&left, &target, NOW).is_none());
 }
 

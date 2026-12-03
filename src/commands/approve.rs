@@ -242,22 +242,41 @@ pub fn run_revoke(target: &str) -> Result<i32> {
     Ok(0)
 }
 
-/// Returns a note when a repo revoke leaves a live owner grant that still
-/// covers the repo, so the user does not think the repo is now closed.
+/// Returns a note when a revoke leaves live grants that still cover its
+/// target, so the user does not think the target is now closed. A repo
+/// revoke can leave an owner grant. An owner revoke can leave repo grants
+/// of that owner.
 pub fn still_covered_note(
     grants: &grant::Grants,
     target: &grant::Revoke,
     now: u64,
 ) -> Option<String> {
-    let grant::Revoke::Repo(slug) = target else {
-        return None;
-    };
-    let repo = guard::parse(slug).ok()?;
-    let g = grant::live(grants, &repo, now)?;
-    Some(format!(
-        "note: the owner grant {} still covers {slug}. Run kifune approve --revoke {} to end it",
-        g.id, g.repo
-    ))
+    match target {
+        grant::Revoke::Repo(slug) => {
+            let repo = guard::parse(slug).ok()?;
+            let g = grant::live(grants, &repo, now)?;
+            Some(format!(
+                "note: the owner grant {} still covers {slug}. Run kifune approve --revoke {} to end it",
+                g.id, g.repo
+            ))
+        }
+        grant::Revoke::Owner(owner) => {
+            let prefix = format!("{owner}/");
+            let left: Vec<&str> = grant::list_live(grants, now)
+                .into_iter()
+                .filter(|g| g.repo.starts_with(&prefix))
+                .map(|g| g.repo.as_str())
+                .collect();
+            if left.is_empty() {
+                return None;
+            }
+            Some(format!(
+                "note: repo grants of {owner} stay live: {}. Revoke each with kifune approve --revoke <owner/repo>",
+                left.join(", ")
+            ))
+        }
+        _ => None,
+    }
 }
 
 /// `kifune approve --owners`: confirms each owner that left

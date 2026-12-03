@@ -504,8 +504,9 @@ For an owner in this list:
   `kifune approve --owners` in your own terminal and type the owner name.
 - `kifune approve --list` shows the live grants. `kifune approve --revoke
   <owner/repo|owner|grant-id|all>` removes grants before they expire. A
-  repo revoke leaves an owner grant in place, and kifune prints a note
-  when one still covers the repo.
+  repo revoke leaves an owner grant in place, and an owner revoke leaves
+  the repo grants of that owner. kifune prints a note for each grant that
+  stays live.
 - kifune writes one `explicit` line to the event log `events.jsonl` in the
   data directory, before it creates the sandbox. The line holds the time,
   the repo, the token account, the install id, the reason and the grant id.

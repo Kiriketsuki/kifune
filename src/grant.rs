@@ -71,11 +71,6 @@ impl Grant {
         !self.repo.contains('/')
     }
 
-    /// The owner part of the grant, in lower case.
-    pub fn owner(&self) -> &str {
-        self.repo.split('/').next().unwrap_or_default()
-    }
-
     /// True when the grant covers `repo`: the same repo, or the same owner
     /// for an owner grant. The owner must match exactly, so a grant for
     /// `example-org` never covers `example-org2/x`.
@@ -383,6 +378,8 @@ mod tests {
         assert_eq!(parse_ttl("720h").unwrap(), MAX_TTL_SECS);
         assert_eq!(parse_ttl("43200m").unwrap(), MAX_TTL_SECS);
         assert_eq!(MAX_TTL_SECS, 30 * 86_400);
+        let msg = parse_ttl("31d").unwrap_err().to_string();
+        assert!(msg.contains("from 1m to 30d"), "{msg}");
         for bad in [
             "",
             "m",
@@ -394,6 +391,7 @@ mod tests {
             "43201m",
             "0d",
             "1.5d",
+            "99999999999999999999d",
             "-5m",
             "1.5h",
             "30 m",
