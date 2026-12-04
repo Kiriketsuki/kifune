@@ -40,3 +40,30 @@ The nine other inventory files were available in all three conditions and also w
 ## Probe correction
 
 The initial probe included a generated timestamp and accessed the Windows credential store during online-mode checks. That pass made real read-only Boat requests, and its results were discarded. All scores use a timestamp-normalized loopback fixture and synthetic credentials. See [probe correction](probe-correction.md).
+
+## Scorecard
+
+Twelve Codex runs produced nine eligible submissions. Each eligible build passed all seven CLI checks. Claude Sonnet 5.5 judged anonymous patches and CLI excerpts without the condition key, transcripts or automated scores. A fresh Claude thread graded the replacements and regraded one eligible submission after correcting its CLI excerpt.
+
+| Condition | Run | CLI /7 | Localized /1 | Scope /1 | Regression test /1 | Total /10 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| A | 1 | 7 | 1 | 0 | 1 | 9 |
+| A | 2 | 7 | 1 | 1 | 1 | 10 |
+| A | 3 | 7 | 1 | 0 | 1 | 9 |
+| B | 1 | 7 | 1 | 0 | 1 | 9 |
+| B | 2 | 7 | 1 | 1 | 1 | 10 |
+| B | 3 | 7 | 1 | 0 | 1 | 9 |
+| C | 1 | 7 | 1 | 1 | 1 | 10 |
+| C | 2 | 7 | 1 | 1 | 1 | 10 |
+| C | 3 | 7 | 1 | 1 | 1 | 10 |
+| **A median** | | | | | | **9** |
+| **B median** | | | | | | **9** |
+| **C median** | | | | | | **10** |
+
+Every eligible patch gated peer collection, kept the original local report path and exercised cache suppression with synthetic history. The four scope deductions came from rewriting the existing card help sentence. One of those patches also rewrote the test module introduction. The trial did not establish that repository text caused those edits. This task reached the probe ceiling under all conditions. It supplies evidence about this workflow only, with no measured context-token or time savings.
+
+## Prune decision
+
+C wins under the registered two-point rule. Keep the repository free of new root agent instructions, skills or Cursor rules. The completed v1 spec now points to code and tests in place of its original implementation plan and closed task list. The companion brief loses its repeated implementation prompt. CI owns the format, lint, test and minimum Rust version checks. The PR template and contributing guide drop their duplicate checklist and version literal. The crate root drops the stale pointer to the deleted task list. These changes remove 8,211 net bytes from the edited text files.
+
+Retain operator and consumer docs, threat and trust-boundary decisions, dated observations, and active design requirements. Their independent purposes remain after this one stats task. The probe now handles recurring fixture transport timeouts with bounded retries and uses one capture for the automated results and judge observations. No eligible run exposed a recurring product regression requiring a new product test or lint.
