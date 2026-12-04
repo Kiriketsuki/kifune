@@ -100,7 +100,7 @@ class Install:
                 "$ErrorActionPreference='Stop'; "
                 f"$task=Get-ScheduledTask -TaskName '{self.label}'; "
                 f"$action=New-ScheduledTaskAction -Execute '{path}' -Argument $task.Actions[0].Arguments; "
-                "$task | Set-ScheduledTask -Action $action | Out-Null"
+                "Set-ScheduledTask -TaskName $task.TaskName -TaskPath $task.TaskPath -Action $action | Out-Null"
             )
             subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script],
                            check=True, timeout=25)
