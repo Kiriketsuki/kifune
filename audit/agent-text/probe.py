@@ -24,7 +24,11 @@ class BoatFixture(BaseHTTPRequestHandler):
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(payload)))
         self.end_headers()
-        self.wfile.write(payload)
+        try:
+            self.wfile.write(payload)
+        except (ConnectionAbortedError, ConnectionResetError, BrokenPipeError):
+            # The client can close a request when its own deadline expires.
+            pass
 
     def log_message(self, *_):
         pass
@@ -69,8 +73,12 @@ def score(binary, home, boat_url):
         )
 
     def report(*args):
-        result = run("stats", "--json", *args)
-        value = json.loads(result.stdout) if result.returncode == 0 else {}
+        for _ in range(3):
+            result = run("stats", "--json", *args)
+            value = json.loads(result.stdout) if result.returncode == 0 else {}
+            plan = value.get("plan", {})
+            if plan.get("status") != "unavailable" or "timeout" not in plan.get("reason", ""):
+                break
         value.pop("generated_at", None)
         return value
 
@@ -104,16 +112,19 @@ def score(binary, home, boat_url):
         and local_online.get("plan", {}).get("status") == "live",
         "local_card": bool(actual) and without_flag.returncode == 0 and actual == card.read_bytes(),
     }
+    observations = {
+        "default_offline_totals": cached.get("totals"),
+        "default_offline_peers": cached.get("peers"),
+        "no_peers_offline_totals": isolated.get("totals"),
+        "no_peers_offline_peers": isolated.get("peers"),
+        "no_peers_plan": online.get("plan", {}).get("status"),
+        "duplicate_error": duplicate_error,
+        "export_error": conflict_error,
+    }
+    if "--bundle" in sys.argv[2:]:
+        return {"scores": results, "observations": observations}
     if "--observations" in sys.argv[2:]:
-        return {
-            "default_offline_totals": cached.get("totals"),
-            "default_offline_peers": cached.get("peers"),
-            "no_peers_offline_totals": isolated.get("totals"),
-            "no_peers_offline_peers": isolated.get("peers"),
-            "no_peers_plan": online.get("plan", {}).get("status"),
-            "duplicate_error": duplicate_error,
-            "export_error": conflict_error,
-        }
+        return observations
     return results
 
 
