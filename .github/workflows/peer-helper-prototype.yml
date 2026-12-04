@@ -1,0 +1,71 @@
+name: Peer helper prototype
+
+on:
+  pull_request:
+    paths:
+      - 'peer-helper/**'
+      - '.github/workflows/peer-helper-prototype.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  prototype:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-22.04
+            target: linux-x64
+          - runner: macos-15
+            target: macos-arm64
+          - runner: windows-2025
+            target: windows-x64
+            suffix: .exe
+    runs-on: ${{ matrix.runner }}
+    defaults:
+      run:
+        working-directory: peer-helper
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: peer-helper/go.mod
+          cache-dependency-path: peer-helper/go.sum
+      - name: Build and package
+        env:
+          CGO_ENABLED: '0'
+          GOTOOLCHAIN: local
+          SUFFIX: ${{ matrix.suffix }}
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -eu
+          case "$(go env GOOS)/$(go env GOARCH)" in
+            linux/amd64) test "$TARGET" = linux-x64 ;;
+            darwin/arm64) test "$TARGET" = macos-arm64 ;;
+            windows/amd64) test "$TARGET" = windows-x64 ;;
+            *) exit 1 ;;
+          esac
+          go mod verify
+          mkdir package extracted
+          go build -mod=readonly -trimpath -o "package/kifune-peer$SUFFIX" .
+          go build -mod=readonly -trimpath -o "smoke-exporter$SUFFIX" ./testdata/exporter.go
+          cp TAILCAT-LICENSE TAILSCALE-LICENSE package/
+          tar -C package -czf "kifune-peer-$TARGET.tar.gz" .
+          tar -C extracted -xzf "kifune-peer-$TARGET.tar.gz"
+      - name: Report Windows protection state
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: Get-MpComputerStatus | Select-Object AntivirusEnabled, RealTimeProtectionEnabled
+      - name: Exercise the extracted helper
+        env:
+          SUFFIX: ${{ matrix.suffix }}
+        run: python3 smoke.py "extracted/kifune-peer$SUFFIX" "smoke-exporter$SUFFIX"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: peer-helper-prototype-${{ matrix.target }}
+          path: peer-helper/kifune-peer-${{ matrix.target }}.tar.gz
