@@ -230,25 +230,28 @@ func serveExport(ctx context.Context, conn net.Conn, exporter string, environmen
 	cmd := exec.CommandContext(ctx, exporter, "stats", "--export")
 	hideWindow(cmd)
 	cmd.Env = environment
-	output := &boundedExport{}
+	output := &boundedExport{limit: maxExport}
 	cmd.Stdout = output
-	if cmd.Run() != nil || output.Len() == 0 || !authorized() {
+	if cmd.Run() != nil || output.buffer.Len() == 0 || !authorized() {
 		return
 	}
 	var size [4]byte
-	binary.BigEndian.PutUint32(size[:], uint32(output.Len()))
+	binary.BigEndian.PutUint32(size[:], uint32(output.buffer.Len()))
 	if _, err := conn.Write(size[:]); err == nil {
-		_, _ = conn.Write(output.Bytes())
+		_, _ = conn.Write(output.buffer.Bytes())
 	}
 }
 
-type boundedExport struct{ bytes.Buffer }
+type boundedExport struct {
+	buffer bytes.Buffer
+	limit  int
+}
 
 func (b *boundedExport) Write(p []byte) (int, error) {
-	if len(p) > maxExport-b.Len() {
+	if len(p) > b.limit-b.buffer.Len() {
 		return 0, errors.New("stats export exceeds size limit")
 	}
-	return b.Buffer.Write(p)
+	return b.buffer.Write(p)
 }
 
 func fetch(ctx context.Context, identityPath string) error {

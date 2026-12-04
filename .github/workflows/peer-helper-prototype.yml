@@ -51,6 +51,7 @@ jobs:
             *) exit 1 ;;
           esac
           go mod verify
+          go test -mod=readonly ./...
           mkdir package extracted
           go build -mod=readonly -trimpath -o "package/kifune-peer$SUFFIX" .
           go build -mod=readonly -trimpath -o "smoke-exporter$SUFFIX" ./testdata/exporter.go
