@@ -44,7 +44,8 @@ class Install:
             capture_output=True, timeout=55,
         )
         if ok and result.returncode:
-            raise RuntimeError(f"{args!r} failed ({result.returncode}): {result.stderr}")
+            details = result.stderr or (result.stdout if args[0] == "uninstall" else "")
+            raise RuntimeError(f"{args!r} failed ({result.returncode}): {details}")
         return result
 
     def instrument(self):
@@ -63,7 +64,12 @@ class Install:
     def registration(self, command):
         if sys.platform == "win32":
             ps = {
-                "restart": f"Stop-ScheduledTask -TaskName '{self.label}'; Start-ScheduledTask -TaskName '{self.label}'",
+                "restart": (
+                    f"Stop-ScheduledTask -TaskName '{self.label}'; "
+                    f"for ($i=0; $i -lt 50 -and (Get-ScheduledTask -TaskName '{self.label}').State -eq 'Running'; $i++) "
+                    "{ Start-Sleep -Milliseconds 100 }; "
+                    f"Start-ScheduledTask -TaskName '{self.label}'"
+                ),
                 "exists": f"if (!(Get-ScheduledTask -TaskName '{self.label}' -ErrorAction SilentlyContinue)) {{ exit 1 }}",
             }
             args = ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command",

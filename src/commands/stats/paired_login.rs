@@ -270,6 +270,10 @@ mod platform {
             "$ErrorActionPreference='Stop'; \
              if (Get-ScheduledTask -TaskName '{label}' -ErrorAction SilentlyContinue) {{ \
                  Stop-ScheduledTask -TaskName '{label}'; \
+                 for ($i=0; $i -lt 50 -and (Get-ScheduledTask -TaskName '{label}').State -eq 'Running'; $i++) {{ \
+                     Start-Sleep -Milliseconds 100 \
+                 }}; \
+                 if ((Get-ScheduledTask -TaskName '{label}').State -eq 'Running') {{ throw 'Stats listener is still running' }}; \
                  Unregister-ScheduledTask -TaskName '{label}' -Confirm:$false \
              }}"
         );

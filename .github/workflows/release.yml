@@ -250,6 +250,10 @@ jobs:
           path: |
             ${{ steps.cargo-dist.outputs.paths }}
             ${{ env.BUILD_MANIFEST_NAME }}
+      - name: Report protection state for the Windows release artifact test
+        if: needs.plan.outputs.peer-artifact-test == 'true' && runner.os == 'Windows'
+        shell: pwsh
+        run: Get-MpComputerStatus | Select-Object AntivirusEnabled, RealTimeProtectionEnabled
       - name: Exercise stats using the release archive
         if: needs.plan.outputs.peer-artifact-test == 'true'
         shell: bash

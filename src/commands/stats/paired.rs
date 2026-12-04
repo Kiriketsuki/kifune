@@ -212,9 +212,30 @@ pub fn uninstall(root: &Path) -> Result<()> {
     if root.is_dir() {
         save(&root, &[])?;
         login::remove(&root)?;
-        fs::remove_dir_all(root)?;
+        remove_profile(&root)?;
     }
     Ok(())
+}
+
+fn remove_profile(root: &Path) -> io::Result<()> {
+    #[cfg(windows)]
+    {
+        // Task Scheduler can report a stopped task while Windows is
+        // still releasing its executable image.
+        for _ in 0..30 {
+            match fs::remove_dir_all(root) {
+                Ok(()) => return Ok(()),
+                Err(e)
+                    if e.kind() == io::ErrorKind::PermissionDenied
+                        || e.raw_os_error() == Some(32) =>
+                {
+                    std::thread::sleep(std::time::Duration::from_millis(100));
+                }
+                Err(e) => return Err(e),
+            }
+        }
+    }
+    fs::remove_dir_all(root)
 }
 
 fn read_invitation() -> Result<String> {
