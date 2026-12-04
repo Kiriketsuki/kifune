@@ -33,7 +33,7 @@ with tempfile.TemporaryDirectory(prefix="kifune-peer-smoke-") as directory:
 
     def allow(keys):
         temporary = root / "allow.next"
-        temporary.write_text(json.dumps(keys), encoding="utf-8")
+        temporary.write_text(json.dumps([{"key": key} for key in keys]), encoding="utf-8")
         temporary.replace(allowlist)
 
     destination = json.loads(run("identity", server).stdout)

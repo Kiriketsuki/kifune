@@ -6,6 +6,13 @@ All notable changes to kifune are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Pair two installations for on-demand cross-machine stats using the
+  bundled Tailcat transport. Pairing explicitly enables stats sharing
+  at user login. Existing SSH peer settings still work. See
+  [Peers](docs/stats.md#peers) for pairing, offline reports, and revocation.
+
 ## [0.4.2] - 2026-12-04
 
 ### Added

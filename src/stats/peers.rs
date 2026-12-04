@@ -22,6 +22,8 @@ pub enum PeerState {
 pub enum NoteCode {
     /// SSH failed, or the remote command failed for another reason.
     SshFailed,
+    /// The authenticated stats transport failed.
+    PeerFailed,
     /// The peer did not answer in time.
     Timeout,
     /// The peer runs a kifune with no `stats --export`.
@@ -47,6 +49,7 @@ impl NoteCode {
     pub fn phrase(self, name: &str) -> String {
         match self {
             NoteCode::SshFailed => format!("ssh to {name} failed"),
+            NoteCode::PeerFailed => format!("stats connection to {name} failed"),
             NoteCode::Timeout => format!("{name} did not answer in time"),
             NoteCode::OldKifune => {
                 format!("{name} has no stats --export. Run kifune self-update there")

@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"syscall"
 	"time"
 
 	"github.com/tailscale/tailcat"
@@ -40,7 +41,7 @@ func run(args []string) error {
 		return errors.New("expected a command and an absolute identity path")
 	}
 	identityPath := args[1]
-	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 	switch args[0] {
 	case "identity":
@@ -48,12 +49,29 @@ func run(args []string) error {
 			return identity(ctx, identityPath)
 		}
 	case "serve":
-		if len(args) == 4 && filepath.IsAbs(args[2]) && filepath.IsAbs(args[3]) {
-			return serve(ctx, identityPath, args[2], args[3])
+		if (len(args) == 4 || len(args) == 5) && filepath.IsAbs(args[2]) && filepath.IsAbs(args[3]) {
+			var environment []string
+			if len(args) == 5 && filepath.IsAbs(args[4]) {
+				var err error
+				environment, err = exportEnvironment(args[4])
+				if err != nil {
+					return err
+				}
+			}
+			return serve(ctx, identityPath, args[2], args[3], environment)
 		}
 	case "fetch":
 		if len(args) == 2 {
 			return fetch(ctx, identityPath)
+		}
+	case "peer-key":
+		if len(args) == 2 {
+			info, err := readAddress()
+			if err != nil {
+				return err
+			}
+			_, err = fmt.Fprintln(os.Stdout, info.ServerPublic.NodePublic.String())
+			return err
 		}
 	}
 	return errors.New("invalid peer helper command")
@@ -126,19 +144,39 @@ func allowed(path string, peer key.NodePublic) bool {
 	if err != nil {
 		return false
 	}
-	var keys []string
-	if json.Unmarshal(data, &keys) != nil {
+	var peers []struct {
+		Key string `json:"key"`
+	}
+	if json.Unmarshal(data, &peers) != nil {
 		return false
 	}
-	for _, k := range keys {
-		if k == peer.String() {
+	for _, entry := range peers {
+		if entry.Key == peer.String() {
 			return true
 		}
 	}
 	return false
 }
 
-func serve(ctx context.Context, identityPath, allowPath, exporter string) error {
+func exportEnvironment(path string) ([]string, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	var overrides map[string]string
+	if err := json.Unmarshal(data, &overrides); err != nil {
+		return nil, err
+	}
+	environment := os.Environ()
+	for _, name := range []string{"KIFUNE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "APPDATA", "LOCALAPPDATA"} {
+		if value, ok := overrides[name]; ok {
+			environment = append(environment, name+"="+value)
+		}
+	}
+	return environment, nil
+}
+
+func serve(ctx context.Context, identityPath, allowPath, exporter string, environment []string) error {
 	id, err := loadIdentity(identityPath)
 	if err != nil {
 		return err
@@ -165,7 +203,7 @@ func serve(ctx context.Context, identityPath, allowPath, exporter string) error 
 			if !ok {
 				return
 			}
-			serveExport(ctx, conn, exporter, func() bool { return allowed(allowPath, peer) })
+			serveExport(ctx, conn, exporter, environment, func() bool { return allowed(allowPath, peer) })
 		}
 	}
 	start, cancel := context.WithTimeout(ctx, timeout)
@@ -178,7 +216,7 @@ func serve(ctx context.Context, identityPath, allowPath, exporter string) error 
 	return nil
 }
 
-func serveExport(ctx context.Context, conn net.Conn, exporter string, authorized func() bool) {
+func serveExport(ctx context.Context, conn net.Conn, exporter string, environment []string, authorized func() bool) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	deadline, _ := ctx.Deadline()
@@ -190,6 +228,8 @@ func serveExport(ctx context.Context, conn net.Conn, exporter string, authorized
 		return
 	}
 	cmd := exec.CommandContext(ctx, exporter, "stats", "--export")
+	hideWindow(cmd)
+	cmd.Env = environment
 	output := &boundedExport{}
 	cmd.Stdout = output
 	if cmd.Run() != nil || output.Len() == 0 || !authorized() {
@@ -218,14 +258,11 @@ func fetch(ctx context.Context, identityPath string) error {
 	}
 	// The address contains a pre-shared key. Read it from stdin so it does
 	// not show up in process arguments or command history.
-	var address string
-	if err := json.NewDecoder(io.LimitReader(os.Stdin, 8192)).Decode(&address); err != nil {
-		return errors.New("invalid peer address")
+	info, err := readAddress()
+	if err != nil {
+		return err
 	}
-	if _, err := tailcat.ParseAddr(tailcat.Addr(address)); err != nil {
-		return errors.New("invalid peer address")
-	}
-	client := &tailcat.Client{Server: tailcat.Addr(address), Key: id.Private, Logf: logger.Discard}
+	client := &tailcat.Client{Server: info.Addr(), Key: id.Private, Logf: logger.Discard}
 	defer client.Close()
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
@@ -253,4 +290,17 @@ func fetch(ctx context.Context, identityPath string) error {
 		return errors.New("incomplete stats export")
 	}
 	return nil
+}
+
+func readAddress() (tailcat.ConnInfo, error) {
+	var address string
+	if err := json.NewDecoder(io.LimitReader(os.Stdin, 8192)).Decode(&address); err != nil {
+		return tailcat.ConnInfo{}, errors.New("invalid peer address")
+	}
+	info, err := tailcat.ParseAddr(tailcat.Addr(address))
+	if err != nil || info.ServerPublic.NodePublic.IsZero() || info.PresharedKey.IsZero() ||
+		len(info.Region) != 1 || info.Region[0] == nil {
+		return tailcat.ConnInfo{}, errors.New("invalid peer address")
+	}
+	return info, nil
 }

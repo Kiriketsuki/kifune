@@ -49,6 +49,10 @@ pub enum Fetch {
 /// Reads the export of one peer. Tests use a fake.
 pub trait PeerSource: Sync {
     fn fetch(&self, peer: &str) -> Fetch;
+
+    fn cache_path(&self, cache: &Path, peer: &str) -> PathBuf {
+        cache_file(cache, peer)
+    }
 }
 
 /// Runs the system `ssh` client.
@@ -238,7 +242,7 @@ fn read_one(
     } else {
         src.fetch(peer)
     };
-    let file = cache_file(cache_dir, peer);
+    let file = src.cache_path(cache_dir, peer);
     let note = match fetched {
         Fetch::Lines(text) => {
             let notes = write_cache(&file, &text)
