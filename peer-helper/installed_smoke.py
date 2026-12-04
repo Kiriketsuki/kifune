@@ -1,6 +1,7 @@
 """Run two isolated installs from the executable extracted by release CI."""
 
 import hashlib
+from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
@@ -52,6 +53,10 @@ class Install:
         self.exe.rename(self.real)
         shutil.copy2(counter, self.exe)
 
+    def uninstrument(self):
+        self.exe.unlink()
+        self.real.rename(self.exe)
+
     def count(self):
         path = self.profile / "requests"
         return len(path.read_text().splitlines()) if path.is_file() else 0
@@ -83,6 +88,61 @@ class Install:
         result = subprocess.run(args, env=self.environment, capture_output=True, timeout=25)
         return result.returncode == 0
 
+    def simulate_legacy_registration(self):
+        root = self.profile / "stats-peer"
+        active = root / "active-helper.json"
+        current = root / json.loads(active.read_text())
+        legacy = root / ("kifune-peer" + suffix)
+        shutil.copy2(current, legacy)
+        if sys.platform == "win32":
+            path = str(legacy).replace("'", "''")
+            script = (
+                "$ErrorActionPreference='Stop'; "
+                f"$task=Get-ScheduledTask -TaskName '{self.label}'; "
+                f"$action=New-ScheduledTaskAction -Execute '{path}' -Argument $task.Actions[0].Arguments; "
+                "$task | Set-ScheduledTask -Action $action | Out-Null"
+            )
+            subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script],
+                           check=True, timeout=25)
+        else:
+            service_file = Path(json.loads((root / "registration.json").read_text()))
+            service_file.write_text(service_file.read_text().replace(str(current), str(legacy)))
+            if sys.platform == "darwin":
+                domain = f"gui/{os.getuid()}"
+                subprocess.run(["launchctl", "bootout", f"{domain}/{self.label}"], check=True, timeout=25)
+                subprocess.run(["launchctl", "bootstrap", domain, str(service_file)], check=True, timeout=25)
+            else:
+                subprocess.run(["systemctl", "--user", "daemon-reload"], check=True, timeout=25)
+        require(self.registration("restart"), "could not start legacy helper registration")
+        active.unlink()
+        return legacy
+
+
+@contextmanager
+def retain_windows_file(path):
+    if sys.platform != "win32":
+        yield
+        return
+    # Hold a separate handle that denies deletion even after the scheduled
+    # process stops. The new helper must start without overwriting this file.
+    import ctypes
+    from ctypes import wintypes
+
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.CreateFileW.argtypes = [
+        wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, wintypes.LPVOID,
+        wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE,
+    ]
+    kernel.CreateFileW.restype = wintypes.HANDLE
+    kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+    handle = kernel.CreateFileW(str(path), 0x80000000, 3, None, 3, 0, None)
+    if handle == ctypes.c_void_p(-1).value:
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        yield
+    finally:
+        kernel.CloseHandle(handle)
+
 
 with tempfile.TemporaryDirectory(prefix="kifune-release-stats-") as directory:
     # Resolve symlinks so the registration names agree with current_exe on macOS.
@@ -110,9 +170,28 @@ with tempfile.TemporaryDirectory(prefix="kifune-release-stats-") as directory:
         require((a.count(), b.count()) == (1, 1), "explicit stats did not produce one request per peer")
         require(a.state(offline=True) == "stale", "offline did not use the cache")
         require((a.count(), b.count()) == (1, 1), "cached offline report caused a pull")
+        root_a = a.profile / "stats-peer"
+        preserved = [root_a / "identity.json", root_a / "pairs.json",
+                     *list((a.profile / "peers").rglob("*.jsonl"))]
+        require(len(preserved) > 2, "upgrade test has no peer cache")
+        before = {path: path.read_bytes() for path in preserved}
+        legacy = a.simulate_legacy_registration()
+        a.uninstrument()
+        with retain_windows_file(legacy):
+            a.run("stats", "peer", "refresh")
+            require(a.registration("exists"), "upgrade lost the login registration")
+            require(json.loads((root_a / "active-helper.json").read_text()) != legacy.name,
+                    "upgrade kept the legacy helper")
+            if sys.platform == "win32":
+                require(legacy.is_file(), "locked legacy helper disappeared during upgrade")
+        a.instrument()
+        require(all(path.read_bytes() == old for path, old in before.items()),
+                "upgrade changed pairing or cache")
+        require((a.count(), b.count()) == (1, 1), "helper upgrade caused a pull")
+        require(b.state() == "live" and a.count() == 2, "upgraded helper could not answer")
         require(b.registration("restart"), "registered listener could not restart")
         time.sleep(5)
-        require((a.count(), b.count()) == (1, 1), "listener restart caused a pull")
+        require((a.count(), b.count()) == (2, 1), "listener restart caused a pull")
         require(a.state() == "live" and b.count() == 2, "listener restart changed its identity")
         b.run("stats", "peer", "revoke", "a")
         require(not b.registration("exists"), "last revocation left a login registration")
@@ -123,4 +202,5 @@ with tempfile.TemporaryDirectory(prefix="kifune-release-stats-") as directory:
             require(not install.registration("exists"), "uninstall left a login registration")
             require(not (install.profile / "stats-peer").exists(), "uninstall left peer identity files")
     print("Release archive counts: pairing/idle/export/offline 0, explicit stats 1 per peer, "
-          "listener restart 0, explicit fetch after restart 1, revoked access 0")
+          "helper upgrade 0, explicit fetch after upgrade 1, listener restart 0, "
+          "explicit fetch after restart 1, revoked access 0")

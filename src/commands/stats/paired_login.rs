@@ -12,6 +12,10 @@ use crate::t3::{hide_window, run_captured_tree};
 const REGISTERED: &str = "registration.json";
 const ENVIRONMENT: &str = "export-environment.json";
 
+pub fn registered(root: &Path) -> bool {
+    root.join(REGISTERED).is_file()
+}
+
 pub fn install(root: &Path, helper: &Path) -> Result<()> {
     let executable = std::env::current_exe()?;
     let mut environment = BTreeMap::new();

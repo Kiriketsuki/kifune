@@ -21,12 +21,14 @@ pub const DIR: &str = "stats-peer";
 const BUNDLE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/kifune-peer"));
 const IDENTITY: &str = "identity.json";
 const PEERS: &str = "pairs.json";
+const ACTIVE_HELPER: &str = "active-helper.json";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Action {
     Invite,
     Pair(String),
     Revoke(String),
+    Refresh,
     Notices,
 }
 
@@ -90,7 +92,7 @@ impl PeerSource for Source {
         let Some(peer) = self.peers.get(&name.to_ascii_lowercase()) else {
             return self.ssh.fetch(name);
         };
-        let exe = helper_path(&self.root);
+        let exe = self.root.join(bundle_name());
         let cmd = command(&exe, "fetch", &self.root);
         let Ok(input) = serde_json::to_vec(&peer.address) else {
             return Fetch::Failed(NoteCode::PeerFailed);
@@ -124,6 +126,7 @@ pub fn run(action: Action) -> Result<i32> {
         }
         Action::Pair(name) => pair(&root, name)?,
         Action::Revoke(name) => revoke(&root, &name)?,
+        Action::Refresh => refresh(&root)?,
         Action::Notices => unreachable!(),
     }
     Ok(0)
@@ -165,11 +168,78 @@ fn pair(root: &Path, name: String) -> Result<()> {
         }
         // Install with the previous allowlist first. A failed installation
         // leaves the new identity unauthorized.
-        login::install(root, &helper)?;
+        activate(root, &helper)?;
         peers.push(Peer { name, address, key });
         save(root, &peers)
     })?;
     println!("Peer paired. Stats sharing starts at login.");
+    Ok(())
+}
+
+/// Update the listener for a paired profile after replacing the main exe.
+/// Existing identities, allowlists and caches stay in the same directory.
+pub fn refresh(root: &Path) -> Result<()> {
+    if BUNDLE.is_empty() || !root.is_dir() {
+        return Ok(());
+    }
+    let root = std::path::absolute(root)?;
+    // The common stats path can skip the lock and login manager.
+    if load(&root)?.is_empty()
+        || (login::registered(&root)
+            && registered_helper(&root)?.as_deref() == Some(bundle_name())
+            && root.join(bundle_name()).is_file())
+    {
+        return Ok(());
+    }
+    crate::state::with_lock(&root.join("pairs.lock"), || {
+        if !load(&root)?.is_empty() {
+            let helper = install_helper(&root)?;
+            activate(&root, &helper)?;
+        }
+        Ok(())
+    })
+}
+
+fn registered_helper(root: &Path) -> Result<Option<String>> {
+    match fs::read(root.join(ACTIVE_HELPER)) {
+        Ok(data) => Ok(Some(serde_json::from_slice(&data)?)),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e.into()),
+    }
+}
+
+fn activate(root: &Path, helper: &Path) -> Result<()> {
+    let active = registered_helper(root)?;
+    if login::registered(root) && active.as_deref() == Some(bundle_name()) {
+        return Ok(());
+    }
+    let old = if login::registered(root) {
+        let name = active.as_deref().unwrap_or(legacy_name());
+        // Only a file directly inside this profile can be a previous helper.
+        if Path::new(name).file_name().and_then(|n| n.to_str()) != Some(name) {
+            return Err(Error::Config(
+                "invalid registered stats helper filename".into(),
+            ));
+        }
+        login::remove(root)?;
+        Some(root.join(name))
+    } else {
+        None
+    };
+    if let Err(error) = login::install(root, helper).and_then(|()| {
+        crate::state::write_atomic_private(&root.join(ACTIVE_HELPER), &bundle_name())
+    }) {
+        let _ = login::remove(root);
+        if let Some(old) = &old {
+            let _ = login::install(root, old);
+        }
+        return Err(error);
+    }
+    if let Some(old) = old.filter(|old| old != helper) {
+        // An old process may still have its image open on Windows. Leaving
+        // the old file for uninstall does not block activating the new one.
+        let _ = fs::remove_file(old);
+    }
     Ok(())
 }
 
@@ -287,13 +357,26 @@ fn valid_key(key: &str) -> bool {
         .is_some_and(|value| value.len() == 64 && value.bytes().all(|b| b.is_ascii_hexdigit()))
 }
 
-fn helper_path(root: &Path) -> PathBuf {
-    let name = if cfg!(windows) {
+fn legacy_name() -> &'static str {
+    if cfg!(windows) {
         "kifune-peer.exe"
     } else {
         "kifune-peer"
-    };
-    root.join(name)
+    }
+}
+
+fn bundle_name() -> &'static str {
+    static NAME: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    NAME.get_or_init(|| {
+        let digest = ring::digest::digest(&ring::digest::SHA256, BUNDLE);
+        let id: String = digest
+            .as_ref()
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+        let suffix = if cfg!(windows) { ".exe" } else { "" };
+        format!("kifune-peer-{id}{suffix}")
+    })
 }
 
 fn install_helper(root: &Path) -> Result<PathBuf> {
@@ -318,7 +401,7 @@ fn install_helper(root: &Path) -> Result<PathBuf> {
         Err(e) if e.kind() == io::ErrorKind::AlreadyExists && root.is_dir() => {}
         Err(e) => return Err(e.into()),
     }
-    let path = helper_path(root);
+    let path = root.join(bundle_name());
     if path.is_file() {
         return Ok(path);
     }

@@ -67,6 +67,7 @@ Commands:
                            Read the other installation's invitation and
                            enable stats sharing at login
   stats peer revoke <name> Remove a paired installation
+  stats peer refresh       Apply the bundled listener after a manual update
   stats peer notices       Show bundled transport notices
   init [flags]             Set up boat, GitHub, T3 and the MCP entries
                            (see kifune init --help)
@@ -595,6 +596,7 @@ fn parse_stats_peer(parser: &mut lexopt::Parser) -> Result<Command> {
     let action = match parser.value()?.string()?.as_str() {
         "invite" => Action::Invite,
         "notices" => Action::Notices,
+        "refresh" => Action::Refresh,
         "revoke" => Action::Revoke(parser.value()?.string()?),
         "pair" => {
             let name = parser.value()?.string()?;
@@ -610,7 +612,7 @@ fn parse_stats_peer(parser: &mut lexopt::Parser) -> Result<Command> {
         }
         _ => {
             return Err(Error::Usage(
-                "expected peer invite, pair, revoke or notices".into(),
+                "expected peer invite, pair, revoke, refresh or notices".into(),
             ));
         }
     };

@@ -361,6 +361,12 @@ the listener and removes the local identity, invitations, and caches.
 `kifune stats peer notices` prints the bundled Tailcat and Tailscale
 license notices.
 
+`kifune self-update` refreshes the listener while keeping the pairing
+identity and cache. After replacing the executable manually, run
+`kifune stats peer refresh` to apply the new listener immediately. An
+online stats command also applies a pending refresh. Refreshing the
+listener makes zero stats pulls.
+
 ### Existing SSH peers
 
 `peers = ["kiwork"]` in the config names other machines reachable by SSH.

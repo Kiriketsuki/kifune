@@ -151,7 +151,13 @@ pub fn run(o: &Options) -> Result<i32> {
     };
     let filter = filter(o, calendar::local_day(now, clock.tz_offset_min))?;
     let host = peers::local_host();
-    let source = paired::Source::new(dir.join(paired::DIR), &sc.peers);
+    let paired_root = std::path::absolute(dir.join(paired::DIR))?;
+    if !o.offline
+        && let Err(error) = paired::refresh(&paired_root)
+    {
+        eprintln!("kifune stats: could not refresh the peer listener ({error})");
+    }
+    let source = paired::Source::new(paired_root, &sc.peers);
     let mut peer_names = sc.peers.clone();
     peer_names.extend(source.names());
     let reads = peers::gather(
