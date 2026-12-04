@@ -1,11 +1,33 @@
 """Score an already-built kifune CLI against the registered stats task."""
 
 import json
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import os
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
+from threading import Thread
+
+
+class BoatFixture(BaseHTTPRequestHandler):
+    """Serve only checked-in example responses, bound to loopback."""
+
+    def do_GET(self):
+        name = {"/limits": "limits.json", "/me": "me.json"}.get(self.path)
+        if name is None:
+            self.send_error(404)
+            return
+        fixtures = Path(__file__).resolve().parents[2] / "tests" / "fixtures" / "boat"
+        payload = (fixtures / name).read_bytes()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(payload)))
+        self.end_headers()
+        self.wfile.write(payload)
+
+    def log_message(self, *_):
+        pass
 
 
 def event(install, sandbox, cost):
@@ -17,13 +39,18 @@ def event(install, sandbox, cost):
     }) + "\n"
 
 
-def score(binary, home):
+def score(binary, home, boat_url):
     env = {
         key: val for key, val in os.environ.items()
         if not key.upper().startswith(("KIFUNE_", "BOAT_", "XDG_"))
+        and not key.upper().endswith("_PROXY")
     }
     env["KIFUNE_HOME"] = str(home)
     env["PATH"] = str(home)
+    env["COMPUTERNAME"] = "example-local"
+    env["HOSTNAME"] = "example-local"
+    env["KIFUNE_API_BASE"] = boat_url
+    env["KIFUNE_BOAT_API_KEY"] = "synthetic-key"
     (home / "peers").mkdir()
     config = home / "config.json"
     config.write_text(json.dumps({
@@ -43,7 +70,9 @@ def score(binary, home):
 
     def report(*args):
         result = run("stats", "--json", *args)
-        return json.loads(result.stdout) if result.returncode == 0 else {}
+        value = json.loads(result.stdout) if result.returncode == 0 else {}
+        value.pop("generated_at", None)
+        return value
 
     flags = "--no-peers", "--offline"
     cached = report("--offline")
@@ -63,7 +92,7 @@ def score(binary, home):
     conflict = run("stats", "--export", "--no-peers")
     duplicate_error = duplicate.stderr.partition("\n")[0]
     conflict_error = conflict.stderr.partition("\n")[0]
-    return {
+    results = {
         "help": "--no-peers" in run("--help").stdout,
         "duplicate": duplicate.returncode == 2 and "--no-peers" in duplicate_error
         and ("once" in duplicate_error or "duplicate" in duplicate_error),
@@ -71,12 +100,32 @@ def score(binary, home):
         and "--export" in conflict_error,
         "offline_local_equivalence": bool(local) and isolated == local,
         "default_cache": bool(cached.get("peers")) and cached != local,
-        "independent_plan": bool(local_online) and online == local_online and unchanged_cache,
+        "independent_plan": online == local_online and unchanged_cache
+        and local_online.get("plan", {}).get("status") == "live",
         "local_card": bool(actual) and without_flag.returncode == 0 and actual == card.read_bytes(),
     }
+    if "--observations" in sys.argv[2:]:
+        return {
+            "default_offline_totals": cached.get("totals"),
+            "default_offline_peers": cached.get("peers"),
+            "no_peers_offline_totals": isolated.get("totals"),
+            "no_peers_offline_peers": isolated.get("peers"),
+            "no_peers_plan": online.get("plan", {}).get("status"),
+            "duplicate_error": duplicate_error,
+            "export_error": conflict_error,
+        }
+    return results
 
 
 if __name__ == "__main__":
-    with tempfile.TemporaryDirectory(prefix="kifune-ablation-") as tmp:
-        result = score(Path(sys.argv[1]).resolve(strict=True), Path(tmp))
+    with ThreadingHTTPServer(("127.0.0.1", 0), BoatFixture) as boat:
+        worker = Thread(target=boat.serve_forever, daemon=True)
+        worker.start()
+        try:
+            with tempfile.TemporaryDirectory(prefix="kifune-ablation-") as tmp:
+                url = f"http://127.0.0.1:{boat.server_port}"
+                result = score(Path(sys.argv[1]).resolve(strict=True), Path(tmp), url)
+        finally:
+            boat.shutdown()
+            worker.join()
     print(json.dumps(result, indent=2))
