@@ -24,6 +24,7 @@ use crate::stats::{self, Clock, Filter};
 pub mod card;
 pub mod import;
 pub mod merge;
+pub mod paired;
 pub mod peers;
 pub mod publish;
 pub mod settings;
@@ -150,9 +151,18 @@ pub fn run(o: &Options) -> Result<i32> {
     };
     let filter = filter(o, calendar::local_day(now, clock.tz_offset_min))?;
     let host = peers::local_host();
+    let paired_root = std::path::absolute(dir.join(paired::DIR))?;
+    if !o.offline
+        && let Err(error) = paired::refresh(&paired_root)
+    {
+        eprintln!("kifune stats: could not refresh the peer listener ({error})");
+    }
+    let source = paired::Source::new(paired_root, &sc.peers);
+    let mut peer_names = sc.peers.clone();
+    peer_names.extend(source.names());
     let reads = peers::gather(
-        &sc.peers,
-        &peers::Ssh::default(),
+        &peer_names,
+        &source,
         &dir.join(peers::CACHE_DIR),
         std::time::SystemTime::now(),
         o.offline,

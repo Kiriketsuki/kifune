@@ -142,7 +142,37 @@ pub fn run_with(opts: Options, d: &mut Deps) -> i32 {
     let file_store = FileStore::new(d.dirs.config.join(SECRETS_DIR));
     ok &= revoke(d, &file_store, dry);
     ok &= forget_key(d, &file_store, dry);
-    ok &= remove_dirs(d, dry);
+    let peer_root = d.dirs.data.join(crate::commands::stats::paired::DIR);
+    let sharing_removed = if !peer_root.is_dir() {
+        true
+    } else if dry {
+        line(
+            d.out,
+            "stats listener",
+            "would remove the login registration and pairing",
+        );
+        true
+    } else {
+        match crate::commands::stats::paired::uninstall(&peer_root) {
+            Ok(()) => {
+                line(
+                    d.out,
+                    "stats listener",
+                    "changed (removed login registration and pairing)",
+                );
+                true
+            }
+            Err(e) => {
+                line(
+                    d.out,
+                    "stats listener",
+                    &format!("failed ({})", redact(&e.to_string())),
+                );
+                false
+            }
+        }
+    };
+    ok &= sharing_removed && remove_dirs(d, dry);
     let remove = if cfg!(windows) {
         format!("del \"{}\"", d.exe.display())
     } else {

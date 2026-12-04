@@ -62,6 +62,13 @@ Commands:
                            report on a terminal only. NO_COLOR turns it
                            off, and CLICOLOR_FORCE or FORCE_COLOR turn it
                            on
+  stats peer invite        Print this installation's private invitation
+  stats peer pair <name> --enable-listener
+                           Read the other installation's invitation and
+                           enable stats sharing at login
+  stats peer revoke <name> Remove a paired installation
+  stats peer refresh       Apply the bundled listener after a manual update
+  stats peer notices       Show bundled transport notices
   init [flags]             Set up boat, GitHub, T3 and the MCP entries
                            (see kifune init --help)
   doctor [--json]          Check the local setup
@@ -125,6 +132,7 @@ enum Command {
     },
     Reap,
     Stats(commands::stats::Options),
+    StatsPeer(commands::stats::paired::Action),
     Doctor {
         json: bool,
     },
@@ -236,6 +244,7 @@ fn dispatch(cmd: Command) -> Result<i32> {
         Command::List { json } => commands::list::run(json),
         Command::Reap => commands::reap::run(),
         Command::Stats(opts) => commands::stats::run(&opts),
+        Command::StatsPeer(action) => commands::stats::paired::run(action),
         Command::Doctor { json } => commands::doctor::run(json),
         Command::Init(opts) => commands::init::run(&opts),
         Command::InitHelp => {
@@ -545,6 +554,7 @@ fn parse_stats(parser: &mut lexopt::Parser) -> Result<Command> {
     while let Some(arg) = parser.next()? {
         let name = match &arg {
             Long(n) => n.to_string(),
+            Value(v) if seen.is_empty() && v == "peer" => return parse_stats_peer(parser),
             _ => return Err(arg.unexpected().into()),
         };
         if seen.contains(&name) {
@@ -578,6 +588,38 @@ fn parse_stats(parser: &mut lexopt::Parser) -> Result<Command> {
         seen.push(name);
     }
     Ok(Command::Stats(o))
+}
+
+fn parse_stats_peer(parser: &mut lexopt::Parser) -> Result<Command> {
+    use commands::stats::paired::Action;
+    use lexopt::prelude::*;
+    let action = match parser.value()?.string()?.as_str() {
+        "invite" => Action::Invite,
+        "notices" => Action::Notices,
+        "refresh" => Action::Refresh,
+        "revoke" => Action::Revoke(parser.value()?.string()?),
+        "pair" => {
+            let name = parser.value()?.string()?;
+            match parser.next()? {
+                Some(Long("enable-listener")) => Action::Pair(name),
+                _ => {
+                    return Err(Error::Usage(
+                        "pair requires --enable-listener to authorize stats sharing at login"
+                            .into(),
+                    ));
+                }
+            }
+        }
+        _ => {
+            return Err(Error::Usage(
+                "expected peer invite, pair, revoke, refresh or notices".into(),
+            ));
+        }
+    };
+    if let Some(extra) = parser.next()? {
+        return Err(extra.unexpected().into());
+    }
+    Ok(Command::StatsPeer(action))
 }
 
 /// Reads an optional `--check`.

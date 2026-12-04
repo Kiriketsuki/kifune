@@ -91,6 +91,18 @@ pub fn run_captured_tree_capped(
     run(cmd, timeout, true, Some(cap), None)
 }
 
+/// Runs a bounded child with input that must stay out of its arguments.
+pub fn run_captured_tree_capped_input(
+    mut cmd: Command,
+    timeout: Duration,
+    cap: usize,
+    input: Vec<u8>,
+) -> std::io::Result<Option<(RunOutput, bool)>> {
+    tree::own_group(&mut cmd);
+    cmd.stdin(std::process::Stdio::piped());
+    run(cmd, timeout, true, Some(cap), Some(input))
+}
+
 fn run(
     mut cmd: Command,
     timeout: Duration,

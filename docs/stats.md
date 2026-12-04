@@ -333,7 +333,43 @@ real name, and the scope line then shows `private work`.
 
 ## Peers
 
-`peers = ["kiwork"]` in the config names other machines on the tailnet.
+### Pair two installations
+
+Release builds include a stats-only helper based on Tailcat. Run
+`kifune stats peer invite` on each machine and exchange the printed
+invitations through a private, trusted channel. An invitation includes a
+pre-shared key. Each machine must approve the other separately.
+
+On each machine, run `kifune stats peer pair <name> --enable-listener`
+and paste the invitation from the other machine at the prompt. The flag
+authorizes a user login listener. The listener starts immediately and
+can answer while all terminals are closed. It uses Task Scheduler on
+Windows, LaunchAgents on macOS, and the systemd user manager on Linux.
+Use one private profile directory per installation.
+
+`kifune stats` requests one export from each paired peer. `--offline`
+uses the last good results. Inviting, pairing, idle time, login, and
+`stats --export` make zero stats pulls. Tailcat may contact its relay
+infrastructure and exchange connectivity traffic at startup and while
+idle. The listener only reads and sends an export in response to an
+authenticated request.
+
+Run `kifune stats peer revoke <name>` to remove an identity from this
+installation's allowlist and clear its cached export. The last
+revocation unregisters the listener. `kifune uninstall` unregisters
+the listener and removes the local identity, invitations, and caches.
+`kifune stats peer notices` prints the bundled Tailcat and Tailscale
+license notices.
+
+`kifune self-update` refreshes the listener while keeping the pairing
+identity and cache. After replacing the executable manually, run
+`kifune stats peer refresh` to apply the new listener immediately. An
+online stats command also applies a pending refresh. Refreshing the
+listener makes zero stats pulls.
+
+### Existing SSH peers
+
+`peers = ["kiwork"]` in the config names other machines reachable by SSH.
 For each peer, `kifune stats` runs this, all peers at once:
 
 ```sh
@@ -375,7 +411,7 @@ ssh -o BatchMode=yes -o ConnectTimeout=5 kiwork kifune stats --export
 - Exit 0 with no output is a failed read (`empty_export`), and the old
   cache stays. A real export always starts with its owners line, even
   on a machine with no events.
-- `--offline` makes no SSH call and uses the caches.
+- `--offline` skips peer connections and uses the caches.
 - The peers and the explicit owners come from the config without the
   `init` gate, so `KIFUNE_PEERS=kiwork kifune stats` works before
   `kifune init` too.

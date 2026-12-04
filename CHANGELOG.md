@@ -6,6 +6,21 @@ All notable changes to kifune are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-04
+
+### Added
+
+- Pair two installations for on-demand cross-machine stats using the
+  bundled Tailcat transport. On each machine, run `kifune stats peer invite`,
+  then run `kifune stats peer pair <name> --enable-listener` and paste the
+  other machine's invitation. Pairing explicitly enables stats sharing
+  at user login. `kifune stats` pulls once per peer and `--offline` uses
+  the last good result. Existing SSH peer settings still work. See
+  [Peers](docs/stats.md#peers) for revocation and listener cleanup.
+- `kifune self-update` refreshes a paired listener while preserving its
+  identity, allowlist, and cache. After a manual executable replacement,
+  run `kifune stats peer refresh` to apply the bundled helper immediately.
+
 ## [0.4.2] - 2026-12-04
 
 ### Added

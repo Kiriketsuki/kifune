@@ -52,7 +52,28 @@ pub fn run(opts: Options) -> Result<i32> {
     }
     let base = base.unwrap_or_else(release::default_base);
     let exe = std::env::current_exe()?;
-    run_with(opts, &base, &exe, env!("CARGO_PKG_VERSION"), &mut out)
+    let updated = run_update(opts, &base, &exe, env!("CARGO_PKG_VERSION"), &mut out)?;
+    if updated {
+        let root = crate::config::data_dir()?.join(crate::commands::stats::paired::DIR);
+        if root.join("pairs.json").is_file() {
+            use std::process::{Command, Stdio};
+            let mut command = Command::new(&exe);
+            command
+                .args(["stats", "peer", "refresh"])
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped());
+            crate::t3::hide_window(&mut command);
+            let result = crate::t3::run_captured_tree(command, std::time::Duration::from_secs(60))?;
+            if !result.is_some_and(|output| output.status.success()) {
+                return Err(Error::Config(
+                    "updated kifune, but the stats listener could not refresh. Run kifune stats peer refresh to retry".into(),
+                ));
+            }
+            line(&mut out, "stats listener", "refreshed");
+        }
+    }
+    Ok(0)
 }
 
 fn line(out: &mut dyn Write, step: &str, status: &str) {
@@ -68,6 +89,16 @@ pub fn run_with(
     current: &str,
     out: &mut dyn Write,
 ) -> Result<i32> {
+    run_update(opts, base, exe, current, out).map(|_| 0)
+}
+
+fn run_update(
+    opts: Options,
+    base: &str,
+    exe: &Path,
+    current: &str,
+    out: &mut dyn Write,
+) -> Result<bool> {
     let asset = release::asset_name().ok_or_else(|| {
         Error::Config(format!(
             "self-update: no release exists for {} {}. Build kifune from source",
@@ -83,14 +114,14 @@ pub fn run_with(
     if !release::is_newer(&latest.version, &current_v) {
         let what = format!("kifune {current} is up to date (latest release {latest_text})");
         line(out, "check", &what);
-        return Ok(0);
+        return Ok(false);
     }
     if opts.check {
         let what = format!(
             "kifune {latest_text} is available (this is {current}). Run: kifune self-update"
         );
         line(out, "check", &what);
-        return Ok(0);
+        return Ok(false);
     }
     line(
         out,
@@ -99,7 +130,7 @@ pub fn run_with(
     );
     let bytes = fetch_exe(&http, &latest, asset, out)?;
     install(exe, &bytes, out)?;
-    Ok(0)
+    Ok(true)
 }
 
 /// Downloads, checks and unpacks the exe of `asset`.
