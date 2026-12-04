@@ -61,61 +61,7 @@ Probe facts and redacted boat responses: `tests/fixtures/boat/*.json`.
 
 ## Technical Plan
 
-**Affected Components**: new repo `octo-user/kifune`, one Rust binary crate.
-
-| Module | Job |
-|---|---|
-| `src/main.rs` | Argument parsing with `lexopt`, dispatch to commands |
-| `src/config.rs` | Load `~/.kifune/config.json`, apply defaults |
-| `src/guard.rs` | Parse a repo reference, check the owner against `allowed_owners` |
-| `src/state.rs` | `~/.kifune/state.json`, atomic write (temp file, then rename) |
-| `src/boat.rs` | `BoatApi` trait plus the `ureq` client for boat REST v1 |
-| `src/t3.rs` | `T3Cli` trait plus the process wrapper for the local `t3` CLI |
-| `src/bootstrap.rs` | The remote steps, run through `BoatApi::exec` and `write_file` |
-| `src/commands/{up,down,list,reap,doctor,exec}.rs` | One file per command |
-| `src/reaper.rs` | Pure decision function: which sandboxes to reap, and why |
-| `src/mcp.rs` | Stdio JSON-RPC 2.0 MCP server, no async runtime |
-
-**Data Model Changes**:
-- `~/.kifune/config.json`: `{ allowed_owners: ["octo-user"], idle_minutes: 10, ttl_minutes: 60, sandbox_type: "default", environment: "kifune", t3_access: "full-access", base_snapshot: null, api_base: "https://boat.dev/api/v1" }`. Every field is optional. Missing fields take these defaults. `environment` must be `kifune`, because the scoped API key works only for that boat environment. `public_host` is removed, because the probe showed that only a public host works.
-- `~/.kifune/state.json`: `{ version: 1, sandboxes: [{ sandbox_id, environment_id, repo, url, created_at, last_busy_at, ever_busy }] }`.
-- boat labels on each sandbox: `kifune=1`, `kifune.repo=<owner>.<name>`.
-- The boat API key comes from `BOAT_API_KEY`, else the file `~/.kifune/api-key`. It never goes in the repo, the vault, or logs.
-
-**API Contracts** (boat REST v1, base `https://boat.dev/api/v1`, `Authorization: Bearer boat_...`):
-- `POST /sandboxes`: `{type, ttlSeconds, labels, environment, hostedPorts?, from?}`. Returns 202 with `sandbox.state: provisioning`.
-- `GET /sandboxes/{id}`: poll until `state` is `ready`, `idle` or `running`. `error` and `cancelled` are failures.
-- `GET /sandboxes?label=kifune%3D1&include=cost`: list, paginate with `pageInfo.nextCursor`.
-- `DELETE /sandboxes/{id}` with header `X-Ascii-Confirm-Delete: <id>`. Returns 202, asynchronous.
-- `POST /sandboxes/{id}/commands`: `{command, cwd?, env?, timeoutSeconds (max 600), detached?}`. Sync reply has `exitCode`, `stdout`, `stderr`, `timedOut`.
-- `PUT /sandboxes/{id}/files`: `{path, content, encoding}`. Path under `/home/user` or `/tmp`.
-- `POST /sandboxes/{id}/host`: `{port, public, localhost}`. Returns `url` (with `?_token=` when private).
-- Errors use `{ok:false, code, message, status}`. 429 carries `Retry-After`. 409 `sandbox_starting` is retryable.
-
-Local T3 CLI (v0.1.13):
-- `t3 --version` prints `t3 vX.Y.Z`.
-- `t3 environment link <url> --pairing-code <code> --access <mode>`, `t3 environment list --json`, `t3 environment unlink <id>`.
-
-Remote T3 on the sandbox:
-- Install: `curl -fsSL https://t3.codes/install.sh | T3CODE_VERSION=<x.y.z> sh`. The binary lands at `~/.local/bin/t3`.
-- Turn on links: write `{"linkedEnvironmentsEnabled": true}` to `~/.t3/userdata/settings.json`.
-- Serve: `t3 serve --host 127.0.0.1 --port 3773`, detached.
-- Pair: `t3 auth pairing create --json --ttl 5m --label kifune [--scope ...]`.
-- Project: `t3 project add <path> --title <name>`.
-- Activity: `t3 thread list --json`, run by the reaper through exec.
-
-MCP: stdio transport, newline-delimited JSON-RPC 2.0. Nothing but MCP messages goes to stdout. Logs go to stderr. Two protocol revisions are supported:
-- `2025-11-25`: `initialize` handshake, then `notifications/initialized`, `tools/list`, `tools/call`, `ping`. If the client asks for an unsupported version, the server answers with its latest supported version.
-- `2026-07-28`: no handshake. Each request carries its version in `_meta`. An unsupported version gets error `-32022` with `data: {supported, requested}`. The T8 worker reads the 2026-07-28 spec for the discovery method and the exact `_meta` key.
-Domain failures return a tool result with `isError: true`. JSON-RPC errors are only for protocol faults (bad JSON, unknown method, unknown tool).
-
-Remote shell safety: boat exec runs a shell string. Owner and repo names must match `^[A-Za-z0-9_.-]+$`, and every value placed in a remote shell string is single-quoted by one helper.
-
-Create safety: `POST /sandboxes` sends `Idempotency-Key`, and a retry reuses the same key. Exec is never retried after a response that may mean it ran.
-
-State safety: the CLI and the MCP reaper thread both write `state.json`. A lock file (`state.lock`, created with create-new semantics, stale after 60 s) serialises writers.
-
-**Dependencies**: `ureq` (rustls with the `ring` provider, no cmake), `serde`, `serde_json`, `lexopt`. Dev only: a mock `BoatApi` and `T3Cli`. No tokio. No `toml` (config is JSON).
+The current implementation lives in [the CLI](../../../src/main.rs), [configuration schema](../../../config.schema.json), [Boat client](../../../src/boat/client.rs), [T3 wrapper](../../../src/t3.rs) and [MCP server](../../../src/mcp.rs). The [integration tests](../../../tests) cover the implemented paths.
 
 **Risks**:
 | Risk | Likelihood | Mitigation |
@@ -220,25 +166,6 @@ Feature: kifune v1
       Then no output stream contains the fake key
       And the tool names boat_up, boat_list, boat_down and boat_exec still print unmasked
 ```
-
----
-
-## Task Breakdown
-
-| ID  | Task | Priority | Dependencies | Status |
-|:----|:-----|:---------|:-------------|:-------|
-| T1  | Scaffold the crate: Cargo.toml (pinned deps, release profile for size), module stubs, README, .gitignore, CI workflow (fmt, clippy, test on ubuntu and windows) | High | None | done |
-| T2  | `config.rs` and `guard.rs` with unit tests (the guard scenario outlines) | High | T1 | done |
-| T3  | `state.rs` with atomic write and unit tests | High | T1 | done |
-| T4  | `boat.rs`: `BoatApi` trait, ureq client, error envelope, retry on 429 and `sandbox_starting`, key redaction, unit tests with a mock HTTP layer | High | T1 | done |
-| T5  | `t3.rs`: `T3Cli` trait, CLI discovery (Windows `.cmd`, Linux PATH and `~/.t3/bin`), version, link, list, unlink, unit tests | High | T1 | done |
-| T6  | `bootstrap.rs` and `commands/up.rs`, `down.rs`, `exec.rs` with rollback, tests against the mocks | High | T2, T3, T4, T5 | done |
-| T7  | `reaper.rs` decision function, `commands/reap.rs`, `list.rs`, `doctor.rs`, tests | High | T6 | done |
-| T8  | `mcp.rs` stdio server, background reaper thread, framing tests | High | T7 | done |
-| T9  | Live run on boat: settle Open Questions 1 to 3, fix what breaks, record the results in the README | High | T8 | done |
-| T10 | boat account guard: dedicated `kifune` boat environment (GitHub and agent logins in, secrets and boat credentials out, inbound boat-only), scoped `ci` API key for that environment at `~/.kifune/api-key`. The credentials proxy stays off (cost, user decision) | High | None | done |
-| T11 | Install on Windows, register the MCP with Claude Code user scope, end-to-end run through a T3 orchestrator thread | High | T9, T10 | done |
-| T12 | Vault rule `boat-offload.md` and one pointer line in `arch-linux.md` | Med | T11 | done |
 
 ---
 

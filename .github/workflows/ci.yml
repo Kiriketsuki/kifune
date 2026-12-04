@@ -11,6 +11,21 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  msrv:
+    name: Check the manifest's minimum Rust version
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Read rust-version from Cargo.toml
+        id: rust-version
+        shell: bash
+        run: |
+          python -c 'import tomllib; print("version=" + tomllib.load(open("Cargo.toml", "rb"))["package"]["rust-version"])' >> "$GITHUB_OUTPUT"
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ steps.rust-version.outputs.version }}
+      - run: cargo check --locked --bin kifune
+
   check:
     name: fmt, clippy, test (${{ matrix.os }})
     strategy:

@@ -5,9 +5,8 @@ change.
 
 ## Build
 
-kifune is one Rust binary crate. It needs Rust 1.88 or newer (the MSRV), with
-edition 2024. It also needs a C compiler, because the `ring` crate compiles a
-small amount of C and assembly.
+See `rust-version` in `Cargo.toml` for the minimum Rust version. You also
+need a C compiler for the `ring` dependency.
 
 ```sh
 cargo build
