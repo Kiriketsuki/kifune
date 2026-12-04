@@ -6,6 +6,8 @@ All notable changes to kifune are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.4.2] - 2026-12-04
+
 ### Added
 
 - `boat_up` takes an optional `sandbox_type` input, and `kifune up` takes
