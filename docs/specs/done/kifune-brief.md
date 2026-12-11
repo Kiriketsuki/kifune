@@ -74,27 +74,4 @@ I opened 12 links, and all of them are cited above. I cut one claim, that aws-lc
    - The delegated child thread's test output appears in the orchestrator thread.
    - `boat usage` gives a real cost per run.
 
-### Rewritten prompt
-
-```
-Implement kifune v1 from docs/specs/todo/kifune-spec.md in the octo-user/kifune repo, with this brief as context.
-
-Build teardown first. Write the reaper decision function, `down`, and the up rollback, with tests, before the happy path of `up`.
-
-Use trait seams: `BoatApi` and `T3Cli`. Unit tests use in-memory fakes. Capture real boat JSON responses during the live run (T9) as golden fixtures, with the key and any token redacted.
-
-Guard hostile input. Validate the owner and the repo against `^[A-Za-z0-9_.-]+$`. Single-quote every value placed in a remote shell string. Test with names that hold `;`, `$()`, a space, and a newline.
-
-MCP: support the 2025-11-25 `initialize` handshake and the 2026-07-28 per-request `_meta` version. Domain failures go back as `isError: true` results. A harness test starts `kifune mcp` as a child process and checks that every stdout line is one JSON-RPC message.
-
-Settle the spec's open questions by experiment in T9: token-gated against public host URL, the pairing scope set, and the agent CLIs on the sandbox. Record what you saw in the README. Take the default when an experiment cannot run, and log it.
-
-Done means:
-- fmt, clippy -D warnings, and tests pass on Windows and in CI on Linux and Windows.
-- One live run through a T3 orchestrator thread returns the delegated test output.
-- After the idle window, `boat list --json` shows no kifune=1 sandbox and `t3 environment list --json` shows no kifune link.
-- The release binary is under 5 MB.
-- No boat key appears anywhere in the repo.
-```
-
 Separate ideas, out of scope here: a persistent sleeping box, GitHub `runs-on: boat`, a base snapshot to skip the T3 install.

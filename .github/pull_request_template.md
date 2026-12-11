@@ -8,9 +8,6 @@
 
 ## Checks
 
-- [ ] `cargo fmt --check` passes.
-- [ ] `cargo clippy --all-targets -- -D warnings` passes.
-- [ ] `cargo test` passes.
 - [ ] New behaviour has a test.
 - [ ] Fixtures and tests use synthetic ids only, never real account data.
 - [ ] The README and CHANGELOG describe any change that users see.
