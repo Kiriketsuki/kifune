@@ -259,7 +259,8 @@ impl T3Cli for ProcessT3 {
         }
         let path = self.base_dir.join("userdata").join("settings.json");
         match std::fs::read_to_string(&path) {
-            Ok(text) => settings_enabled(&text),
+            Ok(text) if settings_enabled(&text)? => self.list().map(|_| true),
+            Ok(_) => Ok(false),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
             Err(e) => Err(Error::Config(format!(
                 "cannot read {}: {e}",

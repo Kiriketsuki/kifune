@@ -16,7 +16,17 @@ const FAKE_KEY: &str = concat!("boat", "_uptypekey0000000000000000000000");
 
 const FAKE_T3_SOURCE: &str = r#"
 fn main() {
-    println!("t3 0.1.13");
+    let args: Vec<_> = std::env::args().skip(1).collect();
+    if args == ["--version"] {
+        println!("t3 {}", std::env::var("FAKE_T3_VERSION").unwrap_or_else(|_| "0.1.16-nightly.20261210.6030".into()));
+    } else if args == ["environment", "list", "--json"] {
+        if std::env::var_os("FAKE_LIST_ERROR").is_some() {
+            std::process::exit(3);
+        }
+        println!("[]");
+    } else {
+        std::process::exit(2);
+    }
 }
 "#;
 
@@ -133,11 +143,7 @@ fn run_up_with(
     let t3_home = dir.join("t3-home");
     std::fs::create_dir_all(&home).unwrap();
     std::fs::create_dir_all(t3_home.join("userdata")).unwrap();
-    std::fs::write(
-        t3_home.join("userdata").join("settings.json"),
-        r#"{"linkedEnvironmentsEnabled": true}"#,
-    )
-    .unwrap();
+    std::fs::write(t3_home.join("userdata").join("settings.json"), "{}").unwrap();
     let (base, seen) = fake_boat();
     let config = format!(
         r#"{{"api_base": "{base}", "allowed_owners": ["octo-user"],
@@ -256,4 +262,39 @@ fn env_or_flag_can_lower_the_cap() {
         );
         assert!(seen.lock().unwrap().is_empty());
     }
+}
+
+#[test]
+fn failed_environment_probe_stops_up_before_create() {
+    let (out, seen) = run_up_with(
+        "list-error",
+        "small",
+        true,
+        &[("FAKE_LIST_ERROR", "1")],
+        &[],
+    );
+    let detail = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success());
+    assert!(detail.contains("environment list"));
+    assert!(!detail.contains("Settings > Labs"));
+    assert!(
+        !seen
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|(line, _)| line.starts_with("POST /sandboxes"))
+    );
+}
+
+#[test]
+fn prior_nightly_with_missing_setting_uses_legacy_guidance() {
+    let (out, _) = run_up_with(
+        "legacy-off",
+        "small",
+        true,
+        &[("FAKE_T3_VERSION", "0.1.16-nightly.20261210.6029")],
+        &[],
+    );
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("Settings > Labs"));
 }
