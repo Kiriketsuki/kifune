@@ -27,7 +27,7 @@ rpassword = "=7.5.5"
 # stats colour: anstyle writes the escape codes and has no deps.
 # anstyle-query turns on virtual terminal processing for a Windows console.
 # Its windows-sys version is already in the tree.
-anstyle = "=1.0.14"
+anstyle = "=1.0.15"
 anstyle-query = "=1.1.5"
 
 [dev-dependencies]
