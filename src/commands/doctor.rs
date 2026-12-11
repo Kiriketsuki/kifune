@@ -355,7 +355,14 @@ fn version_check(inp: &Inputs) -> CheckResult {
 }
 
 fn linked_check(inp: &Inputs) -> CheckResult {
-    if with_t3(inp, |t| t.linked_environments_enabled())? {
+    let t3 = inp
+        .t3
+        .as_ref()
+        .map_err(|_| fail("needs the t3 CLI", FIX_T3_INSTALL))?;
+    let enabled = t3
+        .linked_environments_enabled()
+        .map_err(|e| fail(e, "check the T3 version and run t3 environment list --json"))?;
+    if enabled {
         Ok("on".to_string())
     } else {
         Err(fail("off", FIX_LINKED))

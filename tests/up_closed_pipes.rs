@@ -20,7 +20,11 @@ const FAKE_KEY: &str = concat!("boat", "_closedpipekey00000000000000000000");
 
 const FAKE_T3_SOURCE: &str = r#"
 fn main() {
-    println!("t3 0.1.13");
+    if std::env::args().skip(1).eq(["environment", "list", "--json"]) {
+        println!("[]");
+    } else {
+        println!("t3 0.1.13");
+    }
 }
 "#;
 

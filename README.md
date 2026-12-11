@@ -570,6 +570,16 @@ human at the sandbox:
   no one sees.
 - boat injects your Claude and Codex logins into the sandbox as real tokens.
   The paid boat credentials proxy avoids this. kifune does not turn it on.
+  The CLI command `kifune exec` preserves the sandbox environment, including
+  locale, Docker settings and custom variables. Its launcher uses
+  `/usr/bin/perl` to remove names beginning with `CHATGPT_` or ending in
+  `_TOKEN`, `_KEY`, `_PASSWORD`, `_SECRET`, `_CREDENTIAL` or `_CREDENTIALS`,
+  case-insensitively, before starting the command. Values stored under
+  other names can appear in output. Commands still run
+  with the sandbox user's access to files, processes and credential stores.
+  A single command argument is a shell script. Multiple arguments preserve
+  their boundaries. Redirected stdin is buffered until EOF and sent in the
+  Boat command request, subject to the service and shell command size limits.
 - `gh` sign-in on the sandbox is off by default, and always off for an
   owner in `explicit_owners`.
 - An owner in `explicit_owners` needs an explicit request each time, and

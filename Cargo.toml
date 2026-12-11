@@ -1,6 +1,6 @@
 [package]
 name = "kifune"
-version = "0.5.0"
+version = "0.5.1"
 edition = "2024"
 description = "Offload heavy work from T3 Code to boat.dev sandboxes"
 license = "MIT"
@@ -16,7 +16,7 @@ publish = false
 [dependencies]
 lexopt = "=0.3.2"
 serde = { version = "=1.0.229", features = ["derive"] }
-serde_json = "=1.0.154"
+serde_json = "=1.0.157"
 ureq = "=3.5.2"
 # self-update: SHA-256 from ring and gzip and deflate from flate2. ureq
 # already builds both, so the binary gains only the code that calls them.

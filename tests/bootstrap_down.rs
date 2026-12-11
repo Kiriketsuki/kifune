@@ -192,15 +192,27 @@ fn exec_returns_the_remote_exit_code_and_refuses_bad_ids() {
     use kifune::commands::exec;
     let ev = events();
     let boat = FakeBoat::new(&ev);
-    boat.on_exec("go test", failed(3, "out", "err"));
+    boat.on_exec("./...", failed(3, "out", "err"));
     let cmd = ["go".to_string(), "test".into(), "./...".into()];
     assert_eq!(exec::run_with(&boat, SANDBOX_ID, &cmd).unwrap(), 3);
-    assert_eq!(boat.exec_commands(), ["go test ./..."]);
+    assert!(boat.exec_commands()[0].contains("./..."));
     let no_code = kifune::boat::ExecResult::default();
     boat.on_exec("true", no_code);
     assert_eq!(
         exec::run_with(&boat, SANDBOX_ID, &["true".into()]).unwrap(),
         1
+    );
+    boat.on_exec(
+        "sleep",
+        kifune::boat::ExecResult {
+            timed_out: true,
+            exit_code: Some(0),
+            ..Default::default()
+        },
+    );
+    assert_eq!(
+        exec::run_with(&boat, SANDBOX_ID, &["sleep 1".into()]).unwrap(),
+        124
     );
     let err = exec::run_with(&boat, "bx_;rm", &cmd).unwrap_err();
     assert!(matches!(err, Error::Usage(_)), "{err}");
