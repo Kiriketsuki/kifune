@@ -17,7 +17,7 @@ publish = false
 lexopt = "=0.3.2"
 serde = { version = "=1.0.229", features = ["derive"] }
 serde_json = "=1.0.157"
-ureq = "=3.5.2"
+ureq = "=3.6.0"
 # self-update: SHA-256 from ring and gzip and deflate from flate2. ureq
 # already builds both, so the binary gains only the code that calls them.
 flate2 = "=1.1.11"
