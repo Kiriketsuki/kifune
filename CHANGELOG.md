@@ -6,6 +6,16 @@ All notable changes to kifune are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-11
+
+### Fixed
+
+- `doctor` and `up` recognize always-on T3 environments and verify access
+  with a read-only list call before provisioning.
+- CLI `exec` preserves argument boundaries, piped input and ordinary
+  sandbox environment variables. It excludes credential variables before
+  running the command and reports timeouts with exit status 124.
+
 ## [0.5.0] - 2026-12-04
 
 ### Added

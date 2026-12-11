@@ -38,8 +38,13 @@ fn remote_command(cmd: &[String], input: &[u8]) -> String {
             .collect::<Vec<_>>()
             .join(" "),
     };
+    // Filter names in the process environment itself. Values never pass through
+    // shell syntax, a line-oriented parser, or the launcher's argument vector.
+    const FILTER: &str = r#"delete @ENV{grep { /\ACHATGPT_/i || /(?:_TOKEN|_KEY|_PASSWORD|_SECRET|_CREDENTIALS?)\z/i } keys %ENV};
+exec {"/bin/sh"} "/bin/sh", "-c", $ARGV[0]; exit 126"#;
     let child = format!(
-        r#"env -i HOME="$HOME" PATH="$PATH" /bin/sh -c {}"#,
+        "/usr/bin/perl -f -e {} -- {}",
+        quote(FILTER),
         quote(&script)
     );
     if input.is_empty() {
@@ -87,22 +92,54 @@ mod tests {
             "/bin/sh".into()
         };
         let marker = "test-only-opaque-value";
+        let credential = format!("first line\n{marker} ' \" $(exit 19)");
         let script =
-            "printf '%s|%s|%s\\n' \"$1\" \"$2\" \"$3\"\ncat\nenv\nenv >&2\nset >&2\nexit 7";
+            "printf '%s|%s|%s\\n' \"$1\" \"$2\" \"$3\"\ncat\nenv\nset\nenv >&2\nset >&2\nexit 7";
         let args = ["sh", "-c", script, "sh", "a b", "", "x'y;$z"].map(String::from);
+        let public = "space = ' \" $(exit 19) `exit 20`\nsecond line";
+        let settings = [
+            ("USER", "fixture-user"),
+            ("LANG", "C"),
+            ("LC_MESSAGES", "C"),
+            ("TMPDIR", "/tmp"),
+            ("SHELL", "/bin/sh"),
+            ("TERM", "dumb"),
+            ("DOCKER_HOST", "unix:///tmp/fixture.sock"),
+            ("CUSTOM_SETTING", public),
+        ];
+        let credentials = [
+            "ASCII_TOKEN",
+            "CHATGPT_SESSION",
+            "OPENAI_API_KEY",
+            "CLAUDE_CODE_OAUTH_TOKEN",
+            "CUSTOM_TOKEN",
+            "CUSTOM_KEY",
+            "TEST_PROVIDER_CREDENTIAL",
+        ];
         let output = Command::new(shell)
             .args(["-c", &remote_command(&args, b"a\0b\n")])
             .env_clear()
             .env("PATH", "/usr/bin:/bin")
             .env("HOME", "/tmp")
-            .env("TEST_PROVIDER_CREDENTIAL", marker)
+            .envs(settings)
+            .envs(credentials.map(|name| (name, credential.as_str())))
             .output()
             .expect("local POSIX test shell");
         for stream in [&output.stdout, &output.stderr] {
             assert!(!stream.windows(marker.len()).any(|w| w == marker.as_bytes()));
         }
         assert!(output.stdout.starts_with(b"a b||x'y;$z\na\0b\n"));
-        assert!(!output.stderr.is_empty());
+        for (name, value) in settings {
+            let expected = format!("{name}={value}\n");
+            for stream in [&output.stdout, &output.stderr] {
+                assert!(
+                    stream
+                        .windows(expected.len())
+                        .any(|w| w == expected.as_bytes()),
+                    "missing {name}"
+                );
+            }
+        }
         assert_eq!(output.status.code(), Some(7));
     }
 }
