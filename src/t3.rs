@@ -250,6 +250,13 @@ impl T3Cli for ProcessT3 {
     }
 
     fn linked_environments_enabled(&self) -> Result<bool> {
+        let installed = self.version()?;
+        let version = version::parse(&installed).ok_or_else(|| {
+            Error::T3("cannot determine environment support from T3 version".into())
+        })?;
+        if version.environments_always_enabled() {
+            return self.list().map(|_| true);
+        }
         let path = self.base_dir.join("userdata").join("settings.json");
         match std::fs::read_to_string(&path) {
             Ok(text) => settings_enabled(&text),

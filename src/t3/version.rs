@@ -36,6 +36,28 @@ pub struct Version {
     pub pre: Option<String>,
 }
 
+impl Version {
+    pub fn environments_always_enabled(&self) -> bool {
+        let cutoff = Core {
+            major: 0,
+            minor: 1,
+            patch: 16,
+        };
+        match self.core.cmp(&cutoff) {
+            Ordering::Greater => true,
+            Ordering::Less => false,
+            Ordering::Equal => self.pre.as_deref().is_none_or(|pre| {
+                pre.strip_prefix("nightly.")
+                    .and_then(|suffix| suffix.split_once('.'))
+                    .and_then(|(date, build)| {
+                        Some((date.parse::<u64>().ok()?, build.parse::<u64>().ok()?))
+                    })
+                    .is_some_and(|build| build >= (20261210, 6030))
+            }),
+        }
+    }
+}
+
 /// A supported range: `min` inclusive, `max` exclusive.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct VersionRange {
