@@ -28,7 +28,7 @@ rpassword = "=7.5.5"
 # anstyle-query turns on virtual terminal processing for a Windows console.
 # Its windows-sys version is already in the tree.
 anstyle = "=1.0.14"
-anstyle-query = "=1.1.5"
+anstyle-query = "=1.1.6"
 
 [dev-dependencies]
 # Property tests for the pure stats functions in src/stats. The default
