@@ -202,7 +202,7 @@ jobs:
       - name: Install dependencies
         run: |
           ${{ matrix.packages_install }}
-      - uses: actions/setup-go@v6
+      - uses: actions/setup-go@v7
         with:
           go-version-file: peer-helper/go.mod
           cache-dependency-path: peer-helper/go.sum
